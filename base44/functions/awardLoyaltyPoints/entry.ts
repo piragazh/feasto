@@ -1,6 +1,7 @@
 /**
  * Award loyalty points for completed orders.
- * Works for both registered users (keyed by email) and guests (keyed by phone:PHONE).
+ * Keyed by the customer's PHONE (phone:0...) for everyone; the account email
+ * only when an order has no usable phone. See src/lib/loyalty-identity.js.
  * Called automatically via entity automation when order status → delivered/collected.
  *
  * Concurrency safety:
@@ -47,8 +48,7 @@ function phoneLoyaltyKey(phone) {
  * Accounts that are NOT a customer. Online orders are created by a service
  * account, so created_by is the same no-reply address for every customer - and
  * keying points by it pooled 333 orders' worth of points into ONE balance while
- * real customers earned nothing. These fall through to the phone number, which
- * is the identity that actually belongs to the customer.
+ * real customers earned nothing.
  */
 function isRealCustomerAccount(email) {
     const e = String(email || '').trim().toLowerCase();
@@ -59,25 +59,114 @@ function isRealCustomerAccount(email) {
     return e.includes('@');
 }
 
-function getLoyaltyIdentifier(order) {
-    if (isRealCustomerAccount(order.created_by)) {
-        return { type: 'email', key: order.created_by };
-    }
-    // The customer's own address, when the order carries one.
-    if (isRealCustomerAccount(order.customer_email)) {
-        const phoneFirst = phoneLoyaltyKey(order.phone ?? order.customer_phone ?? order.guest_phone);
-        // Phone is the identity the owner chose for loyalty, since most
-        // customers never register. Their email is used only if there is no
-        // usable phone number on the order.
-        if (phoneFirst) return { type: 'phone', key: phoneFirst };
-        return { type: 'email', key: order.customer_email };
-    }
-    const key = phoneLoyaltyKey(order.phone ?? order.customer_phone ?? order.guest_phone);
-    if (key) {
-        return { type: 'phone', key };
-    }
+function orderAccountEmail(order) {
+    if (isRealCustomerAccount(order?.created_by)) return order.created_by;
+    if (isRealCustomerAccount(order?.customer_email)) return order.customer_email;
     return null;
 }
+
+function orderPhoneKey(order) {
+    return phoneLoyaltyKey(order?.phone ?? order?.customer_phone ?? order?.guest_phone);
+}
+
+/**
+ * The PHONE is the customer's identity, for everyone (Dec 2026). A signed-in
+ * customer used to earn under their email and a guest under their phone, so one
+ * person built two balances and the POS could never see the online one. The
+ * account email is used only when the order carries no usable phone at all.
+ */
+function getLoyaltyIdentifier(order) {
+    const phoneKey = orderPhoneKey(order);
+    if (phoneKey) return { type: 'phone', key: phoneKey };
+    const account = orderAccountEmail(order);
+    return account ? { type: 'email', key: account } : null;
+}
+
+// loyalty-merge:start
+// SYNC RULE: server copy of the account -> phone merge. Every copy must be
+// identical to scripts/loyalty-merge.snippet.js; scripts/check-loyalty-merge.mjs
+// enforces it and runs it against a fake database.
+//
+// The phone number is the customer's identity. An older balance kept under the
+// customer's account EMAIL is moved INTO their phone balance:
+//   1. the email record is zeroed and stamped merged_into FIRST - if that write
+//      fails nothing has moved, and a stamped record is never merged twice;
+//   2. the phone balance is credited - if THAT fails the email record is put
+//      back exactly as it was, so points can never vanish;
+//   3. the email history is re-keyed to the phone (merged_from keeps the old
+//      key), so the customer sees one history and old points still expire on
+//      time. Step 3 is repeated on every call until nothing is left, so a
+//      half-finished re-key completes itself.
+// A record already merged into a DIFFERENT phone is left alone and reported.
+async function mergeAccountIntoPhone(base44, accountKey, phoneKey) {
+    const E = base44.asServiceRole.entities;
+    const out = { merged: 0, rekeyed: 0, conflict: null };
+    if (!accountKey || !phoneKey || !String(phoneKey).startsWith('phone:')) return out;
+    if (String(accountKey).startsWith('phone:') || accountKey === phoneKey) return out;
+
+    const acc = (await E.LoyaltyPoints.filter({ user_email: accountKey }))?.[0];
+    if (!acc) return out;
+    if (acc.merged_into && acc.merged_into !== phoneKey) {
+        out.conflict = acc.merged_into;
+        return out;
+    }
+
+    if (!acc.merged_into) {
+        const carry = {
+            total: Math.max(0, Math.floor(Number(acc.total_points || 0))),
+            earned: Math.max(0, Math.floor(Number(acc.points_earned || 0))),
+            redeemed: Math.max(0, Math.floor(Number(acc.points_redeemed || 0))),
+            orders: Math.max(0, Math.floor(Number(acc.orders_count || 0))),
+        };
+        await E.LoyaltyPoints.update(acc.id, {
+            total_points: 0,
+            merged_into: phoneKey,
+            merged_at: new Date().toISOString(),
+        });
+        try {
+            const ph = (await E.LoyaltyPoints.filter({ user_email: phoneKey }))?.[0];
+            if (ph) {
+                await E.LoyaltyPoints.update(ph.id, {
+                    total_points: Math.floor(Number(ph.total_points || 0)) + carry.total,
+                    points_earned: Math.floor(Number(ph.points_earned || 0)) + carry.earned,
+                    points_redeemed: Math.floor(Number(ph.points_redeemed || 0)) + carry.redeemed,
+                    orders_count: Math.floor(Number(ph.orders_count || 0)) + carry.orders,
+                });
+            } else {
+                await E.LoyaltyPoints.create({
+                    user_email: phoneKey,
+                    phone: phoneKey.slice('phone:'.length),
+                    total_points: carry.total,
+                    points_earned: carry.earned,
+                    points_redeemed: carry.redeemed,
+                    orders_count: carry.orders,
+                    tier: acc.tier || 'bronze',
+                });
+            }
+        } catch (creditErr) {
+            await E.LoyaltyPoints.update(acc.id, {
+                total_points: carry.total, merged_into: null, merged_at: null,
+            });
+            throw creditErr;
+        }
+        out.merged = carry.total;
+    }
+
+    const history = await E.LoyaltyTransaction.filter({ user_email: accountKey });
+    for (const t of (history || [])) {
+        await E.LoyaltyTransaction.update(t.id, { user_email: phoneKey, merged_from: accountKey });
+        out.rekeyed++;
+    }
+    return out;
+}
+
+/** A key whose record was merged away points at the balance it now lives in. */
+async function resolveLoyaltyKey(base44, key) {
+    if (!key) return key;
+    const row = (await base44.asServiceRole.entities.LoyaltyPoints.filter({ user_email: key }))?.[0];
+    return row?.merged_into || key;
+}
+// loyalty-merge:end
 
 // region-limits:start
 // SYNC RULE: server copy of the money limits in src/lib/region.js
@@ -205,75 +294,26 @@ Deno.serve(async (req) => {
         const spendPerPoint = regionLimits(restaurant).loyaltySpendPerPoint;
         const pointsToAward = Math.floor(((order.total || 0) / spendPerPoint) * pointsPerPound * multiplier);
 
-        // ── Merge a guest balance into the account ─────────────────────────────
-        //
-        // Someone who signs in sometimes and checks out as a guest other times
-        // builds TWO balances - one under their account, one under their phone -
-        // and sees less than they earned. When a signed-in order carries a phone
-        // that has its own balance, the two are the same person, so they are
-        // merged here.
-        //
-        // The guest record is NOT deleted: it is zeroed and stamped merged_into,
-        // so the merge is auditable and can never be applied twice. The stamp is
-        // written BEFORE the points are added - if that write fails nothing is
-        // merged, whereas the other order would double the points on a retry.
-        if (identifier.type === 'email') {
-            try {
-                const phoneKey = phoneLoyaltyKey(order.phone ?? order.customer_phone ?? order.guest_phone);
-                if (phoneKey) {
-                    const guestRows = await base44.asServiceRole.entities.LoyaltyPoints.filter({ user_email: phoneKey });
-                    const guest = guestRows?.[0];
-                    const carry = Math.floor(Number(guest?.total_points || 0));
-                    if (guest && !guest.merged_into && carry > 0) {
-                        await base44.asServiceRole.entities.LoyaltyPoints.update(guest.id, {
-                            total_points: 0,
-                            merged_into: identifier.key,
-                            merged_at: new Date().toISOString(),
-                        });
-                        // From here the guest record is already at zero. If crediting
-                        // the account fails the points would simply vanish, so the
-                        // guest record is put back exactly as it was.
-                        try {
-                        const accRows = await base44.asServiceRole.entities.LoyaltyPoints.filter({ user_email: identifier.key });
-                        const acc = accRows?.[0];
-                        if (acc) {
-                            await base44.asServiceRole.entities.LoyaltyPoints.update(acc.id, {
-                                total_points: Math.floor(Number(acc.total_points || 0)) + carry,
-                                points_earned: Math.floor(Number(acc.points_earned || 0)) + carry,
-                            });
-                        } else {
-                            await base44.asServiceRole.entities.LoyaltyPoints.create({
-                                user_email: identifier.key,
-                                phone: order.phone || undefined,
-                                total_points: carry,
-                                points_earned: carry,
-                                points_redeemed: 0,
-                                orders_count: 0,
-                            });
-                        }
-                        await base44.asServiceRole.entities.LoyaltyTransaction.create({
-                            user_email: identifier.key,
-                            transaction_type: 'earned',
-                            points: carry,
-                            order_id: order.id,
-                            restaurant_id: order.restaurant_id,
-                            description: `Merged ${carry} points from guest orders on ${phoneKey.replace('phone:', '')}`,
-                        });
-                        } catch (creditErr) {
-                            // Put the guest balance back rather than lose it.
-                            await base44.asServiceRole.entities.LoyaltyPoints.update(guest.id, {
-                                total_points: carry, merged_into: null, merged_at: null,
-                            });
-                            console.error(`[LOYALTY] merge rolled back for ${phoneKey}: ${creditErr?.message}`);
-                            throw creditErr;
-                        }
-                        console.log(`[LOYALTY] merged ${carry} points ${phoneKey} -> ${identifier.key}`);
-                    }
+        // ── One person, one balance ─────────────────────────────────────────────
+        // An order that carries both the customer's account and their phone shows
+        // the two are the same person: any older balance kept under the account
+        // email is moved INTO the phone balance (see mergeAccountIntoPhone).
+        // A failed merge never stops the points for this order being awarded.
+        if (identifier.type === 'phone') {
+            const accountKey = orderAccountEmail(order);
+            if (accountKey) {
+                try {
+                    const r = await mergeAccountIntoPhone(base44, accountKey, identifier.key);
+                    if (r.merged || r.rekeyed) console.log(`[LOYALTY] merged ${r.merged} points ${accountKey} -> ${identifier.key} (${r.rekeyed} history rows)`);
+                    if (r.conflict) console.warn(`[LOYALTY] ${accountKey} already merged into ${r.conflict}, not ${identifier.key}`);
+                } catch (mergeErr) {
+                    console.error('[LOYALTY] merge failed:', mergeErr?.message);
                 }
-            } catch (mergeErr) {
-                // Never fail awarding points because a merge went wrong.
-                console.error('[LOYALTY] merge failed:', mergeErr?.message);
             }
+        } else {
+            // Email fallback: if that account was merged into a phone, earn there.
+            identifier.key = await resolveLoyaltyKey(base44, identifier.key);
+            if (String(identifier.key).startsWith('phone:')) identifier.type = 'phone';
         }
 
         const existing = await base44.asServiceRole.entities.LoyaltyPoints.filter({ user_email: identifier.key });

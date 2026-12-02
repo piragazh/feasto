@@ -124,6 +124,53 @@ function world({ account = null, phone = null, order: orderOver = {}, accountRow
   check('an account merged into a DIFFERENT phone is left alone', w.find('sam@x.com').merged_into === 'phone:07999999999' && w.find('phone:07123456789').total_points === 140,
         `merged_into ${w.find('sam@x.com').merged_into}`); }
 
+// ── Signed-in customers read and spend the PHONE balance ─────────────────────
+function signedInWorld({ user, rows = [], txs = [], reward = { id: 'rw1', name: '£5 off', points_required: 100, reward_type: 'fixed_discount', discount_value: 5, is_active: true } }) {
+  const db = { LoyaltyPoints: rows.map(r => ({ ...r })), LoyaltyTransaction: txs.map(t => ({ ...t })), Coupon: [], LoyaltyReward: [reward] };
+  let n = 0;
+  const table = (name) => ({
+    filter: async (q = {}) => (db[name] || []).filter(r => Object.entries(q).every(([k, v]) => r[k] === v)),
+    create: async (d) => { const r = { id: `${name}-${++n}`, created_date: new Date().toISOString(), ...d }; (db[name] ||= []).push(r); return r; },
+    update: async (id, d) => { const r = (db[name] || []).find(x => x.id === id); Object.assign(r || {}, d); return r; },
+  });
+  const ents = new Proxy({}, { get: (_, k) => table(k) });
+  const base44 = { auth: { me: async () => user }, entities: ents, asServiceRole: { entities: ents } };
+  const run = async (fn, body = {}) => {
+    const s = fs.readFileSync(new URL(`base44/functions/${fn}/entry.ts`, root), 'utf8').split('\n').filter(l => !/^import /.test(l)).join('\n');
+    let h; new Function('Deno', 'createClientFromRequest', s)({ serve: (f) => { h = f; } }, () => base44);
+    const q = [console.log, console.warn, console.error]; console.log = console.warn = console.error = () => {};
+    try { const r = await h(new Request('http://x', { method: 'POST', body: JSON.stringify(body) })); return await r.json(); }
+    finally { [console.log, console.warn, console.error] = q; }
+  };
+  return { db, run };
+}
+{
+  const w = signedInWorld({
+    user: { email: 'sam@x.com', phone: '+44 7123 456789' },
+    rows: [{ id: 'acc', user_email: 'sam@x.com', total_points: 40, points_earned: 40 }, { id: 'ph', user_email: 'phone:07123456789', total_points: 70, points_earned: 70 }],
+    txs: [{ id: 't1', user_email: 'sam@x.com', transaction_type: 'earned', points: 40 }],
+  });
+  const me = await w.run('getMyLoyalty');
+  check('profile shows ONE balance: account + phone', me.key === 'phone:07123456789' && me.record?.total_points === 110, `${me.key} ${me.record?.total_points}`);
+  check('profile history includes the old account entries', me.transactions?.some(t => t.id === 't1'), `${me.transactions?.length} entries`);
+  const red = await w.run('redeemReward', { reward_id: 'rw1' });
+  const c = w.db.Coupon[0];
+  check('redeeming spends from the phone balance', red.success && w.db.LoyaltyPoints.find(r => r.id === 'ph').total_points === 10, `left ${w.db.LoyaltyPoints.find(r => r.id === 'ph').total_points}`);
+  check('the reward coupon is owned by the phone', c?.loyalty_owner === 'phone:07123456789', c?.loyalty_owner);
+}
+{
+  const w = signedInWorld({ user: { email: 'sam@x.com', phone: '' }, rows: [{ id: 'acc', user_email: 'sam@x.com', total_points: 150, points_earned: 150 }] });
+  const me = await w.run('getMyLoyalty');
+  check('no phone on file: still sees the account balance', me.key === 'sam@x.com' && me.record?.total_points === 150, `${me.key} ${me.record?.total_points}`);
+  await w.run('redeemReward', { reward_id: 'rw1' });
+  check('...and their reward is owned by the account', w.db.Coupon[0]?.loyalty_owner === 'email:sam@x.com', w.db.Coupon[0]?.loyalty_owner);
+}
+{
+  const w = signedInWorld({ user: { email: 'sam@x.com', phone: '07123456789' }, rows: [{ id: 'ph', user_email: 'phone:07123456789', total_points: 30 }] });
+  const r = await w.run('redeemReward', { reward_id: 'rw1' });
+  check('not enough points: nothing spent, no coupon', !!r.error && w.db.Coupon.length === 0 && w.db.LoyaltyPoints[0].total_points === 30, r.error);
+}
+
 const good = checks.filter(Boolean).length;
 console.log(`\n  ${good}/${checks.length} correct`);
 process.exit(good === checks.length ? 0 : 1);
