@@ -14,13 +14,17 @@ import LoyaltyRewards from '@/components/profile/LoyaltyRewards';
 import { DeleteAccountDialog } from '@/components/profile/DeleteAccountDialog';
 import { useDarkMode } from '@/components/ui/dark-mode-provider';
 import { useSEO } from '@/lib/useSEO';
-import { useMyLoyalty } from '@/hooks/useMyLoyalty';
+import { useMyLoyalty, useRefreshMyLoyalty } from '@/hooks/useMyLoyalty';
 
 export default function CustomerProfile() {
     useSEO({ title: 'My Profile', noindex: true });
     const [user, setUser] = useState(null);
     const [showDeleteDialog, setShowDeleteDialog] = useState(false);
     const { isDark, toggleDarkMode } = useDarkMode();
+    // Points live under the customer's phone, so they are read from the server
+    // (not user.loyalty_points) and re-read whenever the profile changes.
+    const { data: myLoyalty } = useMyLoyalty(!!user);
+    const refreshMyLoyalty = useRefreshMyLoyalty();
 
     useEffect(() => {
         loadUser();
@@ -30,6 +34,7 @@ export default function CustomerProfile() {
         try {
             const userData = await base44.auth.me();
             setUser(userData);
+            refreshMyLoyalty();
         } catch (e) {
             base44.auth.redirectToLogin();
         }
