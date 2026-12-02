@@ -10,6 +10,7 @@ import { Progress } from "@/components/ui/progress";
 import { toast } from 'sonner';
 import RedeemRewardDialog from '../loyalty/RedeemRewardDialog';
 import { useMoney } from '@/lib/MoneyContext';
+import { useMyLoyalty, useRefreshMyLoyalty } from '@/hooks/useMyLoyalty';
 
 export default function LoyaltyRewards({ user }) {
     const { money, prefix } = useMoney();
@@ -17,13 +18,11 @@ export default function LoyaltyRewards({ user }) {
     const [redeemDialogOpen, setRedeemDialogOpen] = useState(false);
     const queryClient = useQueryClient();
 
-    const { data: userPoints } = useQuery({
-        queryKey: ['loyalty-points', user.email],
-        queryFn: async () => {
-            const points = await base44.entities.LoyaltyPoints.filter({ user_email: user.email });
-            return points[0] || { total_points: 0 };
-        },
-    });
+    // One balance per customer, keyed by their phone (see useMyLoyalty): points
+    // earned as a guest, signed in or in store all show here.
+    const { data: myLoyalty } = useMyLoyalty(!!user?.email);
+    const refreshMyLoyalty = useRefreshMyLoyalty();
+    const userPoints = myLoyalty?.record || { total_points: 0 };
 
     const { data: rewards = [] } = useQuery({
         queryKey: ['loyalty-rewards'],
@@ -38,42 +37,10 @@ export default function LoyaltyRewards({ user }) {
         },
     });
 
-    const { data: redeemCoupons = [] } = useQuery({
-        queryKey: ['redeemed-coupons', user.email],
-        queryFn: async () => {
-            try {
-                // Rewards are owned via loyalty_owner now. The old tag put
-                // "loyalty_user_<email>" in restaurant_id, which made the coupon
-                // unusable at checkout (wrong restaurant). Both are read here so
-                // anything redeemed before the change still appears.
-                const [owned, legacy] = await Promise.all([
-                    base44.entities.Coupon.filter({ loyalty_owner: `email:${user.email}` }),
-                    base44.entities.Coupon.filter({ restaurant_id: `loyalty_user_${user.email}` }),
-                ]);
-                const seen = new Set();
-                const coupons = [...(owned || []), ...(legacy || [])].filter(c => {
-                    if (seen.has(c.id)) return false;
-                    seen.add(c.id);
-                    return true;
-                });
-                return coupons.sort((a, b) => new Date(b.created_date) - new Date(a.created_date));
-            } catch (e) {
-                return [];
-            }
-        },
-    });
-
-    const { data: pointsHistory = [] } = useQuery({
-        queryKey: ['points-history', user.email],
-        queryFn: async () => {
-            try {
-                const transactions = await base44.entities.LoyaltyTransaction.filter({ user_email: user.email });
-                return transactions.sort((a, b) => new Date(b.created_date) - new Date(a.created_date));
-            } catch (e) {
-                return [];
-            }
-        },
-    });
+    // Rewards owned by the phone, by the account (redeemed before the switch) and
+    // the oldest "loyalty_user_<email>" tag - gathered by the server.
+    const redeemCoupons = myLoyalty?.coupons || [];
+    const pointsHistory = myLoyalty?.transactions || [];
 
     const getSetting = (key, defaultValue) => {
         const setting = settings.find(s => s.setting_key === key);
@@ -133,8 +100,7 @@ export default function LoyaltyRewards({ user }) {
     }));
 
     const handleRedeemSuccess = () => {
-        queryClient.invalidateQueries({ queryKey: ['loyalty-points', user.email] });
-        queryClient.invalidateQueries({ queryKey: ['redeemed-coupons', user.email] });
+        refreshMyLoyalty();
     };
 
     const copyCouponCode = (code) => {
