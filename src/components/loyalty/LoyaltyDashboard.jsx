@@ -9,26 +9,18 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Trophy, Gift, TrendingUp, History, Crown, Award, Star, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import RedeemRewardDialog from './RedeemRewardDialog';
+import { useMyLoyalty, useRefreshMyLoyalty } from '@/hooks/useMyLoyalty';
 
 export default function LoyaltyDashboard({ userEmail }) {
     const [selectedReward, setSelectedReward] = useState(null);
     const [redeemDialogOpen, setRedeemDialogOpen] = useState(false);
     const queryClient = useQueryClient();
 
-    const { data: loyaltyPoints } = useQuery({
-        queryKey: ['loyaltyPoints', userEmail],
-        queryFn: async () => {
-            const points = await base44.entities.LoyaltyPoints.filter({ user_email: userEmail });
-            return points[0] || null;
-        },
-        enabled: !!userEmail
-    });
-
-    const { data: transactions = [] } = useQuery({
-        queryKey: ['loyaltyTransactions', userEmail],
-        queryFn: () => base44.entities.LoyaltyTransaction.filter({ user_email: userEmail }, '-created_date', 20),
-        enabled: !!userEmail
-    });
+    // One balance per customer, keyed by their phone (see useMyLoyalty).
+    const { data: myLoyalty } = useMyLoyalty(!!userEmail);
+    const refreshMyLoyalty = useRefreshMyLoyalty();
+    const loyaltyPoints = myLoyalty?.record || null;
+    const transactions = (myLoyalty?.transactions || []).slice(0, 20);
 
     const { data: rewards = [] } = useQuery({
         queryKey: ['loyaltyRewards'],
@@ -70,8 +62,7 @@ export default function LoyaltyDashboard({ userEmail }) {
     const TierIcon = currentTierInfo.icon;
 
     const handleRedeemSuccess = () => {
-        queryClient.invalidateQueries({ queryKey: ['loyaltyPoints', userEmail] });
-        queryClient.invalidateQueries({ queryKey: ['loyaltyTransactions', userEmail] });
+        refreshMyLoyalty();
         queryClient.invalidateQueries({ queryKey: ['tier-benefits-dashboard'] });
     };
 
