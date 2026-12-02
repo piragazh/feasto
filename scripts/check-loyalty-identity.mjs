@@ -10,14 +10,20 @@ import * as lib from '../src/lib/loyalty-identity.js';
 const load = (file) => {
   const src = fs.readFileSync(file, 'utf8');
   const start = src.indexOf('function normalizeUkPhone(');
-  const end = src.indexOf('function getLoyaltyIdentifier(') > 0
-    ? src.indexOf('function getLoyaltyIdentifier(') : src.indexOf('Deno.serve(');
+  // Up to the first thing that is not the normaliser itself.
+  const ends = ['/**\n * Accounts that are NOT', 'const REWARD_COUPON_HOURS', '// loyalty-merge:start', '/**\n * The balance a signed-in', 'function isRealCustomerAccount(', 'Deno.serve(']
+    .map(m => src.indexOf(m, start)).filter(i => i > start);
+  const end = ends.length ? Math.min(...ends) : -1;
   if (start < 0 || end < 0) throw new Error(`${file}: phone normaliser missing`);
   return new Function(src.slice(start, end) + '\nreturn { normalizeUkPhone, phoneLoyaltyKey };')();
 };
 const copies = {
   awardLoyaltyPoints: load(new URL('../base44/functions/awardLoyaltyPoints/entry.ts', import.meta.url)),
   getGuestLoyaltyPoints: load(new URL('../base44/functions/getGuestLoyaltyPoints/entry.ts', import.meta.url)),
+  getMyLoyalty: load(new URL('../base44/functions/getMyLoyalty/entry.ts', import.meta.url)),
+  redeemReward: load(new URL('../base44/functions/redeemReward/entry.ts', import.meta.url)),
+  redeemGuestReward: load(new URL('../base44/functions/redeemGuestReward/entry.ts', import.meta.url)),
+  loyaltyMergeAccounts: load(new URL('../base44/functions/loyaltyMergeAccounts/entry.ts', import.meta.url)),
 };
 const inputs = ['07123456789','07123 456789','+447123456789','+44 7123 456789','447123456789',
   '00447123456789','0044 7123456789','(07123) 456-789','7123456789','020 7946 0958','+44 20 7946 0958',
