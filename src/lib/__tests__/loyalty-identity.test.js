@@ -6,7 +6,7 @@
  * a customer typing "+44 7123 456789" was told they had no points at all.
  */
 import { describe, it, expect } from 'vitest';
-import { normalizeUkPhone, phoneLoyaltyKey, loyaltyIdentifier, mergeCandidate } from '../loyalty-identity.js';
+import { normalizeUkPhone, phoneLoyaltyKey, loyaltyIdentifier, mergeCandidate, loyaltyKeyForUser } from '../loyalty-identity.js';
 
 describe('one customer, one balance', () => {
     const SAME_PERSON = [
@@ -56,9 +56,23 @@ describe('different people stay different', () => {
 });
 
 describe('which balance an order belongs to', () => {
-    it('a signed-in customer is keyed by their account', () => {
+    it('a signed-in customer is keyed by their PHONE, like everyone else', () => {
+        // One person, one balance: online, in store and over the phone.
         expect(loyaltyIdentifier({ created_by: 'sam@example.com', phone: '07123456789' }))
+            .toEqual({ type: 'phone', key: 'phone:07123456789' });
+    });
+
+    it('the account email is only a fallback when there is no phone', () => {
+        expect(loyaltyIdentifier({ created_by: 'sam@example.com' }))
             .toEqual({ type: 'email', key: 'sam@example.com' });
+        expect(loyaltyIdentifier({ created_by: 'anonymous', customer_email: 'sam@example.com' }))
+            .toEqual({ type: 'email', key: 'sam@example.com' });
+    });
+
+    it('a service account is never a customer', () => {
+        expect(loyaltyIdentifier({ created_by: 'service+1@no-reply.base44.com', phone: '07123456789' }).key)
+            .toBe('phone:07123456789');
+        expect(loyaltyIdentifier({ created_by: 'service+1@no-reply.base44.com' })).toBeNull();
     });
 
     it('a guest is keyed by phone, however they typed it', () => {
@@ -79,14 +93,24 @@ describe('which balance an order belongs to', () => {
 
 describe('spotting a split balance', () => {
     it('flags an account order that also carries a phone', () => {
-        // The same person signing in sometimes and not others builds two
-        // balances. Surfaced, never merged silently.
+        // The account balance is merged INTO this phone balance.
         expect(mergeCandidate({ created_by: 'sam@example.com', phone: '07123456789' }))
             .toEqual({ accountKey: 'sam@example.com', phoneKey: 'phone:07123456789' });
     });
 
     it('a guest order is not a merge candidate', () => {
         expect(mergeCandidate({ created_by: 'anonymous', phone: '07123456789' })).toBeNull();
+    });
+});
+
+describe('which balance a signed-in customer sees', () => {
+    it('their profile phone', () => {
+        expect(loyaltyKeyForUser({ email: 'sam@x.com', phone: '+44 7123 456789' }))
+            .toEqual({ type: 'phone', key: 'phone:07123456789' });
+    });
+    it('their account only when they have no usable phone', () => {
+        expect(loyaltyKeyForUser({ email: 'sam@x.com', phone: '' }))
+            .toEqual({ type: 'email', key: 'sam@x.com' });
     });
 });
 
