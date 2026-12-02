@@ -14,6 +14,7 @@ import LoyaltyRewards from '@/components/profile/LoyaltyRewards';
 import { DeleteAccountDialog } from '@/components/profile/DeleteAccountDialog';
 import { useDarkMode } from '@/components/ui/dark-mode-provider';
 import { useSEO } from '@/lib/useSEO';
+import { useMyLoyalty } from '@/hooks/useMyLoyalty';
 
 export default function CustomerProfile() {
     useSEO({ title: 'My Profile', noindex: true });
@@ -79,7 +80,7 @@ export default function CustomerProfile() {
                                     <p className="text-xs text-gray-500 dark:text-gray-400">Spent</p>
                                 </div>
                                 <div>
-                                    <p className="text-xl sm:text-2xl font-bold text-purple-600 dark:text-purple-400">{user.loyalty_points || 0}</p>
+                                    <p className="text-xl sm:text-2xl font-bold text-purple-600 dark:text-purple-400">{myLoyalty?.record?.total_points ?? 0}</p>
                                     <p className="text-xs text-gray-500 dark:text-gray-400">Points</p>
                                 </div>
                             </div>
