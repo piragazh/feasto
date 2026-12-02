@@ -1,20 +1,27 @@
 /**
  * src/lib/loyalty-identity.js
  * ===========================
- * TESTED source of truth for identifying a loyalty customer by phone number.
+ * TESTED source of truth for WHO a loyalty balance belongs to.
  *
- * ─── WHY THIS EXISTS ────────────────────────────────────────────────────────
+ * ─── THE RULE (Dec 2026) ────────────────────────────────────────────────────
+ * The PHONE NUMBER is the customer's identity - for guests, signed-in customers,
+ * the POS and the AI phone agent alike. One person, one phone, one balance.
+ *
+ * Before this, a signed-in customer earned under their EMAIL and a guest under
+ * their PHONE, so the same person built two balances depending on whether they
+ * happened to be logged in, and the in-store POS (which only ever has a phone)
+ * could never see the online balance. An email is now used ONLY when there is no
+ * usable phone at all, and an email balance is merged INTO the phone balance
+ * the moment the two are seen together (mergeCandidate).
+ *
+ * ─── WHY ONE NORMALISATION ─────────────────────────────────────────────────
  * Points were AWARDED with one normalisation and LOOKED UP with another. A
  * customer who typed "+44 7123 456789" earned points under 07123456789 and was
- * then told they had none. A number saved as "0044 7123..." started a second,
- * separate balance.
+ * then told they had none. Every place that touches the phone must agree exactly.
  *
- * A phone number is the customer's identity here, so every place that touches
- * it must agree exactly. One function, one rule, mirrored into the backend
- * functions with a parity check.
- *
- * SYNC RULE: mirrored in functions/awardLoyaltyPoints, getGuestLoyaltyPoints and
- * redeemReward. scripts/check-loyalty-identity.mjs executes them side by side.
+ * SYNC RULE: mirrored in functions/awardLoyaltyPoints, getGuestLoyaltyPoints,
+ * getMyLoyalty, redeemReward, redeemGuestReward and loyaltyMergeAccounts.
+ * scripts/check-loyalty-identity.mjs executes them side by side.
  */
 
 /**
@@ -57,33 +64,60 @@ export function phoneLoyaltyKey(phone) {
 }
 
 /**
- * Which loyalty balance an order belongs to.
- *
- * A signed-in customer is keyed by their account, so their history stays with
- * the account they can log into. Everyone else is keyed by phone.
- *
- * NOTE: someone who sometimes signs in and sometimes checks out as a guest
- * therefore builds up TWO balances. Merging them is a deliberate decision with
- * real consequences (whose points, which restaurant, who asked for it), so it
- * is surfaced by mergeCandidate() rather than done silently.
+ * Accounts that are NOT a customer. Online orders are created by a service
+ * account, so created_by is the same no-reply address for every customer -
+ * keying points by it once pooled 333 orders' worth of points into ONE balance.
  */
-export function loyaltyIdentifier(order) {
-    const account = order?.created_by;
-    if (account && account !== 'anonymous') {
-        return { type: 'email', key: account };
-    }
-    const key = phoneLoyaltyKey(order?.phone ?? order?.customer_phone ?? order?.guest_phone);
-    return key ? { type: 'phone', key } : null;
+export function isRealCustomerAccount(email) {
+    const e = String(email || '').trim().toLowerCase();
+    if (!e || e === 'anonymous') return false;
+    if (e.startsWith('service+')) return false;
+    if (e.endsWith('@no-reply.base44.com')) return false;
+    if (e.includes('noreply') || e.includes('no-reply')) return false;
+    return e.includes('@');
+}
+
+/** The customer's own account email on an order, if it has one. */
+export function orderAccountEmail(order) {
+    if (isRealCustomerAccount(order?.created_by)) return order.created_by;
+    if (isRealCustomerAccount(order?.customer_email)) return order.customer_email;
+    return null;
+}
+
+/** The phone on an order, as a loyalty key. */
+export function orderPhoneKey(order) {
+    return phoneLoyaltyKey(order?.phone ?? order?.customer_phone ?? order?.guest_phone);
 }
 
 /**
- * Does this order suggest an account balance and a phone balance are the same
- * person? Used to offer a merge, never to perform one automatically.
+ * Which loyalty balance an order belongs to.
+ *
+ * Phone first, for everyone. The account email is used only when the order
+ * carries no usable phone at all.
+ */
+export function loyaltyIdentifier(order) {
+    const phoneKey = orderPhoneKey(order);
+    if (phoneKey) return { type: 'phone', key: phoneKey };
+    const account = orderAccountEmail(order);
+    return account ? { type: 'email', key: account } : null;
+}
+
+/**
+ * Does this order show an account balance and a phone balance belonging to the
+ * same person? If so the account balance is merged INTO the phone balance.
  */
 export function mergeCandidate(order) {
-    const account = order?.created_by;
-    const key = phoneLoyaltyKey(order?.phone ?? order?.customer_phone);
-    return (account && account !== 'anonymous' && key)
-        ? { accountKey: account, phoneKey: key }
-        : null;
+    const accountKey = orderAccountEmail(order);
+    const phoneKey = orderPhoneKey(order);
+    return (accountKey && phoneKey) ? { accountKey, phoneKey } : null;
+}
+
+/**
+ * Which balance a signed-in customer sees and spends: their profile phone,
+ * or their account email only if they have no usable phone on file.
+ */
+export function loyaltyKeyForUser(user) {
+    const phoneKey = phoneLoyaltyKey(user?.phone);
+    if (phoneKey) return { type: 'phone', key: phoneKey };
+    return user?.email ? { type: 'email', key: user.email } : null;
 }
