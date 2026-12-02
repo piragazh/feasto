@@ -1,51 +1,54 @@
 {
   "name": "LoyaltyPoints",
-  "type": "object",
   "properties": {
-    "user_email": {
-      "type": "string",
-      "description": "User email for registered users, or 'phone:PHONENUMBER' for guests"
-    },
-    "phone": {
-      "type": "string",
-      "description": "Normalized phone number (digits only) for guest users"
-    },
-    "points_earned": {
-      "type": "number",
-      "default": 0,
-      "description": "Total points ever earned"
-    },
-    "points_redeemed": {
-      "type": "number",
-      "default": 0,
-      "description": "Total points redeemed"
-    },
-    "total_points": {
-      "type": "number",
-      "default": 0,
-      "description": "Current available points balance"
-    },
-    "orders_count": {
-      "type": "number",
-      "default": 0,
-      "description": "Number of qualifying orders"
+    "merged_at": {
+      "format": "date-time",
+      "type": "string"
     },
     "merged_into": {
-      "type": "string",
-      "description": "Set when a phone-keyed guest balance has been merged into an account balance. The record is kept at zero rather than deleted, so the merge is auditable and can never be applied twice."
+      "description": "Set when this balance was merged into another one - since Dec 2026 an account-email balance merged INTO the customer's phone balance. The record is kept with total_points at zero rather than deleted, so the merge is auditable and can never be applied twice.",
+      "type": "string"
     },
-    "merged_at": { "type": "string", "format": "date-time" },
+    "orders_count": {
+      "default": 0,
+      "description": "Number of qualifying orders",
+      "type": "number"
+    },
+    "phone": {
+      "description": "Normalized phone number (digits only)",
+      "type": "string"
+    },
+    "points_earned": {
+      "default": 0,
+      "description": "Total points ever earned",
+      "type": "number"
+    },
+    "points_redeemed": {
+      "default": 0,
+      "description": "Total points redeemed",
+      "type": "number"
+    },
     "tier": {
-      "type": "string",
+      "default": "bronze",
       "enum": [
         "bronze",
         "silver",
         "gold"
       ],
-      "default": "bronze"
+      "type": "string"
+    },
+    "total_points": {
+      "default": 0,
+      "description": "Current available points balance",
+      "type": "number"
+    },
+    "user_email": {
+      "description": "Whose balance this is: 'phone:07123456789' (the customer's identity since Dec 2026), or an account email only for customers with no phone on record",
+      "type": "string"
     }
   },
   "required": [
     "user_email"
-  ]
+  ],
+  "type": "object"
 }
