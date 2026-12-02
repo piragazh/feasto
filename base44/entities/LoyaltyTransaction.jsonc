@@ -1,58 +1,62 @@
 {
   "name": "LoyaltyTransaction",
-  "type": "object",
   "properties": {
-    "user_email": {
-      "type": "string",
-      "description": "User's email"
+    "description": {
+      "description": "Transaction description",
+      "type": "string"
+    },
+    "expires_at": {
+      "description": "When these points expire (1 year from earned date)",
+      "format": "date-time",
+      "type": "string"
+    },
+    "is_expired": {
+      "default": false,
+      "description": "Whether these points have expired",
+      "type": "boolean"
+    },
+    "merged_from": {
+      "description": "Set when this entry was moved from an account-email balance into the customer's phone balance; holds the old key so the move is auditable",
+      "type": "string"
+    },
+    "order_id": {
+      "description": "Related order ID",
+      "type": "string"
+    },
+    "points": {
+      "description": "Points amount (positive for earned, negative for redeemed)",
+      "type": "number"
+    },
+    "restaurant_id": {
+      "description": "Restaurant involved",
+      "type": "string"
+    },
+    "restaurant_name": {
+      "description": "Restaurant name",
+      "type": "string"
+    },
+    "reward_id": {
+      "description": "Reward ID if redeemed",
+      "type": "string"
     },
     "transaction_type": {
-      "type": "string",
+      "description": "Type of transaction",
       "enum": [
         "earned",
         "redeemed",
         "expired"
       ],
-      "description": "Type of transaction"
+      "type": "string"
     },
-    "points": {
-      "type": "number",
-      "description": "Points amount (positive for earned, negative for redeemed)"
-    },
-    "order_id": {
-      "type": "string",
-      "description": "Related order ID"
-    },
-    "restaurant_id": {
-      "type": "string",
-      "description": "Restaurant involved"
-    },
-    "restaurant_name": {
-      "type": "string",
-      "description": "Restaurant name"
-    },
-    "reward_id": {
-      "type": "string",
-      "description": "Reward ID if redeemed"
-    },
-    "description": {
-      "type": "string",
-      "description": "Transaction description"
-    },
-    "expires_at": {
-      "type": "string",
-      "format": "date-time",
-      "description": "When these points expire (1 year from earned date)"
-    },
-    "is_expired": {
-      "type": "boolean",
-      "default": false,
-      "description": "Whether these points have expired"
+    "user_email": {
+      "description": "Whose balance this entry belongs to: 'phone:07123456789' (the customer's identity since Dec 2026), or an account email only for customers with no phone on record",
+      "type": "string"
     }
   },
   "required": [
     "user_email",
     "transaction_type",
     "points"
-  ]
+  ],
+  "type": "object"
 }
