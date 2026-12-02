@@ -11,6 +11,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Gift, TrendingUp, Users, Award, Plus, Trash2, Edit, Settings, Store, BarChart3, TrendingDown, SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import LoyaltyAdjustmentDialog from './LoyaltyAdjustmentDialog';
+import StuckPointsRepair from './StuckPointsRepair';
 
 export default function LoyaltyProgramSettings() {
     const [showRewardDialog, setShowRewardDialog] = useState(false);
@@ -384,6 +385,7 @@ export default function LoyaltyProgramSettings() {
                 </TabsContent>
 
                 <TabsContent value="users" className="space-y-4">
+                    <StuckPointsRepair />
                     <Card>
                         <CardHeader>
                             <CardTitle>Top Customers by Points ({topCustomers.length} of {userPoints.length})</CardTitle>
