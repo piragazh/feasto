@@ -703,7 +703,8 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                         isOffline={isOffline}
                     />
 
-                    {loyaltyEnabled && (
+                    {/* Table bills settle orders that already exist; loyalty is taken on new sales. */}
+                    {loyaltyEnabled && !skipOrderCreation && (
                         <POSLoyaltyPanel
                             restaurantId={restaurantId}
                             cartSubtotal={cartSubtotal}
