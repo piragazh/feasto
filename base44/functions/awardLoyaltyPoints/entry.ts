@@ -306,7 +306,9 @@ async function awardStamps(base44, order, restaurant, key, source) {
 
     const out = [];
     for (const p of programs) {
-        const card = (await E.LoyaltyStampCard.filter({ loyalty_key: key, program_id: p.id }))?.[0] || null;
+        // If two cards ever exist (two first orders at once), the fuller one is the card.
+        const card = ((await E.LoyaltyStampCard.filter({ loyalty_key: key, program_id: p.id })) || [])
+            .sort((a, b) => whole(b.stamps) - whole(a.stamps))[0] || null;
         let stamps = 0;
         if (p.type === 'item_stamp') {
             const ids = new Set(p.qualifying_item_ids || []);
