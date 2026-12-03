@@ -23,6 +23,25 @@
       "description": "Related order ID",
       "type": "string"
     },
+    "source": {
+      "type": "string",
+      "enum": [
+        "online",
+        "pos",
+        "kiosk",
+        "table",
+        "ai_phone",
+        "ai_chat",
+        "marketplace",
+        "admin",
+        "system"
+      ],
+      "description": "Where the entry came from: the channel of the order that earned it, or admin/system for manual and automatic corrections"
+    },
+    "scope_id": {
+      "type": "string",
+      "description": "Which balance the points belong to: 'legacy_platform' (spendable at any restaurant - every point earned before a restaurant switches on the new loyalty module) or a restaurant id"
+    },
     "orders_delta": {
       "description": "For an 'adjusted' entry: how much the customer's order count was changed by",
       "type": "number"
