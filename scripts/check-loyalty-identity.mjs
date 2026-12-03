@@ -29,6 +29,7 @@ const COPIES = [
   'base44/functions/loyaltyBackfill/entry.ts',
   'base44/functions/verifyAndCreateOrder/entry.ts',
   'base44/functions/posCreateOrder/entry.ts',
+  'base44/functions/posLoyalty/entry.ts',
 ];
 let checks = 0, bad = 0;
 for (const f of COPIES) {
