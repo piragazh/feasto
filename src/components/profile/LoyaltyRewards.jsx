@@ -153,6 +153,36 @@ export default function LoyaltyRewards({ user }) {
                 </CardContent>
             </Card>
 
+            {/* Stamp cards: progress on each restaurant's offers */}
+            {(myLoyalty?.stamp_cards || []).length > 0 && (
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="text-base">Your stamp cards</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-3">
+                        {myLoyalty.stamp_cards.map(c => (
+                            <div key={c.program_id} className={`p-3 border rounded-lg ${c.ready ? 'border-orange-400 bg-orange-50' : ''}`}>
+                                <div className="flex items-center justify-between gap-2">
+                                    <div className="min-w-0">
+                                        <p className="font-medium truncate">{c.name} <span className="text-xs text-gray-500">· {c.restaurant_name}</span></p>
+                                        {c.description && <p className="text-xs text-gray-600">{c.description}</p>}
+                                    </div>
+                                    <Badge variant={c.ready ? 'default' : 'outline'}>{Math.min(c.stamps, c.stamps_required)}/{c.stamps_required}</Badge>
+                                </div>
+                                <div className="flex gap-1.5 mt-2 flex-wrap">
+                                    {Array.from({ length: Math.min(c.stamps_required, 12) }).map((_, i) => (
+                                        <span key={i} className={`h-4 w-4 rounded-full border ${i < c.stamps ? 'bg-orange-500 border-orange-500' : 'bg-white border-gray-300'}`} />
+                                    ))}
+                                </div>
+                                <p className="text-xs text-gray-600 mt-2">
+                                    {c.ready ? 'Reward ready - give your phone number at the counter.' : `${c.stamps_required - c.stamps} more to your reward`}
+                                </p>
+                            </div>
+                        ))}
+                    </CardContent>
+                </Card>
+            )}
+
             {/* Points earned at restaurants on the new loyalty: spendable only there, at the till */}
             {(myLoyalty?.restaurant_balances || []).length > 0 && (
                 <Card>

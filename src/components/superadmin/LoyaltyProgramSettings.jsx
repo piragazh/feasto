@@ -501,7 +501,7 @@ export default function LoyaltyProgramSettings() {
                                 </div>
                             ) : (
                                 <div className="space-y-2 max-h-96 overflow-y-auto">
-                                    {transactions.slice(0, 50).sort((a, b) => new Date(b.created_date) - new Date(a.created_date)).map(tx => (
+                                    {transactions.filter(t => !String(t.transaction_type || "").startsWith("stamp_")).slice(0, 50).sort((a, b) => new Date(b.created_date) - new Date(a.created_date)).map(tx => (
                                         <div key={tx.id} className="flex items-start justify-between p-3 border rounded-lg hover:bg-gray-50">
                                             <div className="flex-1">
                                                 <p className="font-medium text-sm">{tx.user_email}</p>

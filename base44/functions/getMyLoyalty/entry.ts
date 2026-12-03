@@ -213,7 +213,41 @@ Deno.serve(async (req) => {
             })).sort((a, b) => b.total_points - a.total_points);
         } catch (_) { /* never fail the profile for this */ }
 
+        // Stamp cards (loyalty plan phase 3): progress on each offer, active or
+        // with stamps still on the card.
+        let stamp_cards = [];
+        try {
+            const cards = ((await E.LoyaltyStampCard.filter({ loyalty_key: key })) || []);
+            const programs = new Map();
+            const restaurantNames = new Map();
+            for (const c of cards) {
+                if (!programs.has(c.program_id)) programs.set(c.program_id, (await E.LoyaltyProgram.filter({ id: c.program_id }).catch(() => []))?.[0] || null);
+                if (!restaurantNames.has(c.restaurant_id)) {
+                    const r = (await E.Restaurant.filter({ id: c.restaurant_id }).catch(() => []))?.[0];
+                    restaurantNames.set(c.restaurant_id, r?.name || 'Restaurant');
+                }
+            }
+            const best = new Map();
+            for (const c of cards) {
+                const p = programs.get(c.program_id);
+                if (!p || (p.is_active === false && !Number(c.stamps || 0))) continue;
+                const prev = best.get(c.program_id);
+                if (!prev || Number(c.stamps || 0) > Number(prev.stamps || 0)) best.set(c.program_id, c);
+            }
+            stamp_cards = [...best.values()].map(c => {
+                const p = programs.get(c.program_id);
+                const need = Math.floor(Number(p.stamps_required || 0));
+                const have = Math.floor(Number(c.stamps || 0));
+                return {
+                    program_id: p.id, name: p.name, description: p.description || '',
+                    restaurant_id: c.restaurant_id, restaurant_name: restaurantNames.get(c.restaurant_id),
+                    stamps: have, stamps_required: need, ready: have >= need, active: p.is_active !== false,
+                };
+            }).sort((a, b) => Number(b.ready) - Number(a.ready) || (b.stamps / (b.stamps_required || 1)) - (a.stamps / (a.stamps_required || 1)));
+        } catch (_) { /* never fail the profile for this */ }
+
         return Response.json({
+            stamp_cards,
             restaurant_balances,
             key,
             key_type: key.startsWith('phone:') ? 'phone' : 'email',
