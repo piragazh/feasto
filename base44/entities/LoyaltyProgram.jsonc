@@ -1,0 +1,116 @@
+{
+  "name": "LoyaltyProgram",
+  "type": "object",
+  "properties": {
+    "restaurant_id": {
+      "type": "string",
+      "description": "The restaurant running this offer. Stamps earned here only count here."
+    },
+    "name": {
+      "type": "string",
+      "description": "What the customer sees, e.g. 'Milkshake card' or 'Visit card'"
+    },
+    "description": {
+      "type": "string",
+      "description": "Short line for the customer, e.g. 'Buy 5 milkshakes, the 6th is free'"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "item_stamp",
+        "visit"
+      ],
+      "description": "item_stamp = one stamp per qualifying item bought; visit = one stamp per qualifying order"
+    },
+    "stamps_required": {
+      "type": "number",
+      "description": "Stamps needed for the reward (e.g. 5 for 'buy 5, 6th free')"
+    },
+    "qualifying_item_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "item_stamp: menu items that earn a stamp"
+    },
+    "qualifying_categories": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "item_stamp: menu categories whose items earn a stamp (MenuItem.category)"
+    },
+    "min_spend": {
+      "type": "number",
+      "default": 0,
+      "description": "visit: the order subtotal needed for a visit to count"
+    },
+    "cooldown_hours": {
+      "type": "number",
+      "default": 4,
+      "description": "visit: at most one visit stamp in this many hours"
+    },
+    "reward_type": {
+      "type": "string",
+      "enum": [
+        "free_item",
+        "fixed_discount",
+        "percentage_discount"
+      ],
+      "description": "free_item = the dearest qualifying item in the basket is free (item_stamp), or the chosen reward item (visit)"
+    },
+    "reward_value": {
+      "type": "number",
+      "default": 0,
+      "description": "fixed_discount: amount off; percentage_discount: percent off; free_item: the most the free item can be worth (0 = no cap)"
+    },
+    "reward_item_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "visit + free_item: the items that can be taken free"
+    },
+    "is_active": {
+      "type": "boolean",
+      "default": true
+    },
+    "starts_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "ends_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "restaurant_id",
+    "name",
+    "type",
+    "stamps_required",
+    "reward_type"
+  ],
+  "rls": {
+    "read": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}
