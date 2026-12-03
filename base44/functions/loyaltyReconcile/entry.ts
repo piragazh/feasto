@@ -65,12 +65,18 @@ Deno.serve(async (req) => {
 
         const E = base44.asServiceRole.entities;
         const balances = (await E.LoyaltyPoints.filter({}, '-created_date', 10000)) || [];
+        const restaurantBalances = (await E.LoyaltyBalance.filter({}, '-created_date', 20000).catch(() => [])) || [];
         const history = (await E.LoyaltyTransaction.filter({}, 'created_date', 50000)) || [];
 
+        // History per balance: the platform-wide (legacy) balance is keyed by the
+        // customer alone; a restaurant balance on the new module by customer +
+        // restaurant (scope_id).
+        const scopeOf = (t) => (t.scope_id && t.scope_id !== 'legacy_platform' ? t.scope_id : '');
         const byKey = new Map();
         const earnedByOrder = new Map();
         for (const t of history) {
-            byKey.set(t.user_email, (byKey.get(t.user_email) || 0) + effect(t));
+            const id = `${t.user_email}|${scopeOf(t)}`;
+            byKey.set(id, (byKey.get(id) || 0) + effect(t));
             if (t.transaction_type === 'earned' && t.order_id && !POOL_KEYS.includes(t.user_email)) {
                 const list = earnedByOrder.get(t.order_id) || [];
                 list.push(t);
@@ -84,9 +90,17 @@ Deno.serve(async (req) => {
             if (POOL_KEYS.includes(b.user_email) || b.merged_into) continue;
             checked++;
             const stored = Math.floor(Number(b.total_points || 0));
-            const fromHistory = byKey.get(b.user_email) || 0;
+            const fromHistory = byKey.get(`${b.user_email}|`) || 0;
             if (stored !== fromHistory) {
-                mismatches.push({ id: b.id, key: b.user_email, stored, history: fromHistory, difference: stored - fromHistory });
+                mismatches.push({ id: b.id, store: 'LoyaltyPoints', key: b.user_email, scope: 'legacy_platform', stored, history: fromHistory, difference: stored - fromHistory });
+            }
+        }
+        for (const b of restaurantBalances) {
+            checked++;
+            const stored = Math.floor(Number(b.total_points || 0));
+            const fromHistory = byKey.get(`${b.loyalty_key}|${b.restaurant_id}`) || 0;
+            if (stored !== fromHistory) {
+                mismatches.push({ id: b.id, store: 'LoyaltyBalance', key: b.loyalty_key, scope: b.restaurant_id, stored, history: fromHistory, difference: stored - fromHistory });
             }
         }
         mismatches.sort((a, b) => Math.abs(b.difference) - Math.abs(a.difference));
@@ -106,9 +120,9 @@ Deno.serve(async (req) => {
         if (fix) {
             for (const m of mismatches) {
                 try {
-                    await E.LoyaltyPoints.update(m.id, { total_points: Math.max(0, m.history) });
+                    await E[m.store].update(m.id, { total_points: Math.max(0, m.history) });
                     await E.LoyaltyTransaction.create({
-                        user_email: m.key, transaction_type: 'adjusted', points: 0, source: 'admin',
+                        user_email: m.key, transaction_type: 'adjusted', points: 0, source: 'admin', scope_id: m.scope,
                         description: `Balance corrected to match its history: was ${m.stored}, now ${Math.max(0, m.history)} (by ${caller})`,
                     });
                     fixed++;
@@ -128,7 +142,7 @@ Deno.serve(async (req) => {
             points_out: mismatches.reduce((s, m) => s + Math.abs(m.difference), 0),
             duplicate_orders: duplicateOrders.length,
             duplicate_points: duplicateOrders.reduce((s, d) => s + d.extra_points, 0),
-            top_mismatches: mismatches.slice(0, 25).map(({ id, ...m }) => m),
+            top_mismatches: mismatches.slice(0, 25).map(({ id, store, ...m }) => m),
             top_duplicates: duplicateOrders.slice(0, 25),
             clean: mismatches.length === 0 && duplicateOrders.length === 0,
         };

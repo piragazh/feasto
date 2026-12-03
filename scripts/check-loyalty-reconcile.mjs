@@ -33,6 +33,13 @@ function world(user) {
       { user_email: 'phone:0733', transaction_type: 'earned', points: 34, order_id: 'o4' },
       { user_email: 'phone:0733', transaction_type: 'reversed', points: -34, order_id: 'o4' },
       { user_email: 'anonymous', transaction_type: 'earned', points: 302, order_id: 'o9' },
+      { user_email: 'phone:0711', transaction_type: 'earned', points: 20, order_id: 'o5', scope_id: 'r1' },
+      { user_email: 'phone:0711', transaction_type: 'redeemed', points: 5, scope_id: 'r1' },
+      { user_email: 'phone:0722', transaction_type: 'earned', points: 7, order_id: 'o6', scope_id: 'r1' },
+    ],
+    LoyaltyBalance: [
+      { id: 'r1b', loyalty_key: 'phone:0711', restaurant_id: 'r1', total_points: 15 },   // 20 earned at r1 - 5 redeemed ✓
+      { id: 'r2b', loyalty_key: 'phone:0722', restaurant_id: 'r1', total_points: 9 },    // history 7 -> off by 2
     ],
     SystemSettings: [],
   };
@@ -50,10 +57,10 @@ function world(user) {
 { const w = world(null);
   const before = JSON.stringify(w.db.LoyaltyPoints);
   const r = await w.call();
-  check('nightly run finds the one wrong balance', r.mismatches === 1 && r.top_mismatches[0].key === 'phone:0722' && r.top_mismatches[0].difference === 5,
+  check('finds the wrong platform and restaurant balances (and only those)', r.mismatches === 2 && r.top_mismatches[0].key === 'phone:0722' && r.top_mismatches[0].difference === 5 && r.top_mismatches[1].scope === 'r1' && r.top_mismatches[1].difference === 2,
         `${r.mismatches} ${JSON.stringify(r.top_mismatches[0] || {})}`);
   check('finds the order that earned twice', r.duplicate_orders === 1 && r.duplicate_points === 5, `${r.duplicate_orders}`);
-  check('skips pools and merged balances', r.balances_checked === 3, `${r.balances_checked}`);
+  check('skips pools and merged balances', r.balances_checked === 5, `${r.balances_checked}`);
   check('nightly run changes no balance', JSON.stringify(w.db.LoyaltyPoints) === before);
   check('report saved for the admin screen', w.db.SystemSettings.length === 1);
   const f = await w.call({ fix: true, confirm: 'YES' });
@@ -62,7 +69,7 @@ function world(user) {
 { const w = world({ email: 'admin@x', role: 'admin' });
   const r = await w.call({ fix: true, confirm: 'YES' });
   const b = w.db.LoyaltyPoints.find(x => x.id === 'b');
-  check('admin fix: balance set to its history', r.fixed === 1 && b.total_points === 36, `${b.total_points}`);
+  check('admin fix: balances set to their history', r.fixed === 2 && b.total_points === 36 && w.db.LoyaltyBalance.find(x => x.id === 'r2b').total_points === 7, `${b.total_points}`);
   check('fix leaves a 0-point note in the history', w.db.LoyaltyTransaction.some(t => t.user_email === 'phone:0722' && t.transaction_type === 'adjusted' && t.points === 0));
   const again = await w.call();
   check('afterwards every balance matches', again.mismatches === 0, `${again.mismatches}`); }
