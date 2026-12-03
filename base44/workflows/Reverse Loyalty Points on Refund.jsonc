@@ -1,0 +1,34 @@
+{
+  "name": "Reverse Loyalty Points on Refund",
+  "description": "Takes back the loyalty points an order earned when it is refunded (in full or in part) or cancelled",
+  "trigger": {
+    "condition": "${ (.trigger.data.status | IN(\"refunded\", \"cancelled\")) and ((.trigger.changed_fields == null) or any(.trigger.changed_fields[]; IN(\"status\", \"refund_amount\"))) }",
+    "config": {
+      "trigger_type": "entity",
+      "events": [
+        "update"
+      ],
+      "entity_name": "Order"
+    }
+  },
+  "definition": {
+    "document": {
+      "dsl": "1.0.0",
+      "name": "reverse_loyalty_points_on_refund",
+      "version": "1.0",
+      "namespace": "base44"
+    },
+    "do": [
+      {
+        "run_function": {
+          "call": "invoke_backend_function",
+          "with": {
+            "function_name": "reverseLoyaltyPoints",
+            "args": {}
+          },
+          "then": "end"
+        }
+      }
+    ]
+  }
+}
