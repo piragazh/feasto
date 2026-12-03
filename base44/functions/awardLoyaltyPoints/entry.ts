@@ -388,6 +388,8 @@ Deno.serve(async (req) => {
             if (String(identifier.key).startsWith('phone:')) identifier.type = 'phone';
         }
 
+        const v2 = restaurant.loyalty_v2_enabled === true;
+
         // ── Claim the award: exactly one call wins ──────────────────────────────
         const claim = await claimAward(base44, {
             user_email: identifier.key,
@@ -397,9 +399,9 @@ Deno.serve(async (req) => {
             restaurant_id: order.restaurant_id,
             restaurant_name: order.restaurant_name || '',
             source: orderSource(order),
-            // Every point is platform-wide (legacy) until restaurant balances are
-            // switched on in phase 2 of the loyalty plan.
-            scope_id: 'legacy_platform',
+            // A restaurant on the new loyalty module earns into its own balance;
+            // everywhere else points stay platform-wide (legacy).
+            scope_id: v2 ? restaurant.id : 'legacy_platform',
             expires_at: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
             description: `Earned ${pointsToAward} points from order at ${order.restaurant_name || 'restaurant'}`,
         });
@@ -425,7 +427,31 @@ Deno.serve(async (req) => {
             }
         }
 
-        try {
+        if (v2) {
+            // ── New module: this restaurant's own balance (LoyaltyBalance) ────
+            try {
+                const B = base44.asServiceRole.entities.LoyaltyBalance;
+                const bal = (await B.filter({ loyalty_key: identifier.key, restaurant_id: restaurant.id }))?.[0];
+                const now = new Date().toISOString();
+                if (bal) {
+                    await B.update(bal.id, {
+                        total_points: Math.floor(Number(bal.total_points || 0)) + pointsToAward,
+                        points_earned: Math.floor(Number(bal.points_earned || 0)) + pointsToAward,
+                        orders_count: Math.floor(Number(bal.orders_count || 0)) + 1,
+                        last_order_at: now,
+                    });
+                } else {
+                    await B.create({
+                        loyalty_key: identifier.key, restaurant_id: restaurant.id,
+                        total_points: pointsToAward, points_earned: pointsToAward, points_redeemed: 0,
+                        orders_count: 1, last_order_at: now,
+                    });
+                }
+            } catch (balanceErr) {
+                try { await base44.asServiceRole.entities.LoyaltyTransaction.delete(claim.id); } catch (_) {}
+                throw balanceErr;
+            }
+        } else try {
             const existing = await base44.asServiceRole.entities.LoyaltyPoints.filter({ user_email: identifier.key });
             if (existing?.length) {
                 const record = existing[0];
