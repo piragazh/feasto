@@ -136,7 +136,7 @@ Deno.serve(async (req) => {
             checked++;
             const stored = group.reduce((s, c) => s + Math.floor(Number(c.stamps || 0)), 0);
             const fromHistory = stampsByCard.get(sid) || 0;
-            if (stored !== fromHistory || group.length > 1) {
+            if (stored !== fromHistory || group.slice(1).some(c => Number(c.stamps || 0) !== 0)) {
                 const [key, program] = sid.split('|');
                 mismatches.push({ id: group[0].id, extra_ids: group.slice(1).map(c => c.id), store: 'LoyaltyStampCard', unit: 'stamps', key, scope: group[0].restaurant_id, program_id: program, stored, history: fromHistory, difference: stored - fromHistory });
             }
