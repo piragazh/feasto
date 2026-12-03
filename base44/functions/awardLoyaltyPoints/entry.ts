@@ -192,6 +192,23 @@ async function resolveLoyaltyKey(base44, key) {
 // loyalty-merge:end
 
 /**
+ * Which channel an order came from, recorded on every loyalty entry so reports
+ * can show where points are earned (and, later, which channels an offer runs on).
+ */
+function orderSource(order) {
+    const ai = String(order?.ai_channel || '').toLowerCase();
+    if (ai === 'phone' || ai === 'voice') return 'ai_phone';
+    if (ai) return 'ai_chat';
+    switch (String(order?.order_source || '').toLowerCase()) {
+        case 'pos': return 'pos';
+        case 'kiosk': return 'kiosk';
+        case 'qr': case 'table': return 'table';
+        case 'third_party': return 'marketplace';
+        default: return 'online';
+    }
+}
+
+/**
  * Tier by LIFETIME points earned, so spending never demotes anyone. Same
  * thresholds as redeemReward and expireOldPoints (this function used to use the
  * current balance with different numbers, so a tier could flip back and forth).
@@ -328,6 +345,16 @@ Deno.serve(async (req) => {
             return new Response(JSON.stringify({ error: 'Restaurant not found' }), { status: 404 });
         }
         const restaurant = restaurants[0];
+
+        // Marketplace orders (Uber Eats, Deliveroo, Just Eat) do not earn: the
+        // customer belongs to the marketplace, and the phone on the order is the
+        // marketplace's masked number, shared by many customers - points would
+        // pool on it exactly as they once pooled on the service account.
+        if (orderSource(order) === 'marketplace') {
+            await base44.asServiceRole.entities.Order.update(orderId, { loyalty_points_awarded: true });
+            return new Response(JSON.stringify({ skipped: 'Marketplace orders do not earn loyalty points' }), { status: 200 });
+        }
+
         // The restaurant's country decides how a local number is read (07... in the
         // UK, 077... in Sri Lanka), so the same customer always gets the same key.
         const country = restaurant.country || 'GB';
@@ -369,6 +396,10 @@ Deno.serve(async (req) => {
             transaction_type: 'earned',
             restaurant_id: order.restaurant_id,
             restaurant_name: order.restaurant_name || '',
+            source: orderSource(order),
+            // Every point is platform-wide (legacy) until restaurant balances are
+            // switched on in phase 2 of the loyalty plan.
+            scope_id: 'legacy_platform',
             expires_at: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
             description: `Earned ${pointsToAward} points from order at ${order.restaurant_name || 'restaurant'}`,
         });
