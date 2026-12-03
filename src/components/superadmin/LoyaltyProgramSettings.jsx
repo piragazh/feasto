@@ -12,6 +12,7 @@ import { Gift, TrendingUp, Users, Award, Plus, Trash2, Edit, Settings, Store, Ba
 import { toast } from 'sonner';
 import LoyaltyAdjustmentDialog from './LoyaltyAdjustmentDialog';
 import StuckPointsRepair from './StuckPointsRepair';
+import LoyaltyBalanceCheck from './LoyaltyBalanceCheck';
 
 export default function LoyaltyProgramSettings() {
     const [showRewardDialog, setShowRewardDialog] = useState(false);
@@ -385,6 +386,7 @@ export default function LoyaltyProgramSettings() {
                 </TabsContent>
 
                 <TabsContent value="users" className="space-y-4">
+                    <LoyaltyBalanceCheck />
                     <StuckPointsRepair />
                     <Card>
                         <CardHeader>
