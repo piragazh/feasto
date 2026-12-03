@@ -708,6 +708,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                         <POSLoyaltyPanel
                             restaurantId={restaurantId}
                             cartSubtotal={cartSubtotal}
+                            cartItems={cart}
                             isDark={isDark}
                             customer={loyaltyCustomer}
                             onCustomerChange={setLoyaltyCustomer}

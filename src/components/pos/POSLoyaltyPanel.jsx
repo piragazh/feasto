@@ -18,7 +18,7 @@ import { useMoney } from '@/lib/MoneyContext';
  *
  * Loyalty never blocks a sale: any error just leaves the order without it.
  */
-export default function POSLoyaltyPanel({ restaurantId, cartSubtotal, isDark, customer, onCustomerChange, onRewardApplied, couponActive, discountActive, isOffline }) {
+export default function POSLoyaltyPanel({ restaurantId, cartSubtotal, cartItems = [], isDark, customer, onCustomerChange, onRewardApplied, couponActive, discountActive, isOffline }) {
     const { money } = useMoney();
     const [open, setOpen] = useState(false);
     const [phone, setPhone] = useState(customer?.phone || '');
@@ -33,10 +33,13 @@ export default function POSLoyaltyPanel({ restaurantId, cartSubtotal, isDark, cu
     const text = isDark ? 'text-white' : 'text-gray-900';
     const sub = isDark ? 'text-gray-400' : 'text-gray-600';
 
+    // The basket, so a free-item reward is priced on what is actually being bought.
+    const items = cartItems.map(i => ({ menu_item_id: i.menu_item_id || i.id, name: i.name, price: Number(i.price || 0), quantity: Number(i.quantity || 0) }));
+
     const lookup = async () => {
         setLooking(true); setError(null);
         try {
-            const res = await base44.functions.invoke('posLoyalty', { action: 'lookup', restaurant_id: restaurantId, phone, subtotal: cartSubtotal });
+            const res = await base44.functions.invoke('posLoyalty', { action: 'lookup', restaurant_id: restaurantId, phone, subtotal: cartSubtotal, items });
             const data = res?.data || {};
             if (data.error) throw new Error(data.error);
             if (data.enabled === false) throw new Error('Loyalty is not switched on for this restaurant');
@@ -49,16 +52,19 @@ export default function POSLoyaltyPanel({ restaurantId, cartSubtotal, isDark, cu
         }
     };
 
+    // A points reward ({ id }) or a full stamp card ({ program_id }).
     const apply = async (reward) => {
-        setApplying(reward.id); setError(null);
+        const tapId = reward.program_id || reward.id;
+        setApplying(tapId); setError(null);
         try {
             const res = await base44.functions.invoke('posLoyalty', {
-                action: 'redeem', restaurant_id: restaurantId, phone: result.phone, reward_id: reward.id, subtotal: cartSubtotal,
+                action: 'redeem', restaurant_id: restaurantId, phone: result.phone, subtotal: cartSubtotal, items,
+                ...(reward.program_id ? { program_id: reward.program_id } : { reward_id: reward.id }),
             });
             const data = res?.data || {};
             if (data.error) throw new Error(data.error);
             onRewardApplied({ coupon_code: data.coupon_code, discount_amount: data.discount_amount, loyalty: true, reward_name: data.reward_name });
-            onCustomerChange({ phone: result.phone, points: data.points_left, is_new: false });
+            onCustomerChange({ phone: result.phone, points: data.points_left ?? customer?.points ?? result.available_points, is_new: false });
             toast.success(`${data.reward_name} applied`);
             setOpen(false);
         } catch (e) {
@@ -138,7 +144,34 @@ export default function POSLoyaltyPanel({ restaurantId, cartSubtotal, isDark, cu
                             )}
 
                             <div className="space-y-2 max-h-72 overflow-y-auto">
-                                {(result.rewards || []).length === 0 && <p className={`text-xs ${sub}`}>No rewards set up yet.</p>}
+                                {(result.stamp_cards || []).map(c => (
+                                    <div key={c.program_id} className={`px-3 py-2 rounded-xl border ${c.ready ? 'border-accent-500/60' : (isDark ? 'border-white/[0.08]' : 'border-gray-200')}`}>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <p className={`text-sm font-medium truncate ${text}`}>{c.name}</p>
+                                                <p className={`text-xs ${sub}`}>
+                                                    {Math.min(c.stamps, c.stamps_required)}/{c.stamps_required} stamps
+                                                    {c.ready ? (c.value > 0 ? ` · ${c.item ? `free ${c.item}` : c.reward_label} - takes ${money(c.value)} off` : ' · reward ready - add the item to the order') : ` · ${c.stamps_required - c.stamps} to go`}
+                                                </p>
+                                            </div>
+                                            {c.ready && (
+                                                <button
+                                                    onClick={() => apply(c)}
+                                                    disabled={c.value <= 0 || couponActive || discountActive || !!applying}
+                                                    className={`${POS_TOUCH.control} px-4 rounded-xl text-xs font-semibold bg-accent-500 hover:bg-accent-400 text-white disabled:opacity-40`}
+                                                >
+                                                    {applying === c.program_id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Apply'}
+                                                </button>
+                                            )}
+                                        </div>
+                                        <div className="flex gap-1 mt-2 flex-wrap">
+                                            {Array.from({ length: Math.min(c.stamps_required, 12) }).map((_, i) => (
+                                                <span key={i} className={`h-2.5 w-2.5 rounded-full ${i < c.stamps ? 'bg-accent-500' : (isDark ? 'bg-white/10' : 'bg-gray-200')}`} />
+                                            ))}
+                                        </div>
+                                    </div>
+                                ))}
+                                {(result.rewards || []).length === 0 && (result.stamp_cards || []).length === 0 && <p className={`text-xs ${sub}`}>No rewards set up yet.</p>}
                                 {(result.rewards || []).map(r => (
                                     <div key={r.id} className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${isDark ? 'border-white/[0.08]' : 'border-gray-200'}`}>
                                         <div className="min-w-0">
