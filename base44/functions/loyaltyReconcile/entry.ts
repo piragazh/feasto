@@ -1,0 +1,118 @@
+/**
+ * loyaltyReconcile — nightly check that every stored balance agrees with its
+ * history. READ-ONLY: it changes no balance, it only reports.
+ *
+ * The balance is still a stored number updated by each award, redemption and
+ * correction; the history (LoyaltyTransaction) is the record. The loyalty plan
+ * moves to "the balance is worked out from the history" only once this check has
+ * been clean for a few weeks. Until then it shows where the two disagree, and
+ * finds orders that earned more than once.
+ *
+ *   history = earned - redeemed - expired - reversed + adjusted (signed)
+ *
+ * Skipped: the old pooled balances (service account, "anonymous") and email
+ * balances already merged into a phone - their history moved with them.
+ *
+ * Runs from the "Loyalty Nightly Balance Check" workflow (no user session) or
+ * from Super Admin (admin only). The last report is saved in SystemSettings
+ * under `loyalty_reconcile_last` for the admin screen.
+ */
+import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
+
+const POOL_KEYS = ['service+949a924c-c009-496c-9305-9354a07e4e6b@no-reply.base44.com', 'anonymous'];
+const REPORT_KEY = 'loyalty_reconcile_last';
+
+/** Signed effect of one history entry on the balance. */
+function effect(t) {
+    const p = Math.floor(Number(t.points || 0));
+    switch (t.transaction_type) {
+        case 'earned': return Math.abs(p);
+        case 'redeemed': return -Math.abs(p);
+        case 'expired': return -Math.abs(p);
+        case 'reversed': return -Math.abs(p);
+        case 'adjusted': return p;
+        default: return 0;
+    }
+}
+
+Deno.serve(async (req) => {
+    if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 });
+    try {
+        const base44 = createClientFromRequest(req);
+        let caller = 'workflow';
+        try {
+            const user = await base44.auth.me();
+            if (!user || user.role !== 'admin') return Response.json({ error: 'Admin only' }, { status: 403 });
+            caller = user.email;
+        } catch (_) {
+            // No session: the nightly workflow. Read-only, so safe to allow.
+        }
+
+        const E = base44.asServiceRole.entities;
+        const balances = (await E.LoyaltyPoints.filter({}, '-created_date', 10000)) || [];
+        const history = (await E.LoyaltyTransaction.filter({}, 'created_date', 50000)) || [];
+
+        const byKey = new Map();
+        const earnedByOrder = new Map();
+        for (const t of history) {
+            byKey.set(t.user_email, (byKey.get(t.user_email) || 0) + effect(t));
+            if (t.transaction_type === 'earned' && t.order_id && !POOL_KEYS.includes(t.user_email)) {
+                const list = earnedByOrder.get(t.order_id) || [];
+                list.push(t);
+                earnedByOrder.set(t.order_id, list);
+            }
+        }
+
+        const mismatches = [];
+        let checked = 0;
+        for (const b of balances) {
+            if (POOL_KEYS.includes(b.user_email) || b.merged_into) continue;
+            checked++;
+            const stored = Math.floor(Number(b.total_points || 0));
+            const fromHistory = byKey.get(b.user_email) || 0;
+            if (stored !== fromHistory) {
+                mismatches.push({ key: b.user_email, stored, history: fromHistory, difference: stored - fromHistory });
+            }
+        }
+        mismatches.sort((a, b) => Math.abs(b.difference) - Math.abs(a.difference));
+
+        const duplicateOrders = [];
+        for (const [orderId, list] of earnedByOrder) {
+            if (list.length > 1) {
+                duplicateOrders.push({
+                    order_id: orderId, key: list[0].user_email, entries: list.length,
+                    extra_points: list.slice(1).reduce((s, t) => s + Math.abs(Math.floor(Number(t.points || 0))), 0),
+                });
+            }
+        }
+        duplicateOrders.sort((a, b) => b.extra_points - a.extra_points);
+
+        const report = {
+            ran_at: new Date().toISOString(),
+            ran_by: caller,
+            balances_checked: checked,
+            mismatches: mismatches.length,
+            points_out: mismatches.reduce((s, m) => s + Math.abs(m.difference), 0),
+            duplicate_orders: duplicateOrders.length,
+            duplicate_points: duplicateOrders.reduce((s, d) => s + d.extra_points, 0),
+            top_mismatches: mismatches.slice(0, 25),
+            top_duplicates: duplicateOrders.slice(0, 25),
+            clean: mismatches.length === 0 && duplicateOrders.length === 0,
+        };
+
+        try {
+            const row = (await E.SystemSettings.filter({ setting_key: REPORT_KEY }))?.[0];
+            const value = JSON.stringify(report);
+            if (row) await E.SystemSettings.update(row.id, { setting_value: value });
+            else await E.SystemSettings.create({ setting_key: REPORT_KEY, setting_value: value });
+        } catch (e) {
+            console.error('[RECONCILE] could not save the report:', e?.message);
+        }
+
+        console.log(`[RECONCILE] ${checked} balances: ${mismatches.length} mismatches (${report.points_out} pts), ${duplicateOrders.length} orders earned twice (${report.duplicate_points} pts)`);
+        return Response.json(report);
+    } catch (error) {
+        console.error('[RECONCILE] error:', error?.message || error);
+        return Response.json({ error: error?.message || 'Reconcile failed' }, { status: 500 });
+    }
+});
