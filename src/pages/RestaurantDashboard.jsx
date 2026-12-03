@@ -35,6 +35,7 @@ import DriverPerformance from '@/components/restaurant/DriverPerformance';
 import RestaurantCRM from '@/components/crm/RestaurantCRM';
 import RefundManagement from '@/components/restaurant/RefundManagement';
 import PromotionManagement from '@/components/restaurant/PromotionManagement';
+import LoyaltyOffersManagement from '@/components/restaurant/LoyaltyOffersManagement';
 import OrderBatching from '@/components/restaurant/OrderBatching';
 import OrderModification from '@/components/restaurant/OrderModification';
 import OfflineOrdersReview from '@/components/restaurant/OfflineOrdersReview';
@@ -84,6 +85,7 @@ const buildNavSections = (restaurant, pendingOrders, unreadMessagesCount, refund
         items: [
             { id: 'coupons', label: 'Coupons', icon: Tag },
             { id: 'promotions', label: 'Promotions', icon: Sparkles },
+            { id: 'loyalty', label: 'Loyalty stamps', icon: Star },
             { id: 'ai-marketing', label: 'AI Assistant', icon: Sparkles },
             ...(restaurant?.media_screen_enabled ? [{ id: 'media', label: 'Media Screens', icon: Monitor }] : []),
         ]
@@ -453,6 +455,7 @@ function RestaurantDashboardInner() {
                 <Tabs value={activeTab} onValueChange={setActiveTab}>
                     <TabsContent value="coupons"><CouponsManagement restaurantId={restaurant.id} restaurantName={restaurant.name} /></TabsContent>
                     <TabsContent value="promotions"><PromotionManagement restaurantId={restaurant.id} /></TabsContent>
+                    <TabsContent value="loyalty"><LoyaltyOffersManagement restaurantId={restaurant.id} /></TabsContent>
                     <TabsContent value="ai-marketing"><AIMarketingAssistant restaurantId={restaurant.id} /></TabsContent>
                     {restaurant?.media_screen_enabled && (
                         <TabsContent value="media">
