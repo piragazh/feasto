@@ -487,8 +487,8 @@ export default function LoyaltyProgramSettings() {
                                                 <p className="text-xs text-gray-600">{tx.description}</p>
                                                 <p className="text-xs text-gray-400 mt-1">{new Date(tx.created_date).toLocaleString()}</p>
                                             </div>
-                                            <Badge variant={tx.transaction_type === 'earned' ? 'default' : 'destructive'} className="ml-2 flex-shrink-0">
-                                                {tx.transaction_type === 'earned' ? '+' : '-'}{tx.points || 0} pts
+                                            <Badge variant={(tx.transaction_type === 'earned' || (tx.transaction_type === 'adjusted' && Number(tx.points) >= 0)) ? 'default' : 'destructive'} className="ml-2 flex-shrink-0">
+                                                {(tx.transaction_type === 'earned' || (tx.transaction_type === 'adjusted' && Number(tx.points) >= 0)) ? '+' : '-'}{Math.abs(Number(tx.points || 0))} pts
                                             </Badge>
                                         </div>
                                     ))}

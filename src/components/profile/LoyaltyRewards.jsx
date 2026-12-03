@@ -359,7 +359,8 @@ export default function LoyaltyRewards({ user }) {
                                     {pointsHistory.map((transaction) => {
                                         const isExpired = transaction.is_expired;
                                         const isRedeemed = transaction.transaction_type === 'redeemed';
-                                        const isEarned = transaction.transaction_type === 'earned';
+                                        // Adds to the balance: earned, or a correction that adds points.
+                                        const isEarned = transaction.transaction_type === 'earned' || (transaction.transaction_type === 'adjusted' && Number(transaction.points) > 0);
                                         
                                         return (
                                             <div

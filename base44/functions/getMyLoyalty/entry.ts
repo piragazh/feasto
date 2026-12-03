@@ -177,7 +177,10 @@ Deno.serve(async (req) => {
         if (!key) return Response.json({ key: null, record: null, transactions: [], coupons: [] });
 
         const record = (await E.LoyaltyPoints.filter({ user_email: key }))?.[0] || null;
+        // 0-point entries are internal notes (e.g. a balance corrected to match
+        // its history) - nothing the customer needs to see.
         const transactions = ((await E.LoyaltyTransaction.filter({ user_email: key })) || [])
+            .filter(t => Number(t.points || 0) !== 0)
             .sort((a, b) => new Date(b.created_date) - new Date(a.created_date))
             .slice(0, 100);
 

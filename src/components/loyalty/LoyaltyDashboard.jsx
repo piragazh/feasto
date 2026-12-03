@@ -240,8 +240,8 @@ export default function LoyaltyDashboard({ userEmail }) {
                                             </p>
                                         </div>
                                         <div className="text-right">
-                                            <p className={`font-bold ${txn.transaction_type === 'earned' ? 'text-green-600' : 'text-red-600'}`}>
-                                                    {txn.transaction_type === 'earned' ? `+${Math.abs(txn.points)}` : `-${Math.abs(txn.points)}`}
+                                            <p className={`font-bold ${(txn.transaction_type === 'earned' || (txn.transaction_type === 'adjusted' && Number(txn.points) > 0)) ? 'text-green-600' : 'text-red-600'}`}>
+                                                    {(txn.transaction_type === 'earned' || (txn.transaction_type === 'adjusted' && Number(txn.points) > 0)) ? `+${Math.abs(txn.points)}` : `-${Math.abs(txn.points)}`}
                                                 </p>
                                             <Badge variant="outline" className="text-xs capitalize">
                                                 {txn.transaction_type}
