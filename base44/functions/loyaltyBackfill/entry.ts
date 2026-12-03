@@ -1,30 +1,35 @@
 /**
  * loyaltyBackfill — hand points stuck in pooled balances back to the customers
- * who earned them (rewritten Dec 2026).
+ * who earned them, and keep every customer's share EXACTLY right.
  *
- * Online orders are created by a service account, and older ones had no
- * customer at all ("anonymous"), so their points were credited to those POOLS
- * instead of the customer. This hands every pooled point back, keyed by the
- * phone on the order that earned it.
+ * Online orders were created by a service account, and older ones had no
+ * customer at all ("anonymous"), so their points went to those POOLS instead of
+ * the customer. Each pooled order belongs to the phone on that order.
  *
- * WHY THE REWRITE
- *   The first version counted every order created by the service account. Orders
- *   since the awarding fix ALREADY earned under the customer's phone, so it would
- *   have credited them twice; and the pool holds duplicate "earned" entries for
- *   the same order (an old race), so the pool total overstates what is owed.
- *   This version reads the pool's OWN entries and counts each order once.
+ * HOW IT WORKS - TOTALS, NOT FLAGS (rewritten 3 Dec 2026)
+ *   The first run on 3 Dec hit Base44's limit of 140 updates a minute. Customers
+ *   whose points HAD been credited were reported as failed, the order flags that
+ *   should have stopped a re-run were never written, and pressing the button
+ *   again credited them a second time.
  *
- * ALWAYS DRY RUN FIRST - admin only (Super Admin > Loyalty Program > Top Customers)
- *   { "dry_run": true }                    -> report only, writes NOTHING (default)
- *   { "dry_run": false, "confirm": "YES" } -> hands the points back
+ *   So this no longer trusts flags. Every call works out, per phone:
+ *     owed     = points of each pooled order, counted ONCE (the pool holds up to
+ *                six duplicate entries per order)
+ *     credited = every repair credit already on that phone, plus corrections
+ *   and writes ONE "adjusted" entry for the difference - negative where a
+ *   customer was credited twice, positive where they were missed. Running it
+ *   again finds a difference of zero, so it can never double-count.
  *
- * SAFE TO RE-RUN: credited orders are marked loyalty_backfilled and spent pool
- * entries are marked is_expired, so nothing is ever credited twice. The pools
- * are kept (at zero) with an entry explaining the clear-out.
+ *   Work is done in small batches to stay under the rate limit; the admin
+ *   screen calls it repeatedly until `remaining` is 0. When nothing is left the
+ *   two pools are cleared to zero with an entry explaining why.
+ *
+ * Admin only.  { "dry_run": true } = report only (default).
+ *              { "dry_run": false, "confirm": "YES" } = apply one batch.
  */
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 
-// Loyalty phone identity: MIRROR of src/lib/loyalty-identity.js.
+// MIRROR of src/lib/loyalty-identity.js
 function normalizeUkPhone(phone) {
     let digits = String(phone ?? '').replace(/\D/g, '');
     if (!digits) return '';
@@ -43,10 +48,81 @@ function phoneLoyaltyKey(phone) {
     return n ? `phone:${n}` : null;
 }
 
-
 const POOL_KEYS = ['service+949a924c-c009-496c-9305-9354a07e4e6b@no-reply.base44.com', 'anonymous'];
 // Points were only ever awarded on completion; a refunded or cancelled order earns nothing.
 const COUNTABLE = ['confirmed', 'preparing', 'ready_for_collection', 'out_for_delivery', 'delivered', 'collected', 'refund_rejected_by_restaurant'];
+const CREDIT_MARK = 'had not reached your balance';   // text of every repair credit
+const FIX_MARK = 'Repair correction';                  // text of every correction
+const BATCH = 25;                                      // customers per call (2 writes each)
+
+const isRateLimit = (e) => /rate limit|429/i.test(String(e?.message || e));
+
+/** What every phone is owed from the pools, each order counted once. */
+async function owedByPhone(E) {
+    const owed = new Map();
+    const pools = [];
+    for (const poolKey of POOL_KEYS) {
+        const txs = (await E.LoyaltyTransaction.filter({ user_email: poolKey, transaction_type: 'earned' }, 'created_date', 5000)) || [];
+        const firstPerOrder = new Map();
+        for (const t of txs) if (t.order_id && !firstPerOrder.has(t.order_id)) firstPerOrder.set(t.order_id, t);
+        const ids = [...firstPerOrder.keys()];
+        const orders = new Map();
+        for (let i = 0; i < ids.length; i += 100) {
+            const chunk = await E.Order.filter({ id: { $in: ids.slice(i, i + 100) } }, '-created_date', 200);
+            for (const o of chunk || []) orders.set(o.id, o);
+        }
+        const pool = { key: poolKey, entries: txs.length, distinct_orders: ids.length, owed_points: 0,
+                       skipped: { order_missing: 0, not_completed: 0, no_phone: 0 } };
+        for (const [orderId, t] of firstPerOrder) {
+            const o = orders.get(orderId);
+            if (!o) { pool.skipped.order_missing++; continue; }
+            if (!COUNTABLE.includes(o.status)) { pool.skipped.not_completed++; continue; }
+            const key = phoneLoyaltyKey(o.phone ?? o.customer_phone ?? o.guest_phone);
+            if (!key) { pool.skipped.no_phone++; continue; }
+            const pts = Math.max(0, Math.floor(Number(t.points || 0)));
+            const row = owed.get(key) || { points: 0, orders: 0 };
+            row.points += pts;
+            row.orders += 1;
+            owed.set(key, row);
+            pool.owed_points += pts;
+        }
+        const rec = (await E.LoyaltyPoints.filter({ user_email: poolKey }))?.[0];
+        pool.balance_now = Math.floor(Number(rec?.total_points || 0));
+        pool.record_id = rec?.id || null;
+        pools.push(pool);
+    }
+    return { owed, pools };
+}
+
+/** What every phone has already been credited by the repair (credits + corrections). */
+async function creditedByPhone(E) {
+    let rows;
+    try {
+        rows = await E.LoyaltyTransaction.filter({ description: { $regex: `${CREDIT_MARK}|^${FIX_MARK}` } }, 'created_date', 5000);
+    } catch (_) {
+        // No regex support: read the two kinds and filter here.
+        const earned = (await E.LoyaltyTransaction.filter({ transaction_type: 'earned' }, 'created_date', 10000)) || [];
+        const adjusted = (await E.LoyaltyTransaction.filter({ transaction_type: 'adjusted' }, 'created_date', 5000)) || [];
+        rows = [...earned, ...adjusted];
+    }
+    const credited = new Map();
+    for (const t of rows || []) {
+        const d = String(t.description || '');
+        const isCredit = t.transaction_type === 'earned' && d.includes(CREDIT_MARK);
+        const isFix = t.transaction_type === 'adjusted' && d.startsWith(FIX_MARK);
+        if (!isCredit && !isFix) continue;
+        const row = credited.get(t.user_email) || { points: 0, orders: 0 };
+        row.points += Math.floor(Number(t.points || 0));
+        if (isCredit) {
+            const m = d.match(/from (\d+) earlier order/);
+            row.orders += m ? Number(m[1]) : 0;
+        } else {
+            row.orders += Math.floor(Number(t.orders_delta || 0));
+        }
+        credited.set(t.user_email, row);
+    }
+    return credited;
+}
 
 Deno.serve(async (req) => {
     if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 });
@@ -59,106 +135,109 @@ Deno.serve(async (req) => {
         const body = await req.json().catch(() => ({}));
         const apply = body.dry_run === false;
         if (apply && body.confirm !== 'YES') {
-            return Response.json({ error: 'Set confirm:"YES" to hand the points back' }, { status: 400 });
+            return Response.json({ error: 'Set confirm:"YES" to apply' }, { status: 400 });
         }
         const E = base44.asServiceRole.entities;
-        const report = { dry_run: !apply, pools: [], recipients: 0, points_handed_back: 0 };
 
-        // ── 1. Pools ────────────────────────────────────────────────────────
-        const byPhone = new Map();
-        const spentTxIds = [];
-        for (const poolKey of POOL_KEYS) {
-            const txs = ((await E.LoyaltyTransaction.filter({ user_email: poolKey, transaction_type: 'earned' }, 'created_date', 5000)) || [])
-                .filter(t => !t.is_expired);
-            const firstPerOrder = new Map();
-            for (const t of txs) {
-                spentTxIds.push(t.id);
-                if (t.order_id && !firstPerOrder.has(t.order_id)) firstPerOrder.set(t.order_id, t);
-            }
-            const ids = [...firstPerOrder.keys()];
-            const orders = new Map();
-            for (let i = 0; i < ids.length; i += 100) {
-                const chunk = await E.Order.filter({ id: { $in: ids.slice(i, i + 100) } }, '-created_date', 200);
-                for (const o of chunk || []) orders.set(o.id, o);
-            }
-            const pool = { key: poolKey, entries: txs.length, distinct_orders: ids.length,
-                           points_in_entries: txs.reduce((s, t) => s + Math.floor(Number(t.points || 0)), 0),
-                           counted_points: 0, skipped: { order_missing: 0, not_completed: 0, already_done: 0, no_phone: 0 } };
-            for (const [orderId, t] of firstPerOrder) {
-                const o = orders.get(orderId);
-                if (!o) { pool.skipped.order_missing++; continue; }
-                if (o.loyalty_backfilled) { pool.skipped.already_done++; continue; }
-                if (!COUNTABLE.includes(o.status)) { pool.skipped.not_completed++; continue; }
-                const key = phoneLoyaltyKey(o.phone ?? o.customer_phone ?? o.guest_phone);
-                if (!key) { pool.skipped.no_phone++; continue; }
-                const pts = Math.max(0, Math.floor(Number(t.points || 0)));
-                const row = byPhone.get(key) || { key, points: 0, orders: [], latest: null };
-                row.points += pts;
-                row.orders.push(orderId);
-                if (!row.latest || new Date(o.created_date) > new Date(row.latest)) row.latest = o.created_date;
-                byPhone.set(key, row);
-                pool.counted_points += pts;
-            }
-            const rec = (await E.LoyaltyPoints.filter({ user_email: poolKey }))?.[0];
-            pool.balance_before = Math.floor(Number(rec?.total_points || 0));
-            pool.record_id = rec?.id || null;
-            report.pools.push(pool);
+        const { owed, pools } = await owedByPhone(E);
+        const credited = await creditedByPhone(E);
+
+        const todo = [];
+        for (const key of new Set([...owed.keys(), ...credited.keys()])) {
+            const o = owed.get(key) || { points: 0, orders: 0 };
+            const c = credited.get(key) || { points: 0, orders: 0 };
+            const dp = o.points - c.points;
+            const dor = o.orders - c.orders;
+            if (dp !== 0 || dor !== 0) todo.push({ key, owed: o.points, credited: c.points, dp, dor });
         }
-        const recipients = [...byPhone.values()].sort((a, b) => b.points - a.points);
-        report.recipients = recipients.length;
-        report.points_handed_back = recipients.reduce((s, r) => s + r.points, 0);
-        report.top = recipients.slice(0, 15).map(r => ({ phone: r.key.slice(6), points: r.points, orders: r.orders.length }));
+        todo.sort((a, b) => a.dp - b.dp);   // biggest over-credits first
 
-        if (apply) {
-            let credited = 0, failed = 0;
-            for (const r of recipients) {
-                try {
-                    const rec = (await E.LoyaltyPoints.filter({ user_email: r.key }))?.[0];
-                    if (rec) {
-                        await E.LoyaltyPoints.update(rec.id, {
-                            total_points: Math.floor(Number(rec.total_points || 0)) + r.points,
-                            points_earned: Math.floor(Number(rec.points_earned || 0)) + r.points,
-                            orders_count: Math.floor(Number(rec.orders_count || 0)) + r.orders.length,
-                        });
-                    } else {
-                        await E.LoyaltyPoints.create({
-                            user_email: r.key, phone: r.key.slice(6),
-                            total_points: r.points, points_earned: r.points, points_redeemed: 0,
-                            orders_count: r.orders.length, tier: 'bronze',
-                        });
-                    }
-                    const expires = new Date(new Date(r.latest || Date.now()).getTime() + 365 * 86400000);
-                    await E.LoyaltyTransaction.create({
-                        user_email: r.key, transaction_type: 'earned', points: r.points,
-                        expires_at: (expires > new Date() ? expires : new Date(Date.now() + 30 * 86400000)).toISOString(),
-                        description: `Points from ${r.orders.length} earlier order(s) that had not reached your balance`,
+        const poolsToClear = pools.filter(p => p.record_id && p.balance_now > 0);
+        const report = {
+            dry_run: !apply,
+            customers_owed: owed.size,
+            points_owed: [...owed.values()].reduce((s, r) => s + r.points, 0),
+            to_fix: todo.length,
+            over_credited: todo.filter(t => t.dp < 0).length,
+            points_to_remove: -todo.filter(t => t.dp < 0).reduce((s, t) => s + t.dp, 0),
+            under_credited: todo.filter(t => t.dp > 0).length,
+            points_to_add: todo.filter(t => t.dp > 0).reduce((s, t) => s + t.dp, 0),
+            pools: pools.map(({ record_id, ...p }) => p),
+            pools_to_clear: poolsToClear.length,
+            sample: todo.slice(0, 10).map(t => ({ phone: t.key.replace('phone:', ''), owed: t.owed, credited: t.credited, change: t.dp })),
+        };
+        report.remaining = todo.length + (poolsToClear.length ? 1 : 0);
+
+        if (!apply) return Response.json(report);
+
+        // ── Apply one batch ─────────────────────────────────────────────────
+        let fixed = 0, clamped = 0, stoppedByLimit = false;
+        for (const t of todo.slice(0, BATCH)) {
+            let entry = null;
+            try {
+                // The correction is recorded first; if the balance write then fails
+                // it is removed again, so entries and balance always agree.
+                entry = await E.LoyaltyTransaction.create({
+                    user_email: t.key,
+                    transaction_type: 'adjusted',
+                    points: t.dp,
+                    orders_delta: t.dor,
+                    description: t.dp < 0
+                        ? `${FIX_MARK}: ${-t.dp} points that were credited twice on 3 Dec removed`
+                        : `${FIX_MARK}: ${t.dp} points from earlier orders added`,
+                });
+                const rec = (await E.LoyaltyPoints.filter({ user_email: t.key }))?.[0];
+                if (rec) {
+                    const total = Math.floor(Number(rec.total_points || 0)) + t.dp;
+                    if (total < 0) clamped++;
+                    await E.LoyaltyPoints.update(rec.id, {
+                        total_points: Math.max(0, total),
+                        points_earned: Math.max(0, Math.floor(Number(rec.points_earned || 0)) + t.dp),
+                        orders_count: Math.max(0, Math.floor(Number(rec.orders_count || 0)) + t.dor),
                     });
-                    for (const id of r.orders) await E.Order.update(id, { loyalty_backfilled: true });
-                    credited += r.points;
-                } catch (e) {
-                    failed++;
-                    console.error(`[BACKFILL] credit failed for ${r.key}: ${e?.message}`);
+                } else if (t.dp > 0) {
+                    await E.LoyaltyPoints.create({
+                        user_email: t.key, phone: t.key.replace('phone:', ''),
+                        total_points: t.dp, points_earned: t.dp, points_redeemed: 0,
+                        orders_count: Math.max(0, t.dor), tier: 'bronze',
+                    });
                 }
+                fixed++;
+            } catch (e) {
+                if (entry) { try { await E.LoyaltyTransaction.delete(entry.id); } catch (_) {} }
+                console.error(`[BACKFILL] correction for ${t.key} not applied: ${e?.message}`);
+                if (isRateLimit(e)) { stoppedByLimit = true; break; }
             }
-            if (!failed) {
-                for (const id of spentTxIds) await E.LoyaltyTransaction.update(id, { is_expired: true });
-                for (const p of report.pools) {
-                    if (!p.record_id) continue;
+        }
+
+        // Pools are cleared only once every customer is right.
+        let poolsCleared = 0;
+        if (!stoppedByLimit && fixed === todo.length) {
+            for (const p of pools) {
+                if (!p.record_id || p.balance_now <= 0) continue;
+                try {
                     await E.LoyaltyPoints.update(p.record_id, { total_points: 0 });
                     await E.LoyaltyTransaction.create({
-                        user_email: p.key, transaction_type: 'expired', points: -p.balance_before,
-                        description: `Pooled balance cleared: ${p.counted_points} points handed back to customers by phone; the rest were duplicate or unattributable entries`,
+                        user_email: p.key, transaction_type: 'expired', points: -p.balance_now,
+                        description: `Pooled balance cleared: ${p.owed_points} points belong to customers and were handed back by phone; the rest were duplicate or unattributable entries`,
                     });
+                    poolsCleared++;
+                } catch (e) {
+                    console.error(`[BACKFILL] could not clear pool ${p.key}: ${e?.message}`);
+                    if (isRateLimit(e)) { stoppedByLimit = true; break; }
                 }
             }
-            report.credited = credited;
-            report.credit_failures = failed;
         }
 
-        console.log(`[BACKFILL] ${apply ? 'applied' : 'dry run'} by ${user.email}:`, JSON.stringify(report));
+        report.fixed_this_call = fixed;
+        report.clamped_at_zero = clamped;
+        report.pools_cleared_this_call = poolsCleared;
+        report.remaining = (todo.length - fixed) + (poolsToClear.length - poolsCleared);
+        report.wait_seconds = report.remaining > 0 ? (stoppedByLimit ? 60 : 20) : 0;
+        console.log(`[BACKFILL] batch by ${user.email}: fixed ${fixed}, pools cleared ${poolsCleared}, remaining ${report.remaining}`);
         return Response.json(report);
     } catch (error) {
         console.error('[BACKFILL] error:', error?.message || error);
-        return Response.json({ error: error?.message || 'Repair failed' }, { status: 500 });
+        return Response.json({ error: error?.message || 'Backfill failed' }, { status: 500 });
     }
 });
