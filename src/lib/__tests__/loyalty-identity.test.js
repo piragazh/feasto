@@ -35,6 +35,25 @@ describe('one customer, one balance', () => {
     });
 });
 
+describe('the restaurant country decides how a local number is read', () => {
+    it('a Sri Lankan customer is one key however they write their number', () => {
+        for (const p of ['0771234567', '771234567', '94771234567', '+94 77 123 4567', '0094771234567']) {
+            expect(phoneLoyaltyKey(p, 'LK')).toBe('phone:+94771234567');
+        }
+    });
+
+    it('UK keys are unchanged, so existing balances keep working', () => {
+        expect(phoneLoyaltyKey('+44 7123 456789', 'GB')).toBe('phone:07123456789');
+        expect(phoneLoyaltyKey('07123456789')).toBe('phone:07123456789');
+        expect(phoneLoyaltyKey('+44 7123 456789', 'LK')).toBe('phone:07123456789');
+    });
+
+    it('a number typed with its country code keeps it anywhere', () => {
+        expect(phoneLoyaltyKey('+94 77 123 4567', 'GB')).toBe('phone:+94771234567');
+        expect(phoneLoyaltyKey('+33 6 12 34 56 78', 'GB')).toBe('phone:+33612345678');
+    });
+});
+
 describe('different people stay different', () => {
     it('two numbers never collide', () => {
         expect(normalizeUkPhone('07123456789')).not.toBe(normalizeUkPhone('07123456788'));
