@@ -42,6 +42,18 @@
       "type": "string",
       "description": "Which balance the points belong to: 'legacy_platform' (spendable at any restaurant - every point earned before a restaurant switches on the new loyalty module) or a restaurant id"
     },
+    "funded_by": {
+      "type": "string",
+      "enum": [
+        "restaurant",
+        "mealdrop"
+      ],
+      "description": "For a redemption: who pays for the reward. Restaurant points are paid for by that restaurant; legacy (platform) points spent at a restaurant on the new module are paid for by MealDrop and credited to the restaurant through Finance."
+    },
+    "coupon_code": {
+      "type": "string",
+      "description": "The reward coupon a redemption created, so an unused reward can give its points back"
+    },
     "orders_delta": {
       "description": "For an 'adjusted' entry: how much the customer's order count was changed by",
       "type": "number"
