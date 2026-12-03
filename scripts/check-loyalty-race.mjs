@@ -17,14 +17,14 @@ console.log = console.warn = console.error = () => {};
 const check = (label, ok, detail = '') => { checks.push(!!ok); LOG(`  ${ok ? '✓' : '✗ WRONG'}  ${label.padEnd(60)} ${detail}`); };
 const jitter = () => new Promise(r => setTimeout(r, Math.random() * 30));
 
-function world({ phoneBal = null, account = null, failBalance = 0, orderOver = {} } = {}) {
+function world({ phoneBal = null, account = null, failBalance = 0, orderOver = {}, restaurant = { id: 'r1' } } = {}) {
   const db = { LoyaltyPoints: [], LoyaltyTransaction: [] };
   let n = 0, clock = Date.parse('2026-12-02T15:00:00Z');
   const ctl = { failBalance };
   if (phoneBal !== null) db.LoyaltyPoints.push({ id: 'ph', user_email: 'phone:07123456789', total_points: phoneBal, points_earned: phoneBal, orders_count: 1 });
   if (account !== null) db.LoyaltyPoints.push({ id: 'acc', user_email: 'sam@x.com', total_points: account, points_earned: account, orders_count: 1 });
   const order = { id: 'o1', restaurant_id: 'r1', restaurant_name: 'Tilbury', total: 20, status: 'delivered', created_by: 'service+1@no-reply.base44.com', customer_email: 'sam@x.com', phone: '07123456789', ...orderOver };
-  const rows = (name) => name === 'Order' ? [order] : name === 'Restaurant' ? [{ id: 'r1' }] : name === 'SystemSettings' ? [] : (db[name] ||= []);
+  const rows = (name) => name === 'Order' ? [order] : name === 'Restaurant' ? [restaurant] : name === 'SystemSettings' ? [] : (db[name] ||= []);
   const table = (name) => ({
     filter: async (q = {}) => { await jitter(); return rows(name).filter(r => Object.entries(q).every(([k, v]) => r[k] === v)).map(r => ({ ...r })); },
     create: async (d) => {
@@ -50,8 +50,9 @@ function world({ phoneBal = null, account = null, failBalance = 0, orderOver = {
     return { status: r.status, ...(await r.json()) };
   };
   const bal = (k = 'phone:07123456789') => db.LoyaltyPoints.find(r => r.user_email === k);
+  const rbal = (k = 'phone:07123456789') => (db.LoyaltyBalance || []).find(r => r.loyalty_key === k && r.restaurant_id === restaurant.id);
   const earned = () => db.LoyaltyTransaction.filter(t => t.order_id === 'o1' && t.transaction_type === 'earned');
-  return { call, db, order, bal, earned, ctl };
+  return { call, db, order, bal, rbal, earned, ctl };
 }
 
 // The bug: six saves of the same order fire six calls at once.
@@ -94,6 +95,22 @@ for (let round = 1; round <= 5; round++) {
 { const w = world({ phoneBal: 490 });
   await w.call();
   check('tier follows lifetime earned (510 -> silver)', w.bal().tier === 'silver', w.bal().tier); }
+
+// ── Restaurant on the new loyalty module: earns into its own balance ──────────
+{ const w = world({ phoneBal: 100, restaurant: { id: 'r1', loyalty_v2_enabled: true } });
+  const results = await Promise.all(Array.from({ length: 5 }, () => w.call()));
+  check('v2 restaurant: earns into its own balance, exactly once', w.rbal()?.total_points === 20 && results.filter(r => r.success).length === 1,
+        `restaurant ${w.rbal()?.total_points}`);
+  check('v2 restaurant: the platform (legacy) balance is untouched', w.bal().total_points === 100, `legacy ${w.bal().total_points}`);
+  check('v2 restaurant: entry scoped to the restaurant', w.earned()[0]?.scope_id === 'r1', w.earned()[0]?.scope_id); }
+
+{ const w = world({ phoneBal: 100 });
+  await w.call();
+  check('restaurant not on v2: legacy scope as before', w.earned()[0]?.scope_id === 'legacy_platform' && w.bal().total_points === 120); }
+
+{ const w = world({ phoneBal: 100, orderOver: { order_source: 'third_party' } });
+  const r = await w.call();
+  check('marketplace order: earns nothing', !!r.skipped && w.bal().total_points === 100 && w.earned().length === 0, r.skipped); }
 
 const good = checks.filter(Boolean).length;
 LOG(`\n  ${good}/${checks.length} correct`);
