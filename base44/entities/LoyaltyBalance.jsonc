@@ -1,0 +1,59 @@
+{
+  "name": "LoyaltyBalance",
+  "type": "object",
+  "properties": {
+    "loyalty_key": {
+      "type": "string",
+      "description": "The customer: 'phone:07123456789' (UK) or 'phone:+94771234567' - the same key as LoyaltyPoints.user_email"
+    },
+    "restaurant_id": {
+      "type": "string",
+      "description": "The restaurant this balance belongs to. Points here can only be spent at this restaurant, which also pays for the rewards (loyalty plan D1/D8)."
+    },
+    "total_points": {
+      "type": "number",
+      "default": 0,
+      "description": "Points available to spend at this restaurant"
+    },
+    "points_earned": {
+      "type": "number",
+      "default": 0,
+      "description": "Lifetime points earned at this restaurant"
+    },
+    "points_redeemed": {
+      "type": "number",
+      "default": 0,
+      "description": "Lifetime points spent at this restaurant"
+    },
+    "orders_count": {
+      "type": "number",
+      "default": 0,
+      "description": "Orders that earned here"
+    },
+    "last_order_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "loyalty_key",
+    "restaurant_id"
+  ],
+  "rls": {
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}
