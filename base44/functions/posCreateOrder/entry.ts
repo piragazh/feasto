@@ -582,7 +582,12 @@ Deno.serve(async (req) => {
             const otherCoupons = validatedCoupons.filter(vc => vc.coupon.discount_type !== 'percentage').sort((a, b) => a.coupon.code.localeCompare(b.coupon.code));
             const orderedCoupons = [...percentageCoupons, ...otherCoupons];
 
-            const maxCouponDiscount = serverSubtotal * MAX_COUPON_DISCOUNT_RATIO;
+            // A loyalty reward the customer paid for with points (owner-locked,
+            // never stackable) is worth its full value up to the subtotal: a free
+            // milkshake on a small order must not be cut to half price. Every
+            // other coupon keeps the 50% cap.
+            const soleLoyaltyReward = orderedCoupons.length === 1 && !!orderedCoupons[0].coupon.loyalty_owner;
+            const maxCouponDiscount = soleLoyaltyReward ? serverSubtotal : serverSubtotal * MAX_COUPON_DISCOUNT_RATIO;
             let accumulated = 0;
 
             for (const vc of orderedCoupons) {
