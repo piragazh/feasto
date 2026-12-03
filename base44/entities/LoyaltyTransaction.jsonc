@@ -23,6 +23,10 @@
       "description": "Related order ID",
       "type": "string"
     },
+    "orders_delta": {
+      "description": "For an 'adjusted' entry: how much the customer's order count was changed by",
+      "type": "number"
+    },
     "points": {
       "description": "Points amount (positive for earned, negative for redeemed)",
       "type": "number"
@@ -40,11 +44,13 @@
       "type": "string"
     },
     "transaction_type": {
-      "description": "Type of transaction",
+      "description": "earned / redeemed / expired; adjusted = a correction (points may be negative); reversed = points taken back, e.g. a refunded order",
       "enum": [
         "earned",
         "redeemed",
-        "expired"
+        "expired",
+        "adjusted",
+        "reversed"
       ],
       "type": "string"
     },
