@@ -19,49 +19,64 @@
  * customer who typed "+44 7123 456789" earned points under 07123456789 and was
  * then told they had none. Every place that touches the phone must agree exactly.
  *
- * SYNC RULE: mirrored in functions/awardLoyaltyPoints, getGuestLoyaltyPoints,
- * getMyLoyalty, redeemReward, redeemGuestReward and loyaltyMergeAccounts.
- * scripts/check-loyalty-identity.mjs executes them side by side.
+ * SYNC RULE: the phone rule is copied, byte for byte, between the
+ * `loyalty-phone` markers into every loyalty backend function and the two
+ * order paths (verifyAndCreateOrder, posCreateOrder) from
+ * scripts/loyalty-phone.snippet.js. scripts/check-loyalty-identity.mjs checks
+ * the copies and runs them side by side with this library.
  */
 
-/**
- * A UK mobile or landline in any of the ways people actually write it, reduced
- * to one canonical form: 0 followed by the national number.
- *
- *   07123456789, 07123 456789, (07123) 456-789,
- *   +447123456789, 447123456789, 00447123456789   →  07123456789
- *
- * A number that isn't recognisably UK keeps its digits, so international
- * customers still get a stable key rather than being merged together.
- * Returns '' for anything too short to be a phone number.
- */
-export function normalizeUkPhone(phone) {
-    let digits = String(phone ?? '').replace(/\D/g, '');
+// loyalty-phone:start
+// SYNC RULE: server copy of the loyalty phone rule in src/lib/loyalty-identity.js.
+// Every copy must be identical to scripts/loyalty-phone.snippet.js;
+// scripts/check-loyalty-identity.mjs enforces it and compares every copy with
+// the library across UK, Sri Lankan and foreign numbers.
+//
+// A phone number is the customer's identity, so every place must reduce it to
+// the SAME key. `country` is the restaurant's country (Restaurant.country):
+//   UK (the default) - unchanged: 07123456789, +44 7123..., 0044..., 7123...
+//                      all become 07123456789
+//   Sri Lanka        - 0771234567, 771234567, 94771234567, +94 77 123 4567
+//                      all become +94771234567
+//   Any number typed with + or 00 keeps its own country: +33612345678
+// Returns '' for anything too short to be a phone number.
+export const LOYALTY_PHONE_COUNTRY_CODES = { GB: '44', LK: '94' };
+export function normalizeUkPhone(phone, country = 'GB') {
+    const raw = String(phone ?? '').trim();
+    let digits = raw.replace(/\D/g, '');
     if (!digits) return '';
+    let international = raw.startsWith('+');
+    if (digits.startsWith('00')) { digits = digits.slice(2); international = true; }
+    const c = typeof country === 'string' && country.trim() ? country.trim().toUpperCase() : 'GB';
 
-    // International dialling prefix, e.g. 0044…
-    if (digits.startsWith('00')) digits = digits.slice(2);
-
-    // UK country code in any remaining form, e.g. 447123456789
-    if (digits.startsWith('44') && digits.length >= 11) {
+    // UK in any international form stays in the UK national form.
+    if (digits.startsWith('44') && digits.length >= 11 && (international || c === 'GB')) {
         digits = '0' + digits.slice(2);
+        return digits.length >= 9 ? digits : '';
     }
+    // Any other number typed with its country code keeps it.
+    if (international) return digits.length >= 8 ? `+${digits}` : '';
 
-    // A UK national number without its leading 0, e.g. 7123456789
-    if (digits.length === 10 && digits.startsWith('7')) {
-        digits = '0' + digits;
+    if (c === 'GB') {
+        // A UK national number without its leading 0, e.g. 7123456789
+        if (digits.length === 10 && digits.startsWith('7')) digits = '0' + digits;
+        return digits.length >= 9 ? digits : '';
     }
-
-    // Too short to be real - treat as no number rather than inventing a key
-    // that several different customers could collide on.
-    return digits.length >= 9 ? digits : '';
+    const cc = LOYALTY_PHONE_COUNTRY_CODES[c];
+    if (!cc) return digits.length >= 9 ? digits : '';   // unknown country: digits as typed
+    if (digits.startsWith(cc) && digits.length >= cc.length + 8) return `+${digits}`;
+    if (digits.startsWith('0')) digits = digits.slice(1);
+    return digits.length >= 7 ? `+${cc}${digits}` : '';
 }
 
-/** The key a phone-identified balance is stored under. */
-export function phoneLoyaltyKey(phone) {
-    const n = normalizeUkPhone(phone);
+export function phoneLoyaltyKey(phone, country = 'GB') {
+    const n = normalizeUkPhone(phone, country);
     return n ? `phone:${n}` : null;
 }
+// loyalty-phone:end
+
+/** Same rule, by a name that does not say UK. */
+export const normalizeLoyaltyPhone = normalizeUkPhone;
 
 /**
  * Accounts that are NOT a customer. Online orders are created by a service
@@ -85,8 +100,8 @@ export function orderAccountEmail(order) {
 }
 
 /** The phone on an order, as a loyalty key. */
-export function orderPhoneKey(order) {
-    return phoneLoyaltyKey(order?.phone ?? order?.customer_phone ?? order?.guest_phone);
+export function orderPhoneKey(order, country = 'GB') {
+    return phoneLoyaltyKey(order?.phone ?? order?.customer_phone ?? order?.guest_phone, country);
 }
 
 /**
@@ -95,8 +110,8 @@ export function orderPhoneKey(order) {
  * Phone first, for everyone. The account email is used only when the order
  * carries no usable phone at all.
  */
-export function loyaltyIdentifier(order) {
-    const phoneKey = orderPhoneKey(order);
+export function loyaltyIdentifier(order, country = 'GB') {
+    const phoneKey = orderPhoneKey(order, country);
     if (phoneKey) return { type: 'phone', key: phoneKey };
     const account = orderAccountEmail(order);
     return account ? { type: 'email', key: account } : null;
@@ -106,9 +121,9 @@ export function loyaltyIdentifier(order) {
  * Does this order show an account balance and a phone balance belonging to the
  * same person? If so the account balance is merged INTO the phone balance.
  */
-export function mergeCandidate(order) {
+export function mergeCandidate(order, country = 'GB') {
     const accountKey = orderAccountEmail(order);
-    const phoneKey = orderPhoneKey(order);
+    const phoneKey = orderPhoneKey(order, country);
     return (accountKey && phoneKey) ? { accountKey, phoneKey } : null;
 }
 
@@ -116,8 +131,8 @@ export function mergeCandidate(order) {
  * Which balance a signed-in customer sees and spends: their profile phone,
  * or their account email only if they have no usable phone on file.
  */
-export function loyaltyKeyForUser(user) {
-    const phoneKey = phoneLoyaltyKey(user?.phone);
+export function loyaltyKeyForUser(user, country = 'GB') {
+    const phoneKey = phoneLoyaltyKey(user?.phone, country);
     if (phoneKey) return { type: 'phone', key: phoneKey };
     return user?.email ? { type: 'email', key: user.email } : null;
 }
