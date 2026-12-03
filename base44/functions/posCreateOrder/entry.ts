@@ -29,6 +29,55 @@ function _normalizePhone(phone) {
     if (digits.startsWith('07') && digits.length === 11) digits = '44' + digits.slice(1);
     return digits.length >= 10 ? digits : null;
 }
+// loyalty-phone:start
+// SYNC RULE: server copy of the loyalty phone rule in src/lib/loyalty-identity.js.
+// Every copy must be identical to scripts/loyalty-phone.snippet.js;
+// scripts/check-loyalty-identity.mjs enforces it and compares every copy with
+// the library across UK, Sri Lankan and foreign numbers.
+//
+// A phone number is the customer's identity, so every place must reduce it to
+// the SAME key. `country` is the restaurant's country (Restaurant.country):
+//   UK (the default) - unchanged: 07123456789, +44 7123..., 0044..., 7123...
+//                      all become 07123456789
+//   Sri Lanka        - 0771234567, 771234567, 94771234567, +94 77 123 4567
+//                      all become +94771234567
+//   Any number typed with + or 00 keeps its own country: +33612345678
+// Returns '' for anything too short to be a phone number.
+const LOYALTY_PHONE_COUNTRY_CODES = { GB: '44', LK: '94' };
+function normalizeUkPhone(phone, country = 'GB') {
+    const raw = String(phone ?? '').trim();
+    let digits = raw.replace(/\D/g, '');
+    if (!digits) return '';
+    let international = raw.startsWith('+');
+    if (digits.startsWith('00')) { digits = digits.slice(2); international = true; }
+    const c = typeof country === 'string' && country.trim() ? country.trim().toUpperCase() : 'GB';
+
+    // UK in any international form stays in the UK national form.
+    if (digits.startsWith('44') && digits.length >= 11 && (international || c === 'GB')) {
+        digits = '0' + digits.slice(2);
+        return digits.length >= 9 ? digits : '';
+    }
+    // Any other number typed with its country code keeps it.
+    if (international) return digits.length >= 8 ? `+${digits}` : '';
+
+    if (c === 'GB') {
+        // A UK national number without its leading 0, e.g. 7123456789
+        if (digits.length === 10 && digits.startsWith('7')) digits = '0' + digits;
+        return digits.length >= 9 ? digits : '';
+    }
+    const cc = LOYALTY_PHONE_COUNTRY_CODES[c];
+    if (!cc) return digits.length >= 9 ? digits : '';   // unknown country: digits as typed
+    if (digits.startsWith(cc) && digits.length >= cc.length + 8) return `+${digits}`;
+    if (digits.startsWith('0')) digits = digits.slice(1);
+    return digits.length >= 7 ? `+${cc}${digits}` : '';
+}
+
+function phoneLoyaltyKey(phone, country = 'GB') {
+    const n = normalizeUkPhone(phone, country);
+    return n ? `phone:${n}` : null;
+}
+// loyalty-phone:end
+
 function _normalizeEmail(email) {
     if (!email || typeof email !== 'string') return null;
     return email.trim().toLowerCase() || null;
@@ -424,6 +473,29 @@ Deno.serve(async (req) => {
                 // Restaurant scope
                 if (coupon.restaurant_id && coupon.restaurant_id !== orderData.restaurant_id) {
                     return Response.json({ error: `Coupon "${code}" is not valid for this restaurant` }, { status: 400 });
+                }
+
+                // A loyalty reward belongs to the customer who earned it. Online
+                // checkout checked this; the till did not, so anyone holding a
+                // reward code could spend it here. The customer is matched by the
+                // shared loyalty phone rule (loyalty-phone markers), read the way
+                // this restaurant's country writes numbers.
+                const rewardOwner = String(coupon.loyalty_owner || '').trim().toLowerCase();
+                if (rewardOwner) {
+                    const posCountry = restaurants[0]?.country || 'GB';
+                    const customerKeys = [
+                        phoneLoyaltyKey(orderData.phone || orderData.guest_phone || orderData.customer_phone, posCountry),
+                        orderData.guest_email ? `email:${String(orderData.guest_email).trim().toLowerCase()}` : null,
+                        orderData.customer_email ? `email:${String(orderData.customer_email).trim().toLowerCase()}` : null,
+                    ].filter(Boolean).map(k => k.toLowerCase());
+                    if (!customerKeys.includes(rewardOwner)) {
+                        return Response.json({
+                            error: customerKeys.length
+                                ? `Coupon "${code}" is a loyalty reward for a different customer`
+                                : `Coupon "${code}" is a loyalty reward - add the customer's phone number to use it`,
+                            code: 'REWARD_NOT_YOURS',
+                        }, { status: 400 });
+                    }
                 }
 
                 // Date range
