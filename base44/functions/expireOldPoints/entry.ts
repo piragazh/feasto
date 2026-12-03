@@ -24,32 +24,54 @@ Deno.serve(async (req) => {
             return new Date(t.created_date) < oneYearAgo;
         });
 
-        let expiredCount = 0;
-        const userPointsMap = {};
+        // Old pooled balances were handed back to customers on 3 Dec 2026; their
+        // entries are history only and must never expire against anyone.
+        const POOL_KEYS = ['service+949a924c-c009-496c-9305-9354a07e4e6b@no-reply.base44.com', 'anonymous'];
 
-        // Mark transactions as expired and track points to deduct per user
+        let expiredCount = 0;
+        // Points to take off, per balance: the platform-wide (legacy) balance, or
+        // a restaurant's own balance on the new loyalty module.
+        const toDeduct = new Map();   // "key|scope" -> { key, scope, points }
+
         for (const transaction of expiredTransactions) {
             await base44.asServiceRole.entities.LoyaltyTransaction.update(transaction.id, {
                 is_expired: true
             });
+            expiredCount++;
+            if (POOL_KEYS.includes(transaction.user_email)) continue;
 
-            // Track points to deduct per user (only positive earned points)
             const pts = Math.abs(transaction.points || 0);
             if (pts > 0) {
-                if (!userPointsMap[transaction.user_email]) userPointsMap[transaction.user_email] = 0;
-                userPointsMap[transaction.user_email] += pts;
+                const scope = transaction.scope_id && transaction.scope_id !== 'legacy_platform' ? transaction.scope_id : null;
+                const id = `${transaction.user_email}|${scope || ''}`;
+                const row = toDeduct.get(id) || { key: transaction.user_email, scope, points: 0 };
+                row.points += pts;
+                toDeduct.set(id, row);
             }
-            expiredCount++;
         }
 
-        // Update loyalty points for each affected user
-        for (const userEmail in userPointsMap) {
-            const userPoints = await base44.asServiceRole.entities.LoyaltyPoints.filter({ user_email: userEmail });
+        for (const { key, scope, points: pointsToDeduct } of toDeduct.values()) {
+            if (scope) {
+                const bal = (await base44.asServiceRole.entities.LoyaltyBalance.filter({ loyalty_key: key, restaurant_id: scope }))?.[0];
+                if (!bal) continue;
+                const deducted = Math.min(pointsToDeduct, Math.max(0, bal.total_points || 0));
+                await base44.asServiceRole.entities.LoyaltyBalance.update(bal.id, {
+                    total_points: Math.max(0, (bal.total_points || 0) - pointsToDeduct),
+                });
+                await base44.asServiceRole.entities.LoyaltyTransaction.create({
+                    user_email: key, transaction_type: 'expired', points: -deducted,
+                    scope_id: scope, source: 'system',
+                    description: `${deducted} points expired`,
+                });
+                continue;
+            }
+            const userPoints = await base44.asServiceRole.entities.LoyaltyPoints.filter({ user_email: key });
             if (userPoints.length > 0) {
                 const loyaltyRecord = userPoints[0];
-                const pointsToDeduct = userPointsMap[userEmail];
+                // Only what is still in the balance can expire (some may already be spent).
+                const deducted = Math.min(pointsToDeduct, Math.max(0, loyaltyRecord.total_points || 0));
                 const newTotal = Math.max(0, (loyaltyRecord.total_points || 0) - pointsToDeduct);
-                
+
                 // Tier still based on lifetime earned - expiry doesn't change tier
                 const totalEarned = loyaltyRecord.points_earned || 0;
                 let tier = 'bronze';
@@ -62,12 +84,12 @@ Deno.serve(async (req) => {
                     tier
                 });
 
-                // Create expiration transaction record
                 await base44.asServiceRole.entities.LoyaltyTransaction.create({
-                    user_email: userEmail,
+                    user_email: key,
                     transaction_type: 'expired',
-                    points: -pointsToDeduct,
-                    description: `${pointsToDeduct} points expired`
+                    points: -deducted,
+                    scope_id: 'legacy_platform', source: 'system',
+                    description: `${deducted} points expired`
                 });
             }
         }
