@@ -195,7 +195,26 @@ Deno.serve(async (req) => {
         const coupons = lists.flat().filter(c => c && !seen.has(c.id) && seen.add(c.id))
             .sort((a, b) => new Date(b.created_date) - new Date(a.created_date));
 
+        // Points earned at restaurants on the new loyalty module: one balance per
+        // restaurant, spendable only there.
+        let restaurant_balances = [];
+        try {
+            const rows = ((await E.LoyaltyBalance.filter({ loyalty_key: key })) || []).filter(b => Number(b.total_points || 0) > 0 || Number(b.points_earned || 0) > 0);
+            const names = new Map();
+            for (const b of rows) {
+                if (!names.has(b.restaurant_id)) {
+                    const r = (await E.Restaurant.filter({ id: b.restaurant_id }).catch(() => []))?.[0];
+                    names.set(b.restaurant_id, r?.name || 'Restaurant');
+                }
+            }
+            restaurant_balances = rows.map(b => ({
+                restaurant_id: b.restaurant_id, restaurant_name: names.get(b.restaurant_id),
+                total_points: Math.floor(Number(b.total_points || 0)), orders_count: Math.floor(Number(b.orders_count || 0)),
+            })).sort((a, b) => b.total_points - a.total_points);
+        } catch (_) { /* never fail the profile for this */ }
+
         return Response.json({
+            restaurant_balances,
             key,
             key_type: key.startsWith('phone:') ? 'phone' : 'email',
             record: record && {
