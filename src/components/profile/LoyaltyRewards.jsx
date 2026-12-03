@@ -153,6 +153,26 @@ export default function LoyaltyRewards({ user }) {
                 </CardContent>
             </Card>
 
+            {/* Points earned at restaurants on the new loyalty: spendable only there, at the till */}
+            {(myLoyalty?.restaurant_balances || []).length > 0 && (
+                <Card>
+                    <CardHeader>
+                        <CardTitle className="text-base">Points at your restaurants</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-2">
+                        {myLoyalty.restaurant_balances.map(b => (
+                            <div key={b.restaurant_id} className="flex items-center justify-between p-3 border rounded-lg">
+                                <div>
+                                    <p className="font-medium">{b.restaurant_name}</p>
+                                    <p className="text-xs text-gray-600">{b.orders_count} {b.orders_count === 1 ? 'order' : 'orders'} · spend them there - give your phone number at the counter</p>
+                                </div>
+                                <Badge variant="outline" className="text-orange-600 border-orange-200">{b.total_points} pts</Badge>
+                            </div>
+                        ))}
+                    </CardContent>
+                </Card>
+            )}
+
             {/* Stats */}
             <div className="grid md:grid-cols-3 gap-4">
                 <Card>
