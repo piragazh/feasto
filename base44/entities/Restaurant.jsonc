@@ -504,6 +504,16 @@
       "type": "number",
       "default": 1
     },
+    "loyalty_v2_enabled": {
+      "type": "boolean",
+      "default": false,
+      "description": "New loyalty module (per-restaurant balance, stamps, visits, wallet card, POS rewards panel). Off by default; the existing platform points keep running until this is switched on. See the Mealdrop project doc loyalty-module-plan."
+    },
+    "loyalty_v2_switched_on_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When loyalty_v2_enabled was first switched on. Points earned before this are legacy (spendable anywhere); after it they belong to this restaurant."
+    },
     "theme_primary_color": {
       "type": "string",
       "default": "#f97316"
