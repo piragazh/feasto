@@ -80,7 +80,14 @@ Deno.serve(async (req) => {
         const base44 = createClientFromRequest(req);
         const { phone, reward_id, restaurant_id } = await req.json();
 
-        const key = phoneLoyaltyKey(phone);
+        // Read the number the way the restaurant's country writes it (UK when unknown),
+        // the same rule that awarded the points.
+        let country = 'GB';
+        const rid = restaurant_id || null;
+        if (rid) {
+            try { country = (await base44.asServiceRole.entities.Restaurant.filter({ id: rid }))?.[0]?.country || 'GB'; } catch (_) {}
+        }
+        const key = phoneLoyaltyKey(phone, country);
         if (!key || !reward_id) {
             return Response.json({ error: 'A phone number and a reward are required' }, { status: 400 });
         }

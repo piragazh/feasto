@@ -64,27 +64,38 @@ Deno.serve(async (req) => {
 
     try {
         const base44 = createClientFromRequest(req);
-        const { phone, orderId } = await req.json();
+        const { phone, orderId, restaurant_id } = await req.json();
 
         if (!phone && !orderId) {
             return new Response(JSON.stringify({ error: 'phone or orderId required' }), { status: 400 });
         }
 
-        // Coerce to string first to prevent crash if number is passed
-        // Same rule as awarding - these two disagreed, so a customer who typed
-        // their number in international form was shown a balance of zero.
-        let normalizedPhone = normalizeUkPhone(phone);
-
-        // If orderId provided, verify phone matches order (security check)
+        // The restaurant's country decides how a local number is read, exactly as
+        // when the points were awarded (UK when unknown).
+        const countryOf = async (rid) => {
+            if (!rid) return 'GB';
+            try { return (await base44.asServiceRole.entities.Restaurant.filter({ id: rid }))?.[0]?.country || 'GB'; }
+            catch (_) { return 'GB'; }
+        };
+        let order = null;
         if (orderId) {
             const orders = await base44.asServiceRole.entities.Order.filter({ id: orderId });
             if (!orders?.length) {
                 return new Response(JSON.stringify({ error: 'Order not found' }), { status: 404 });
             }
-            const order = orders[0];
+            order = orders[0];
+        }
+        const country = await countryOf(order?.restaurant_id || restaurant_id);
+
+        // Same rule as awarding - these two disagreed, so a customer who typed
+        // their number in international form was shown a balance of zero.
+        let normalizedPhone = normalizeUkPhone(phone, country);
+
+        // If orderId provided, verify phone matches order (security check)
+        if (order) {
             // Normalised the same way, or a customer whose order stored
             // "+447..." is told their own phone "does not match" and refused.
-            const orderPhone = normalizeUkPhone(order.phone ?? order.customer_phone ?? order.guest_phone);
+            const orderPhone = normalizeUkPhone(order.phone ?? order.customer_phone ?? order.guest_phone, country);
 
             // If phone provided, verify it matches the order
             if (phone && orderPhone !== normalizedPhone) {
