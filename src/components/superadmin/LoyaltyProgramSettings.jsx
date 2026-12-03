@@ -50,6 +50,27 @@ export default function LoyaltyProgramSettings() {
         queryFn: () => base44.entities.LoyaltyPoints.list(),
     });
 
+    // The new loyalty module, switched on one restaurant at a time (loyalty plan
+    // phase 2). From the moment it is on, that restaurant's orders earn into its
+    // own balance; points earned before stay platform-wide and are spent first.
+    const toggleLoyaltyV2 = async (restaurant) => {
+        const turningOn = !restaurant.loyalty_v2_enabled;
+        const msg = turningOn
+            ? `Switch on the new loyalty for ${restaurant.name}?\n\nFrom now on its orders earn points that can only be spent there, and the till shows the loyalty panel. Points customers already have stay usable everywhere.`
+            : `Switch off the new loyalty for ${restaurant.name}?\n\nIts orders go back to earning platform-wide points. Points already earned there stay in its balance.`;
+        if (!window.confirm(msg)) return;
+        try {
+            await base44.entities.Restaurant.update(restaurant.id, {
+                loyalty_v2_enabled: turningOn,
+                ...(turningOn && !restaurant.loyalty_v2_switched_on_at ? { loyalty_v2_switched_on_at: new Date().toISOString() } : {}),
+            });
+            queryClient.invalidateQueries({ queryKey: ['restaurants'] });
+            toast.success(`New loyalty ${turningOn ? 'on' : 'off'} for ${restaurant.name}`);
+        } catch (e) {
+            toast.error(e?.message || 'Could not change the setting');
+        }
+    };
+
     const { data: restaurants = [] } = useQuery({
         queryKey: ['restaurants'],
         queryFn: () => base44.entities.Restaurant.list(),
@@ -522,9 +543,19 @@ export default function LoyaltyProgramSettings() {
                                                     <p className="text-xs text-gray-600">{restaurant.cuisine_type}</p>
                                                 </div>
                                             </div>
-                                            <Badge variant="outline" className="flex-shrink-0">
-                                                {restaurant.loyalty_points_multiplier || 1}x multiplier
-                                            </Badge>
+                                            <div className="flex items-center gap-2 flex-shrink-0">
+                                                <Badge variant="outline">
+                                                    {restaurant.loyalty_points_multiplier || 1}x multiplier
+                                                </Badge>
+                                                <Button
+                                                    size="sm"
+                                                    variant={restaurant.loyalty_v2_enabled ? 'default' : 'outline'}
+                                                    onClick={() => toggleLoyaltyV2(restaurant)}
+                                                    title="New loyalty: this restaurant's own points balance and the till's loyalty panel"
+                                                >
+                                                    New loyalty: {restaurant.loyalty_v2_enabled ? 'On' : 'Off'}
+                                                </Button>
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
