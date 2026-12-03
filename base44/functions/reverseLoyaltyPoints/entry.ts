@@ -60,6 +60,9 @@ Deno.serve(async (req) => {
         if (!earned.length) return ok({ skipped: 'Order earned no points' });
         const earnedPts = earned.reduce((s, t) => s + Math.max(0, Math.floor(Number(t.points || 0))), 0);
         let key = earned[0].user_email;
+        // Which balance the points went to: a restaurant on the new loyalty
+        // module (LoyaltyBalance), or the platform-wide (legacy) LoyaltyPoints.
+        const scope = earned[0].scope_id && earned[0].scope_id !== 'legacy_platform' ? earned[0].scope_id : null;
 
         // Full or partial.
         const total = Number(order.total || 0);
@@ -73,8 +76,10 @@ Deno.serve(async (req) => {
         if (toReverse <= 0) return ok({ pointsReversed: 0, message: 'Already reversed' });
 
         // The balance may have moved since (an email balance merged into the phone).
-        const first = (await E.LoyaltyPoints.filter({ user_email: key }))?.[0];
-        if (first?.merged_into) key = first.merged_into;
+        if (!scope) {
+            const first = (await E.LoyaltyPoints.filter({ user_email: key }))?.[0];
+            if (first?.merged_into) key = first.merged_into;
+        }
 
         // ── Claim: of several calls at once, only the oldest entry stands ──────
         const mine = await E.LoyaltyTransaction.create({
@@ -84,6 +89,8 @@ Deno.serve(async (req) => {
             order_id: orderId,
             restaurant_id: order.restaurant_id,
             restaurant_name: order.restaurant_name || '',
+            scope_id: scope || 'legacy_platform',
+            source: 'system',
             description: share < 1
                 ? `${toReverse} points taken back: part of the order was refunded`
                 : `${toReverse} points taken back: the order was ${order.status}`,
@@ -103,14 +110,17 @@ Deno.serve(async (req) => {
         }
 
         try {
-            const rec = (await E.LoyaltyPoints.filter({ user_email: key }))?.[0];
+            const rec = scope
+                ? (await E.LoyaltyBalance.filter({ loyalty_key: key, restaurant_id: scope }))?.[0]
+                : (await E.LoyaltyPoints.filter({ user_email: key }))?.[0];
+            const Store = scope ? E.LoyaltyBalance : E.LoyaltyPoints;
             if (rec) {
                 const before = Math.floor(Number(rec.total_points || 0));
                 if (before < toReverse) {
                     console.warn(`[LOYALTY] order ${orderId}: ${toReverse} points to take back but ${key} has ${before}; balance set to 0`);
                 }
                 const fullyGone = already === 0 && share === 1;
-                await E.LoyaltyPoints.update(rec.id, {
+                await Store.update(rec.id, {
                     total_points: Math.max(0, before - toReverse),
                     points_earned: Math.max(0, Math.floor(Number(rec.points_earned || 0)) - toReverse),
                     orders_count: fullyGone ? Math.max(0, Math.floor(Number(rec.orders_count || 0)) - 1) : rec.orders_count,

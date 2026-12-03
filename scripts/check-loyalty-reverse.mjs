@@ -14,11 +14,12 @@ console.log = console.warn = console.error = () => {};
 const check = (label, ok, detail = '') => { checks.push(!!ok); LOG(`  ${ok ? '✓' : '✗ WRONG'}  ${label.padEnd(58)} ${detail}`); };
 const jitter = () => new Promise(r => setTimeout(r, Math.random() * 25));
 
-function world(order, { balance = 100, earned = 20, mergedInto = null } = {}) {
+function world(order, { balance = 100, earned = 20, mergedInto = null, scope = null } = {}) {
   let n = 0, clock = Date.parse('2026-12-03T17:00:00Z');
   const db = {
     Order: [{ id: 'o1', restaurant_id: 'r1', total: 20, ...order }],
-    LoyaltyTransaction: earned ? [{ id: 'e1', user_email: mergedInto ? 'sam@x.com' : 'phone:07123456789', order_id: 'o1', transaction_type: 'earned', points: earned }] : [],
+    LoyaltyTransaction: earned ? [{ id: 'e1', user_email: mergedInto ? 'sam@x.com' : 'phone:07123456789', order_id: 'o1', transaction_type: 'earned', points: earned, ...(scope ? { scope_id: scope } : {}) }] : [],
+    LoyaltyBalance: scope ? [{ id: 'rb', loyalty_key: 'phone:07123456789', restaurant_id: scope, total_points: 60, points_earned: 60, orders_count: 3 }] : [],
     LoyaltyPoints: mergedInto
       ? [{ id: 'acc', user_email: 'sam@x.com', total_points: 0, merged_into: mergedInto }, { id: 'ph', user_email: mergedInto, total_points: balance, points_earned: balance, orders_count: 5 }]
       : [{ id: 'ph', user_email: 'phone:07123456789', total_points: balance, points_earned: balance, orders_count: 5 }],
@@ -77,6 +78,12 @@ for (let round = 1; round <= 4; round++) {
 { const w = world({ status: 'refunded', refund_amount: 20 }, { mergedInto: 'phone:07999999999' });
   await w.call();
   check('earned under an email since merged: taken from the phone', w.ph().total_points === 80 && w.reversed()[0]?.user_email === 'phone:07999999999'); }
+
+{ const w = world({ status: 'refunded', refund_amount: 20 }, { scope: 'r1' });
+  await w.call();
+  const rb = w.db.LoyaltyBalance[0];
+  check('v2 order refunded: taken from the restaurant balance', rb.total_points === 40 && w.ph().total_points === 100, `restaurant ${rb.total_points}, legacy ${w.ph().total_points}`);
+  check('v2 reversal scoped to the restaurant', w.reversed()[0]?.scope_id === 'r1'); }
 
 const good = checks.filter(Boolean).length;
 LOG(`\n  ${good}/${checks.length} correct`);
