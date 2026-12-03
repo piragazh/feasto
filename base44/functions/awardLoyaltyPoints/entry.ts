@@ -88,8 +88,8 @@ function orderAccountEmail(order) {
     return null;
 }
 
-function orderPhoneKey(order) {
-    return phoneLoyaltyKey(order?.phone ?? order?.customer_phone ?? order?.guest_phone);
+function orderPhoneKey(order, country = 'GB') {
+    return phoneLoyaltyKey(order?.phone ?? order?.customer_phone ?? order?.guest_phone, country);
 }
 
 /**
@@ -98,8 +98,8 @@ function orderPhoneKey(order) {
  * person built two balances and the POS could never see the online one. The
  * account email is used only when the order carries no usable phone at all.
  */
-function getLoyaltyIdentifier(order) {
-    const phoneKey = orderPhoneKey(order);
+function getLoyaltyIdentifier(order, country = 'GB') {
+    const phoneKey = orderPhoneKey(order, country);
     if (phoneKey) return { type: 'phone', key: phoneKey };
     const account = orderAccountEmail(order);
     return account ? { type: 'email', key: account } : null;
@@ -323,17 +323,20 @@ Deno.serve(async (req) => {
             return new Response(JSON.stringify({ pointsAwarded: 0, message: 'Already awarded' }), { status: 200 });
         }
 
-        const identifier = getLoyaltyIdentifier(order);
-        if (!identifier) {
-            await base44.asServiceRole.entities.Order.update(orderId, { loyalty_points_awarded: true });
-            return new Response(JSON.stringify({ skipped: 'No identifier for loyalty (no email or phone)' }), { status: 200 });
-        }
-
         const restaurants = await base44.asServiceRole.entities.Restaurant.filter({ id: order.restaurant_id });
         if (!restaurants?.length) {
             return new Response(JSON.stringify({ error: 'Restaurant not found' }), { status: 404 });
         }
         const restaurant = restaurants[0];
+        // The restaurant's country decides how a local number is read (07... in the
+        // UK, 077... in Sri Lanka), so the same customer always gets the same key.
+        const country = restaurant.country || 'GB';
+
+        const identifier = getLoyaltyIdentifier(order, country);
+        if (!identifier) {
+            await base44.asServiceRole.entities.Order.update(orderId, { loyalty_points_awarded: true });
+            return new Response(JSON.stringify({ skipped: 'No identifier for loyalty (no email or phone)' }), { status: 200 });
+        }
 
         if (restaurant.loyalty_program_enabled === false) {
             await base44.asServiceRole.entities.Order.update(orderId, { loyalty_points_awarded: true });
@@ -403,12 +406,12 @@ Deno.serve(async (req) => {
                     tier: tierFor(newEarned),
                     // normalizePhone did not exist: every guest (phone) award crashed here AFTER
                     // the order was marked awarded, so guests silently lost their points.
-                    phone: identifier.type === 'phone' ? (normalizeUkPhone(order.phone ?? order.customer_phone ?? order.guest_phone) || record.phone) : record.phone,
+                    phone: identifier.type === 'phone' ? (normalizeUkPhone(order.phone ?? order.customer_phone ?? order.guest_phone, country) || record.phone) : record.phone,
                 });
             } else {
                 await base44.asServiceRole.entities.LoyaltyPoints.create({
                     user_email: identifier.key,
-                    phone: identifier.type === 'phone' ? (normalizeUkPhone(order.phone ?? order.customer_phone ?? order.guest_phone) || null) : null,
+                    phone: identifier.type === 'phone' ? (normalizeUkPhone(order.phone ?? order.customer_phone ?? order.guest_phone, country) || null) : null,
                     points_earned: pointsToAward,
                     points_redeemed: 0,
                     total_points: pointsToAward,
