@@ -54,13 +54,13 @@ export default function LoyaltyBalanceCheck() {
                         <p className={report.clean ? 'text-green-700 font-medium' : 'font-medium'}>
                             {report.clean
                                 ? `All ${report.balances_checked} balances match their history.`
-                                : `${report.mismatches} of ${report.balances_checked} balances differ (${report.points_out} points); ${report.duplicate_orders} orders earned more than once.`}
+                                : `${report.mismatches} of ${report.balances_checked} balances differ (${report.points_out} points${report.stamps_out ? `, ${report.stamps_out} stamps` : ''}); ${report.duplicate_orders} orders earned more than once.`}
                         </p>
                         <p className="text-xs text-gray-500">Last run {new Date(report.ran_at).toLocaleString()}</p>
                         {(report.top_mismatches || []).length > 0 && (
                             <ul className="text-xs text-gray-700 space-y-0.5">
                                 {report.top_mismatches.slice(0, 8).map(m => (
-                                    <li key={m.key}>{String(m.key).replace('phone:', '')}: balance {m.stored}, history {m.history}</li>
+                                    <li key={`${m.key}|${m.scope}|${m.program_id || ''}`}>{String(m.key).replace('phone:', '')}: {m.unit === 'stamps' ? 'stamp card' : 'balance'} {m.stored}, history {m.history}</li>
                                 ))}
                             </ul>
                         )}
