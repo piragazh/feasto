@@ -49,6 +49,11 @@ Deno.serve(async (req) => {
             // Must be active
             if (!c.is_active) return false;
 
+            // A loyalty reward belongs to one customer: it is applied from the
+            // loyalty panel for that customer, never picked from the staff list
+            // (which would show every customer's reward codes).
+            if (c.loyalty_owner) return false;
+
             // Must be scoped to this restaurant or be platform-wide
             if (c.restaurant_id && c.restaurant_id !== restaurant_id) return false;
 
