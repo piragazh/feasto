@@ -268,6 +268,80 @@ async function restaurantForRegion(base44, restaurantId) {
 }
 // region-limits:end
 
+/**
+ * Stamp cards (loyalty plan phase 3), for restaurants on the new module. Runs
+ * only for the call that won the order's claim, so an order stamps once.
+ *   item_stamp - one stamp per qualifying item (by menu item or category). A
+ *                free item from a stamp reward on this order earns nothing.
+ *   visit      - one stamp per order of at least min_spend, at most one per
+ *                cooldown_hours.
+ * The entry is written before the card: if the card update fails, the nightly
+ * check sees the card behind its history and "Fix" settles it.
+ */
+async function awardStamps(base44, order, restaurant, key, source) {
+    const E = base44.asServiceRole.entities;
+    const whole = (n) => Math.max(0, Math.floor(Number(n || 0)));
+    const now = Date.now();
+    const programs = ((await E.LoyaltyProgram.filter({ restaurant_id: restaurant.id, is_active: true }).catch(() => [])) || [])
+        .filter(p => whole(p.stamps_required) > 0
+            && (!p.starts_at || Date.parse(p.starts_at) <= now)
+            && (!p.ends_at || Date.parse(p.ends_at) > now));
+    if (!programs.length) return [];
+
+    const items = Array.isArray(order.items) ? order.items : [];
+    let menu = null;
+    const categoryOf = async (id) => {
+        if (!menu) {
+            menu = new Map();
+            for (const mid of [...new Set(items.map(i => i.menu_item_id).filter(Boolean))]) {
+                const m = (await E.MenuItem.filter({ id: mid }).catch(() => []))?.[0];
+                if (m) menu.set(mid, m);
+            }
+        }
+        return String(menu.get(id)?.category || '').trim().toLowerCase();
+    };
+    const usedRewards = order.coupon_code
+        ? ((await E.LoyaltyTransaction.filter({ coupon_code: String(order.coupon_code).trim().toUpperCase(), transaction_type: 'stamp_redeemed' }).catch(() => [])) || [])
+        : [];
+
+    const out = [];
+    for (const p of programs) {
+        const card = (await E.LoyaltyStampCard.filter({ loyalty_key: key, program_id: p.id }))?.[0] || null;
+        let stamps = 0;
+        if (p.type === 'item_stamp') {
+            const ids = new Set(p.qualifying_item_ids || []);
+            const cats = new Set((p.qualifying_categories || []).map(c => String(c).trim().toLowerCase()).filter(Boolean));
+            for (const it of items) {
+                const q = whole(it.quantity);
+                if (!q) continue;
+                if (ids.has(it.menu_item_id) || (cats.size && cats.has(await categoryOf(it.menu_item_id)))) stamps += q;
+            }
+            if (p.reward_type === 'free_item' && usedRewards.some(t => t.program_id === p.id)) stamps = Math.max(0, stamps - 1);
+        } else if (p.type === 'visit') {
+            const spend = Number(order.subtotal ?? order.total ?? 0);
+            const cooldown = Math.max(0, Number(p.cooldown_hours ?? 4)) * 3600 * 1000;
+            const last = card?.last_stamp_at ? Date.parse(card.last_stamp_at) : 0;
+            if (spend >= Number(p.min_spend || 0) && (!last || now - last >= cooldown)) stamps = 1;
+        }
+        if (!stamps) continue;
+
+        await E.LoyaltyTransaction.create({
+            user_email: key, transaction_type: 'stamp_earned', points: 0, stamps, program_id: p.id,
+            order_id: order.id, restaurant_id: restaurant.id, restaurant_name: restaurant.name || '',
+            scope_id: restaurant.id, source,
+            description: `${stamps} stamp${stamps > 1 ? 's' : ''} on ${p.name}`,
+        });
+        const at = new Date().toISOString();
+        if (card) {
+            await E.LoyaltyStampCard.update(card.id, { stamps: whole(card.stamps) + stamps, stamps_earned: whole(card.stamps_earned) + stamps, last_stamp_at: at });
+        } else {
+            await E.LoyaltyStampCard.create({ loyalty_key: key, restaurant_id: restaurant.id, program_id: p.id, stamps, stamps_earned: stamps, rewards_redeemed: 0, last_stamp_at: at });
+        }
+        out.push({ program_id: p.id, name: p.name, stamps });
+    }
+    return out;
+}
+
 Deno.serve(async (req) => {
     if (req.method !== 'POST') {
         return new Response(JSON.stringify({ error: 'POST only' }), { status: 400 });
@@ -483,6 +557,17 @@ Deno.serve(async (req) => {
             throw balanceErr;
         }
 
+        // Stamp cards. Never stops the points: a failure is logged and the
+        // nightly check finds a card that is behind its history.
+        let stampsAwarded = [];
+        if (v2) {
+            try {
+                stampsAwarded = await awardStamps(base44, { ...order, id: orderId }, restaurant, identifier.key, orderSource(order));
+            } catch (stampErr) {
+                console.error(`[LOYALTY] stamps for order ${orderId} failed: ${stampErr?.message}`);
+            }
+        }
+
         // Shown to the customer on the tracking page ("points from this order").
         try {
             await base44.asServiceRole.entities.Order.update(orderId, {
@@ -499,6 +584,7 @@ Deno.serve(async (req) => {
         return new Response(JSON.stringify({
             success: true,
             pointsAwarded: pointsToAward,
+            stampsAwarded,
             identifier: identifier.key,
             identifierType: identifier.type,
         }), { status: 200 });
