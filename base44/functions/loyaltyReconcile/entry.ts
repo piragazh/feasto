@@ -16,6 +16,14 @@
  * Runs from the "Loyalty Nightly Balance Check" workflow (no user session) or
  * from Super Admin (admin only). The last report is saved in SystemSettings
  * under `loyalty_reconcile_last` for the admin screen.
+ *
+ * FIXING (admin only, never from the workflow):
+ *   { "fix": true, "confirm": "YES" } sets each mismatched balance to what its
+ *   history says. The history is the record: the mismatches found so far were
+ *   writes that landed on the balance but not in the history (or the other way
+ *   round) when a run was cut off part way. Each fix leaves a 0-point `adjusted`
+ *   entry saying what the balance was, so the change is traceable without
+ *   moving the history.
  */
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 
@@ -40,12 +48,19 @@ Deno.serve(async (req) => {
     try {
         const base44 = createClientFromRequest(req);
         let caller = 'workflow';
+        let isAdmin = false;
         try {
             const user = await base44.auth.me();
             if (!user || user.role !== 'admin') return Response.json({ error: 'Admin only' }, { status: 403 });
             caller = user.email;
+            isAdmin = true;
         } catch (_) {
             // No session: the nightly workflow. Read-only, so safe to allow.
+        }
+        const body = await req.json().catch(() => ({}));
+        const fix = body.fix === true;
+        if (fix && (!isAdmin || body.confirm !== 'YES')) {
+            return Response.json({ error: 'Fixing needs an admin and confirm:"YES"' }, { status: 403 });
         }
 
         const E = base44.asServiceRole.entities;
@@ -71,7 +86,7 @@ Deno.serve(async (req) => {
             const stored = Math.floor(Number(b.total_points || 0));
             const fromHistory = byKey.get(b.user_email) || 0;
             if (stored !== fromHistory) {
-                mismatches.push({ key: b.user_email, stored, history: fromHistory, difference: stored - fromHistory });
+                mismatches.push({ id: b.id, key: b.user_email, stored, history: fromHistory, difference: stored - fromHistory });
             }
         }
         mismatches.sort((a, b) => Math.abs(b.difference) - Math.abs(a.difference));
@@ -87,15 +102,33 @@ Deno.serve(async (req) => {
         }
         duplicateOrders.sort((a, b) => b.extra_points - a.extra_points);
 
+        let fixed = 0;
+        if (fix) {
+            for (const m of mismatches) {
+                try {
+                    await E.LoyaltyPoints.update(m.id, { total_points: Math.max(0, m.history) });
+                    await E.LoyaltyTransaction.create({
+                        user_email: m.key, transaction_type: 'adjusted', points: 0, source: 'admin',
+                        description: `Balance corrected to match its history: was ${m.stored}, now ${Math.max(0, m.history)} (by ${caller})`,
+                    });
+                    fixed++;
+                } catch (e) {
+                    console.error(`[RECONCILE] could not fix ${m.key}: ${e?.message}`);
+                }
+            }
+            if (fixed === mismatches.length) mismatches.length = 0;
+        }
+
         const report = {
             ran_at: new Date().toISOString(),
+            fixed,
             ran_by: caller,
             balances_checked: checked,
             mismatches: mismatches.length,
             points_out: mismatches.reduce((s, m) => s + Math.abs(m.difference), 0),
             duplicate_orders: duplicateOrders.length,
             duplicate_points: duplicateOrders.reduce((s, d) => s + d.extra_points, 0),
-            top_mismatches: mismatches.slice(0, 25),
+            top_mismatches: mismatches.slice(0, 25).map(({ id, ...m }) => m),
             top_duplicates: duplicateOrders.slice(0, 25),
             clean: mismatches.length === 0 && duplicateOrders.length === 0,
         };
