@@ -6,40 +6,68 @@ import { Button } from "@/components/ui/button";
 import { Wrench } from 'lucide-react';
 import { toast } from 'sonner';
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 /**
- * One-off repair: hand points stuck in pooled balances (the service account and
- * "anonymous") back to the customers who earned them, by the phone on each order.
- * Always shows a preview first; nothing is written until "Hand back" is pressed.
- * Safe to press again - already-credited orders are skipped.
+ * Stuck points repair: gives every customer EXACTLY the points their pooled
+ * orders earned, by phone, and then clears the pools.
+ *
+ * It works from totals (owed vs already credited), so it fixes anyone credited
+ * twice by the 3 Dec run and can never double-count. Base44 allows 140 updates
+ * a minute, so the work runs in small batches: one press runs batches with a
+ * pause between them until nothing is left. Closing the page part way is safe -
+ * press again and it carries on.
  */
 export default function StuckPointsRepair() {
     const queryClient = useQueryClient();
     const [preview, setPreview] = useState(null);
     const [busy, setBusy] = useState(false);
+    const [progress, setProgress] = useState('');
 
-    const run = async (apply) => {
+    const invoke = async (payload) => {
+        const res = await base44.functions.invoke('loyaltyBackfill', payload);
+        const data = res?.data || {};
+        if (data.error) throw new Error(data.error);
+        return data;
+    };
+
+    const check = async () => {
+        setBusy(true);
+        try { setPreview(await invoke({ dry_run: true })); }
+        catch (e) { toast.error(e?.message || 'Could not check'); }
+        finally { setBusy(false); }
+    };
+
+    const run = async () => {
         setBusy(true);
         try {
-            const res = await base44.functions.invoke('loyaltyBackfill', apply ? { dry_run: false, confirm: 'YES' } : { dry_run: true });
-            const data = res?.data || {};
-            if (data.error) throw new Error(data.error);
-            if (apply) {
-                const failed = data.credit_failures || 0;
-                if (failed) toast.error(`${failed} customer(s) could not be credited — press again to retry them.`);
-                else toast.success(`Handed back ${data.credited} points to ${data.recipients} customers.`);
-                setPreview(null);
-                queryClient.invalidateQueries();
-            } else {
-                setPreview(data);
+            let data = await invoke({ dry_run: false, confirm: 'YES' });
+            let rounds = 0;
+            while (data.remaining > 0 && rounds++ < 40) {
+                const wait = Number(data.wait_seconds || 20);
+                for (let s = wait; s > 0; s--) {
+                    setProgress(`${data.remaining} left — next batch in ${s}s (keep this page open)`);
+                    await sleep(1000);
+                }
+                setProgress(`${data.remaining} left — working…`);
+                data = await invoke({ dry_run: false, confirm: 'YES' });
             }
+            if (data.remaining > 0) {
+                toast.error(`${data.remaining} still to do — press again to carry on.`);
+            } else {
+                toast.success('Every customer now has exactly the points their orders earned.');
+            }
+            setPreview(await invoke({ dry_run: true }));
+            queryClient.invalidateQueries();
         } catch (e) {
-            toast.error(e?.message || 'Could not run the repair');
+            toast.error(`${e?.message || 'Repair stopped'} — press again to carry on; nothing is counted twice.`);
         } finally {
+            setProgress('');
             setBusy(false);
         }
     };
 
-    const poolTotal = (preview?.pools || []).reduce((s, p) => s + (p.balance_before || 0), 0);
+    const done = preview && preview.to_fix === 0 && preview.pools_to_clear === 0;
 
     return (
         <Card className="border-amber-300">
@@ -50,37 +78,39 @@ export default function StuckPointsRepair() {
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
                 <p className="text-gray-600">
-                    Points from older online orders were credited to a system account instead of the customer.
-                    This hands them back to each customer's phone number — each order counted once.
+                    Gives each customer exactly the points their earlier online orders earned (by phone number),
+                    corrects anyone credited twice, then clears the pooled balances. Safe to run more than once.
                 </p>
                 {!preview && (
-                    <Button variant="outline" disabled={busy} onClick={() => run(false)}>
-                        {busy ? 'Checking…' : 'Check stuck points'}
+                    <Button variant="outline" disabled={busy} onClick={check}>
+                        {busy ? 'Checking…' : 'Check'}
                     </Button>
                 )}
                 {preview && (
                     <div className="space-y-2">
-                        {preview.recipients === 0 ? (
-                            <p className="font-medium">Nothing left to hand back.</p>
-                        ) : (
-                            <p className="font-medium">
-                                {preview.points_handed_back} points go back to {preview.recipients} customers.
-                                The pooled balances ({poolTotal} points) are then cleared — the difference is duplicate
-                                entries and refunded or cancelled orders.
+                        {done ? (
+                            <p className="font-medium text-green-700">
+                                All correct: {preview.points_owed} points across {preview.customers_owed} customers, pools cleared.
                             </p>
+                        ) : (
+                            <ul className="space-y-1">
+                                {preview.over_credited > 0 && (
+                                    <li>Remove <b>{preview.points_to_remove}</b> points credited twice ({preview.over_credited} customers)</li>
+                                )}
+                                {preview.under_credited > 0 && (
+                                    <li>Add <b>{preview.points_to_add}</b> points still owed ({preview.under_credited} customers)</li>
+                                )}
+                                {preview.pools_to_clear > 0 && <li>Then clear the pooled balances</li>}
+                            </ul>
                         )}
-                        <ul className="text-xs text-gray-600 space-y-1">
-                            {(preview.top || []).slice(0, 5).map(r => (
-                                <li key={r.phone}>…{String(r.phone).slice(-4)}: {r.points} pts from {r.orders} order(s)</li>
-                            ))}
-                        </ul>
+                        {progress && <p className="text-xs text-gray-600">{progress}</p>}
                         <div className="flex gap-2">
-                            {preview.recipients > 0 && (
-                                <Button disabled={busy} onClick={() => run(true)}>
-                                    {busy ? 'Handing back…' : `Hand back ${preview.points_handed_back} points`}
+                            {!done && (
+                                <Button disabled={busy} onClick={run}>
+                                    {busy ? 'Working…' : 'Fix now'}
                                 </Button>
                             )}
-                            <Button variant="ghost" disabled={busy} onClick={() => setPreview(null)}>Cancel</Button>
+                            <Button variant="ghost" disabled={busy} onClick={() => setPreview(null)}>Close</Button>
                         </div>
                     </div>
                 )}
