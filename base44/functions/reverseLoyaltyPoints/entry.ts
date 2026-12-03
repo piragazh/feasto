@@ -28,6 +28,55 @@ const POOL_KEYS = ['service+949a924c-c009-496c-9305-9354a07e4e6b@no-reply.base44
 const CLAIM_SETTLE_MS = 400;
 
 const ok = (body) => new Response(JSON.stringify(body), { status: 200 });
+const whole = (n) => Math.max(0, Math.floor(Math.abs(Number(n || 0))));
+const byAge = (x, y) => String(x.created_date || '').localeCompare(String(y.created_date || '')) || String(x.id).localeCompare(String(y.id));
+
+/**
+ * Stamps (loyalty plan phase 3). A cancelled or FULLY refunded order loses the
+ * stamps it earned; a partial refund keeps them (a stamp is a whole item or
+ * visit). Same rules as the points: only the difference from what is already
+ * reversed, claim-protected, and a card never goes below zero.
+ */
+async function reverseStamps(E, order, orderId) {
+    const total = Number(order.total || 0);
+    const refunded = Number(order.refund_amount || 0);
+    const partial = order.status === 'refunded' && refunded > 0 && total > 0 && refunded < total;
+    if (partial) return 0;
+    const earned = (await E.LoyaltyTransaction.filter({ order_id: orderId, transaction_type: 'stamp_earned' })) || [];
+    let taken = 0;
+    for (const e of earned) {
+        const target = whole(e.stamps);
+        const mineSoFar = async () => ((await E.LoyaltyTransaction.filter({ order_id: orderId, transaction_type: 'stamp_reversed' })) || [])
+            .filter(t => t.program_id === e.program_id && t.user_email === e.user_email);
+        const already = (await mineSoFar()).reduce((s, t) => s + whole(t.stamps), 0);
+        const n = target - already;
+        if (n <= 0) continue;
+        const mine = await E.LoyaltyTransaction.create({
+            user_email: e.user_email, transaction_type: 'stamp_reversed', points: 0, stamps: n,
+            program_id: e.program_id, order_id: orderId, restaurant_id: e.restaurant_id,
+            restaurant_name: e.restaurant_name || '', scope_id: e.scope_id, source: 'system',
+            description: `${n} stamp${n > 1 ? 's' : ''} taken back: the order was ${order.status}`,
+        });
+        await new Promise((r) => setTimeout(r, CLAIM_SETTLE_MS));
+        let running = 0;
+        for (const t of (await mineSoFar()).sort(byAge)) { running += whole(t.stamps); if (t.id === mine.id) break; }
+        if (running > target) { try { await E.LoyaltyTransaction.delete(mine.id); } catch (_) {} continue; }
+        const card = (await E.LoyaltyStampCard.filter({ loyalty_key: e.user_email, program_id: e.program_id }))?.[0];
+        if (card) {
+            try {
+                await E.LoyaltyStampCard.update(card.id, {
+                    stamps: Math.max(0, whole(card.stamps) - n),
+                    stamps_earned: Math.max(0, whole(card.stamps_earned) - n),
+                });
+            } catch (err) {
+                try { await E.LoyaltyTransaction.delete(mine.id); } catch (_) {}
+                throw err;
+            }
+        }
+        taken += n;
+    }
+    return taken;
+}
 
 Deno.serve(async (req) => {
     if (req.method !== 'POST') return new Response(JSON.stringify({ error: 'POST only' }), { status: 400 });
@@ -53,11 +102,19 @@ Deno.serve(async (req) => {
         if (!order) return ok({ skipped: 'Order not found' });
         if (order.status !== 'refunded' && order.status !== 'cancelled') return ok({ skipped: 'Order not refunded or cancelled' });
 
+        let stampsReversed = 0;
+        try {
+            stampsReversed = await reverseStamps(E, order, orderId);
+            if (stampsReversed) console.log(`[LOYALTY] reversed ${stampsReversed} stamps for ${order.status} order ${orderId}`);
+        } catch (e) {
+            console.error(`[LOYALTY] stamp reversal failed for ${orderId}: ${e?.message}`);
+        }
+
         // What the order earned (customer balances only - points still sitting in
         // an old pool were never the customer's).
         const earned = ((await E.LoyaltyTransaction.filter({ order_id: orderId, transaction_type: 'earned' })) || [])
             .filter(t => !POOL_KEYS.includes(t.user_email));
-        if (!earned.length) return ok({ skipped: 'Order earned no points' });
+        if (!earned.length) return ok({ skipped: 'Order earned no points', stampsReversed });
         const earnedPts = earned.reduce((s, t) => s + Math.max(0, Math.floor(Number(t.points || 0))), 0);
         let key = earned[0].user_email;
         // Which balance the points went to: a restaurant on the new loyalty
@@ -73,7 +130,7 @@ Deno.serve(async (req) => {
         const reversedSoFar = async () => ((await E.LoyaltyTransaction.filter({ order_id: orderId, transaction_type: 'reversed' })) || []);
         const already = (await reversedSoFar()).reduce((s, t) => s + Math.abs(Math.floor(Number(t.points || 0))), 0);
         const toReverse = target - already;
-        if (toReverse <= 0) return ok({ pointsReversed: 0, message: 'Already reversed' });
+        if (toReverse <= 0) return ok({ pointsReversed: 0, stampsReversed, message: 'Already reversed' });
 
         // The balance may have moved since (an email balance merged into the phone).
         if (!scope) {
@@ -132,7 +189,7 @@ Deno.serve(async (req) => {
         }
 
         console.log(`[LOYALTY] reversed ${toReverse} points from ${key} for ${order.status} order ${orderId}`);
-        return ok({ success: true, pointsReversed: toReverse, identifier: key });
+        return ok({ success: true, pointsReversed: toReverse, stampsReversed, identifier: key });
     } catch (error) {
         console.error('[LOYALTY] reverse error:', error?.message || error);
         return new Response(JSON.stringify({ error: error?.message || 'Reverse failed' }), { status: 500 });
