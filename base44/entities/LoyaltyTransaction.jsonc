@@ -54,6 +54,14 @@
       "type": "string",
       "description": "The reward coupon a redemption created, so an unused reward can give its points back"
     },
+    "program_id": {
+      "description": "For a stamp entry: the LoyaltyProgram (stamp card) it belongs to",
+      "type": "string"
+    },
+    "stamps": {
+      "description": "For a stamp entry: how many stamps (stored positive, except stamp_adjusted which is signed)",
+      "type": "number"
+    },
     "orders_delta": {
       "description": "For an 'adjusted' entry: how much the customer's order count was changed by",
       "type": "number"
@@ -75,13 +83,17 @@
       "type": "string"
     },
     "transaction_type": {
-      "description": "earned / redeemed / expired; adjusted = a correction (points may be negative); reversed = points taken back, e.g. a refunded order",
+      "description": "earned / redeemed / expired; adjusted = a correction (points may be negative); reversed = points taken back, e.g. a refunded order. stamp_* entries move stamps on a stamp card (points is 0, the count is in 'stamps'): stamp_earned +, stamp_redeemed -, stamp_reversed -, stamp_adjusted signed",
       "enum": [
         "earned",
         "redeemed",
         "expired",
         "adjusted",
-        "reversed"
+        "reversed",
+        "stamp_earned",
+        "stamp_redeemed",
+        "stamp_reversed",
+        "stamp_adjusted"
       ],
       "type": "string"
     },
