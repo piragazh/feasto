@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import NumericKeypad from './NumericKeypad';
 import POSDiscountPanel from './POSDiscountPanel';
 import ApplyPromotionDialog from './ApplyPromotionDialog';
+import POSLoyaltyPanel from './POSLoyaltyPanel';
 import { savePendingOrder } from './POSOfflineDB';
 import { publishCustomerDisplay } from './CustomerDisplay';
 import { printWithCentralizedConfig, hasPrinterForChannel, openCashDrawer } from '@/lib/printUtils';
@@ -129,7 +130,31 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
         }
         setCoupon(result);
     };
-    const handleRemoveCoupon = () => setCoupon(null);
+    // Loyalty (restaurants on the new module): the chosen customer's phone goes
+    // on the order so it earns, and a reward arrives as a one-use coupon owned by
+    // that phone. Taking the reward off - or leaving this screen without paying -
+    // gives its points back.
+    const loyaltyEnabled = restaurant?.loyalty_v2_enabled === true;
+    const [loyaltyCustomer, setLoyaltyCustomer] = useState(null);
+    const releaseLoyaltyReward = async (c) => {
+        if (!c?.loyalty) return;
+        try {
+            const res = await base44.functions.invoke('posLoyalty', { action: 'cancel', restaurant_id: restaurantId, coupon_code: c.coupon_code });
+            if (res?.data?.error) throw new Error(res.data.error);
+        } catch (e) {
+            toast.error(`Reward points could not be returned: ${e?.message || 'try again'}`);
+        }
+    };
+    const handleRemoveCoupon = () => { releaseLoyaltyReward(coupon); setCoupon(null); };
+    const loyaltyRewardRef = useRef(null);
+    const orderPlacedRef = useRef(false);
+    useEffect(() => { loyaltyRewardRef.current = coupon?.loyalty ? coupon : null; }, [coupon]);
+    useEffect(() => () => {
+        // Left the payment screen without completing the sale: return the points.
+        if (loyaltyRewardRef.current && !orderPlacedRef.current) releaseLoyaltyReward(loyaltyRewardRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    const loyaltyPhone = loyaltyEnabled && loyaltyCustomer?.phone ? loyaltyCustomer.phone : null;
 
     const cartSubtotal = cart.reduce((s, i) => s + (i.pos_price != null ? i.pos_price : i.price) * i.quantity, 0);
     // Recompute effective total from cartSubtotal to avoid stale prop
@@ -292,6 +317,8 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
             payment_method: dominantMethod,
             notes: orderNotes,
             ...(isPhoneOrder && phoneDetails.phone ? { phone: phoneDetails.phone } : {}),
+            // A loyalty customer chosen at the till: the order earns for this phone.
+            ...(!(isPhoneOrder && phoneDetails.phone) && loyaltyPhone ? { phone: loyaltyPhone } : {}),
             ...(isPhoneOrder && phoneDetails.name ? { guest_name: phoneDetails.name } : {}),
             ...(isPhoneOrder && phoneDetails.address ? { delivery_address: phoneDetails.address } : {}),
             ...(isPhoneOrder && (phoneDetails.marketing?.sms || phoneDetails.marketing?.whatsapp)
@@ -460,7 +487,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                     const changeNote = hasCash && changeNow > 0.005 ? `Change: ${money(changeNow)}` : null;
                     return [isPh && phoneDetails.notes ? phoneDetails.notes : null, isPh && phoneDetails.collectionTime && orderType === 'phone_collection' ? `Ready in: ${phoneDetails.collectionTime}` : null, splitNotes, changeNote].filter(Boolean).join(' | ') || undefined;
                 })(),
-                ...(() => { const isPh = orderType === 'phone_collection' || orderType === 'phone_delivery'; return { ...(isPh && phoneDetails.phone ? { phone: phoneDetails.phone } : {}), ...(isPh && phoneDetails.name ? { guest_name: phoneDetails.name } : {}), ...(isPh && phoneDetails.address ? { delivery_address: phoneDetails.address } : {}), ...(isPh && (phoneDetails.marketing?.sms || phoneDetails.marketing?.whatsapp) ? { marketing_opt_in: { sms: !!phoneDetails.marketing.sms, whatsapp: !!phoneDetails.marketing.whatsapp, email: false, method: 'pos_verbal' } } : {}) }; })(),
+                ...(() => { const isPh = orderType === 'phone_collection' || orderType === 'phone_delivery'; return { ...(isPh && phoneDetails.phone ? { phone: phoneDetails.phone } : {}), ...(!(isPh && phoneDetails.phone) && loyaltyPhone ? { phone: loyaltyPhone } : {}), ...(isPh && phoneDetails.name ? { guest_name: phoneDetails.name } : {}), ...(isPh && phoneDetails.address ? { delivery_address: phoneDetails.address } : {}), ...(isPh && (phoneDetails.marketing?.sms || phoneDetails.marketing?.whatsapp) ? { marketing_opt_in: { sms: !!phoneDetails.marketing.sms, whatsapp: !!phoneDetails.marketing.whatsapp, email: false, method: 'pos_verbal' } } : {}) }; })(),
             };
 
             await printReceiptAfterPayment(orderDataForPrint, finalPayments);
@@ -672,6 +699,20 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                         couponActive={!!coupon}
                         isOffline={isOffline}
                     />
+
+                    {loyaltyEnabled && (
+                        <POSLoyaltyPanel
+                            restaurantId={restaurantId}
+                            cartSubtotal={cartSubtotal}
+                            isDark={isDark}
+                            customer={loyaltyCustomer}
+                            onCustomerChange={setLoyaltyCustomer}
+                            onRewardApplied={handleApplyCoupon}
+                            couponActive={!!coupon}
+                            discountActive={!!discount}
+                            isOffline={isOffline}
+                        />
+                    )}
 
                     {/* Coupon section — server-validated, mutually exclusive with manual discount */}
                     {coupon ? (
