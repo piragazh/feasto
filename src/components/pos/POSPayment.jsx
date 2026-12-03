@@ -329,6 +329,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
         if (!navigator.onLine) {
             // Save to IndexedDB for later sync (offline path — coupon limits won't be enforced until sync)
             await savePendingOrder(orderData);
+            orderPlacedRef.current = true;
             return { offline: true };
         }
 
@@ -374,11 +375,13 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
             if (!payload?.order && !payload?.id) {
                 throw new Error('The order was not created. Please try again.');
             }
+            orderPlacedRef.current = true;   // the loyalty reward was used, keep it
             return { offline: false };
         } catch (err) {
             if (isNetworkError(err)) {
                 console.warn('[POS-PAYMENT] Backend unreachable despite navigator.onLine — queueing order offline:', err?.message || err);
                 await savePendingOrder(orderData);
+                orderPlacedRef.current = true;   // queued with its reward; it syncs later
                 return { offline: true, degraded: true };
             }
             // A genuine server-side rejection (validation, auth, tenant check) is
