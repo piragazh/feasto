@@ -814,6 +814,124 @@ async function handleMessage(ctx, m) {
 }
 
 // ── Entry point ─────────────────────────────────────────────────────────────
+// ── MealDrop alerts number (WHATSAPP_ALERTS_PHONE_NUMBER_ID) ──
+// Not a restaurant ordering channel: it sends new-order alerts to restaurants
+// (sendWhatsAppOrder) and status updates to customers (sendWhatsAppCustomer).
+// Restaurants accept / reject here (button tap, or typing ACCEPT / REJECT) -
+// the Meta replacement for the Twilio handleWhatsAppReply webhook.
+const ALERTS_PHONE_ID = Deno.env.get('WHATSAPP_ALERTS_PHONE_NUMBER_ID') || '';
+
+async function alertsReply(to, text) {
+    const token = Deno.env.get('WHATSAPP_ALERTS_TOKEN');
+    if (!token || !ALERTS_PHONE_ID) return;
+    try {
+        const res = await fetch(`${GRAPH}/${ALERTS_PHONE_ID}/messages`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { body: text } }),
+        });
+        if (!res.ok) console.error('[whatsappWebhook] alerts reply failed:', (await res.text()).slice(0, 300));
+    } catch (e) { console.error('[whatsappWebhook] alerts reply failed:', e.message); }
+}
+
+// A restaurant alert_phone (07..., +44..., 0094...) as WhatsApp digits (447..., 947...).
+function alertPhoneDigits(phone, country) {
+    const d = String(phone || '').replace(/\D/g, '');
+    if (!d) return '';
+    if (d.startsWith('00')) return d.slice(2);
+    const dial = String(country || '').toUpperCase() === 'LK' ? '94' : '44';
+    if (d.startsWith('0')) return dial + d.slice(1);
+    return d;
+}
+
+async function handleAlertsNumber(base44, db, value) {
+    for (const st of value.statuses || []) {
+        // Delivery receipts for alerts are kept on SmsLog (message_sid = wamid)
+        if (st.status !== 'delivered' && st.status !== 'failed') continue;
+        try {
+            const log = (await db.SmsLog.filter({ message_sid: st.id }))[0];
+            if (!log) continue;
+            await db.SmsLog.update(log.id, st.status === 'delivered'
+                ? { status: 'delivered', delivered_at: new Date(Number(st.timestamp) * 1000 || Date.now()).toISOString() }
+                : { status: 'failed', failure_reason: (st.errors || []).map((e) => `${e.code}: ${e.title}`).join('; ').slice(0, 300) || 'failed' });
+        } catch (e) { console.error('[whatsappWebhook] alerts status failed:', e.message); }
+    }
+
+    for (const m of value.messages || []) {
+        try {
+            const from = String(m.from || '');
+            const payload = m.button?.payload || m.interactive?.button_reply?.id || '';
+            const text = String(m.text?.body || m.button?.text || m.interactive?.button_reply?.title || '').trim().toLowerCase();
+
+            let action = null;
+            let orderId = null;
+            const tapped = /^(ACCEPT|REJECT):(.+)$/.exec(payload);
+            if (tapped) { action = tapped[1] === 'ACCEPT' ? 'confirmed' : 'cancelled'; orderId = tapped[2]; }
+            else if (text.includes('accept') || text === 'yes' || text === '1') action = 'confirmed';
+            else if (text.includes('reject') || text === 'no' || text === '2') action = 'cancelled';
+
+            const restaurants = await db.Restaurant.filter({ whatsapp_alerts_enabled: true });
+            const restaurant = restaurants.find((r) => r.alert_phone && alertPhoneDigits(r.alert_phone, r.country) === from);
+            if (!restaurant) {
+                await alertsReply(from, 'This number only sends MealDrop order alerts and order updates, and replies here are not read. For help with an order, please contact the restaurant directly.');
+                continue;
+            }
+            if (!action) {
+                await alertsReply(from, 'Tap *Accept* or *Reject* on the order alert, or reply *ACCEPT* / *REJECT*.');
+                continue;
+            }
+
+            let order = null;
+            if (orderId) {
+                order = (await db.Order.filter({ id: orderId }))[0] || null;
+                if (order && order.restaurant_id !== restaurant.id) order = null;
+            } else {
+                const pending = await db.Order.filter({ restaurant_id: restaurant.id, status: 'pending' });
+                pending.sort((a, b) => new Date(b.created_date) - new Date(a.created_date));
+                order = pending[0] || null;
+            }
+            if (!order) {
+                await alertsReply(from, `No pending order found to ${action === 'confirmed' ? 'accept' : 'reject'}.`);
+                continue;
+            }
+            const label = order.order_number || order.id.slice(-6);
+            if (order.status !== 'pending') {
+                // Also absorbs Meta's webhook retries of the same tap
+                await alertsReply(from, `Order #${label} is already ${String(order.status).replace(/_/g, ' ')}.`);
+                continue;
+            }
+
+            await db.Order.update(order.id, {
+                status: action,
+                ...(action === 'cancelled' ? { rejection_reason: 'Rejected via WhatsApp' } : {}),
+                status_history: [
+                    ...(order.status_history || []),
+                    { status: action, timestamp: new Date().toISOString(), note: `Order ${action} via WhatsApp by restaurant` },
+                ],
+            });
+            await db.Message.create({
+                order_id: order.id, restaurant_id: order.restaurant_id, sender_type: 'restaurant',
+                message: `Restaurant ${action === 'confirmed' ? 'ACCEPTED' : 'REJECTED'} order via WhatsApp`, is_read: false,
+            }).catch((e) => console.error('[whatsappWebhook] alerts Message log failed:', e.message));
+
+            // Tell the customer by SMS, exactly as the Twilio reply handler does
+            if (order.phone) {
+                await base44.asServiceRole.functions.invoke('sendSMS', {
+                    to: order.phone,
+                    message: action === 'confirmed'
+                        ? `✅ Your order #${label} from ${order.restaurant_name} has been CONFIRMED! We're preparing it now.`
+                        : `❌ Unfortunately your order #${label} from ${order.restaurant_name} has been cancelled. Please contact the restaurant for more information.`,
+                    orderId: order.id, restaurantId: order.restaurant_id, restaurantName: order.restaurant_name,
+                }).catch((e) => console.error('[whatsappWebhook] alerts customer SMS failed:', e?.message));
+            }
+
+            await alertsReply(from, `${action === 'confirmed' ? '✅' : '❌'} Order #${label} has been ${action === 'confirmed' ? 'ACCEPTED' : 'REJECTED'} successfully.`);
+        } catch (e) {
+            console.error(`[whatsappWebhook] alerts message ${m.id} failed:`, e.message);
+        }
+    }
+}
+
 Deno.serve(async (req) => {
     const url = new URL(req.url);
 
@@ -851,6 +969,12 @@ Deno.serve(async (req) => {
             if (change.field !== 'messages') continue;
             const value = change.value || {};
             const phoneNumberId = value.metadata?.phone_number_id;
+
+            // The MealDrop alerts number has its own handler (not a restaurant channel)
+            if (ALERTS_PHONE_ID && phoneNumberId === ALERTS_PHONE_ID) {
+                await handleAlertsNumber(base44, db, value).catch((e) => console.error('[whatsappWebhook] alerts handler failed:', e.message));
+                continue;
+            }
 
             // ── Delivery receipts ──
             for (const st of value.statuses || []) {
