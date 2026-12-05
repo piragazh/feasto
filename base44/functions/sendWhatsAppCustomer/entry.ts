@@ -288,7 +288,10 @@ Deno.serve(async (req) => {
                 order_id: orderId || null,
                 status: 'failed',
                 error_details: JSON.stringify(result),
-                type: 'customer_notification'
+                type: 'customer_notification',
+                provider: 'twilio',
+                is_fallback: !!metaFailure,
+                ...(metaFailure ? { failure_reason: metaFailure } : {}),
             });
             return Response.json({ error: 'Failed to send WhatsApp message', details: result }, { status: 500 });
         }
@@ -305,6 +308,9 @@ Deno.serve(async (req) => {
             status: 'sent',
             message_sid: result.sid,
             type: 'customer_notification',
+            provider: 'twilio',
+            is_fallback: !!metaFailure,
+            ...(metaFailure ? { failure_reason: metaFailure } : {}),
         });
 
         return Response.json({ success: true, messageSid: result.sid });
