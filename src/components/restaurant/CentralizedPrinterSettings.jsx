@@ -10,22 +10,30 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import {
-    Printer, Bluetooth, Usb, Wifi, Save, CheckCircle2,
+    Printer, Bluetooth, Wifi, Save, CheckCircle2,
     AlertCircle, Info, RefreshCw, ShoppingBag, Cpu,
     TabletSmartphone, ArrowRight, Zap, Plus, Trash2, FlaskConical,
     WifiOff, ChevronDown, ChevronUp, ChefHat, Receipt, ExternalLink, Circle,
-    Monitor, Smartphone, Activity
+    Smartphone, Activity, Settings
 } from 'lucide-react';
 import { toast } from 'sonner';
 import BluetoothPrinterManager from '@/components/restaurant/BluetoothPrinterManager';
 import { printerManager } from '@/components/restaurant/PrinterService';
 import PrinterStatusBadge from '@/components/restaurant/PrinterStatusBadge';
 import NetworkPrinterManager, { NetworkPrinterStatusBadge } from '@/components/restaurant/NetworkPrinterManager';
-import LocalPrintAgentPanel from '@/components/restaurant/LocalPrintAgentPanel';
 import PrinterDiagnosticTool from '@/components/restaurant/PrinterDiagnosticTool';
 import AndroidAgentSetupPanel from '@/components/restaurant/AndroidAgentSetupPanel';
 import qzTrayService from '@/lib/qzTrayService';
+import { isNativePrintApp, listNativePrinters, nativePrintRaw, nativeOpenSettings, resolveNativeTarget } from '@/lib/nativePrint';
 
+// How each printer is reached. 'usb' is a legacy value: browsers cannot print
+// to USB, only the Android app can (add the USB printer inside the app).
+const CONNECTION_TYPES = [
+    { value: 'android_app', label: 'Android POS app', icon: Smartphone, hint: 'Tablet running the MealDrop POS app' },
+    { value: 'qz_tray',     label: 'QZ Tray (PC)',    icon: Zap,        hint: 'Windows PC with QZ Tray' },
+    { value: 'network',     label: 'Network',         icon: Wifi,       hint: 'LAN printer via print agent' },
+    { value: 'bluetooth',   label: 'Bluetooth',       icon: Bluetooth,  hint: 'Chrome browser only' },
+];
 // ── Order type channels ────────────────────────────────────────────────────
 const ORDER_CHANNELS = [
     { id: 'online_order', label: 'Online Orders', icon: ShoppingBag, color: 'text-blue-600', bg: 'bg-blue-50', border: 'border-blue-200' },
@@ -184,6 +192,8 @@ const DEFAULT_PRINTER = {
     network_ip: '',
     network_port: '9100',
     qz_printer_name: '',
+    // Android POS app: id or name of the printer set up inside the app ('' = app default).
+    android_printer_id: '',
     assigned_channels: [],
     printer_width: '80mm',
     command_set: 'esc_pos',
