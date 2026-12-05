@@ -139,7 +139,7 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                     <Button
                         size="sm"
                         onClick={printEOD}
-                        disabled={isPrinting || (!restaurant?.printer_config?.bluetooth_printer?.id && !restaurant?.printer_config?.qz_printer_name)}
+                        disabled={isPrinting}
                         className="h-11 bg-accent-500 hover:bg-accent-600 text-white gap-2"
                     >
                         <Printer className="h-4 w-4" />
