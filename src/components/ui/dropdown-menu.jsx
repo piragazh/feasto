@@ -146,7 +146,7 @@ const DropdownMenuContent = forwardRef(({ className, sideOffset = 4, children, t
 })
 DropdownMenuContent.displayName = DropdownMenuPrimitive.Content.displayName
 
-const DropdownMenuItem = forwardRef(({ className, inset, onClick, children, disabled, ...props }, ref) => {
+const DropdownMenuItem = forwardRef(({ className, inset, onClick, onSelect, children, disabled, ...props }, ref) => {
   const ctx = useContext(DropdownMobileCtx);
   const handleClick = (e) => {
     if (disabled) return;
@@ -157,13 +157,30 @@ const DropdownMenuItem = forwardRef(({ className, inset, onClick, children, disa
   // On mobile the items render inside a Drawer (not inside Radix MenuContent),
   // so DropdownMenuPrimitive.Item would throw "must be used within MenuContent".
   // Use a plain button instead.
+  //
+  // Radix items report a choice through `onSelect`, and many menus (the POS
+  // header's More menu among them) wire only that. A plain button never fires
+  // it, so on Android tablets/phones those items closed the sheet and did
+  // nothing. Call onSelect here with the same contract as Radix: a cancelable
+  // event, where preventDefault() keeps the menu open.
   if (ctx) {
+    const handleMobileClick = (e) => {
+      if (disabled) return;
+      onClick?.(e);
+      let keepOpen = false;
+      if (onSelect) {
+        const selectEvent = new Event('select', { cancelable: true });
+        onSelect(selectEvent);
+        keepOpen = selectEvent.defaultPrevented;
+      }
+      if (!keepOpen) ctx.onOpenChange(false);
+    };
     return (
       <button
         ref={ref}
         type="button"
         disabled={disabled}
-        onClick={handleClick}
+        onClick={handleMobileClick}
         className={cn(
           "relative flex w-full cursor-default select-none items-center gap-2 rounded-sm px-2 py-2.5 text-base outline-none transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0 min-h-[44px]",
           inset && "pl-8",
@@ -179,6 +196,8 @@ const DropdownMenuItem = forwardRef(({ className, inset, onClick, children, disa
   return (
     <DropdownMenuPrimitive.Item
       ref={ref}
+      onSelect={onSelect}
+      disabled={disabled}
       className={cn(
         "relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-2.5 md:py-1.5 text-base md:text-sm outline-none transition-colors focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0 min-h-[44px] md:min-h-0",
         inset && "pl-8",
