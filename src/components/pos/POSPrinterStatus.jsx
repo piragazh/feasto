@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Circle, RefreshCw, CheckCircle2, AlertCircle, DoorOpen, Printer } from 'lucide-react';
+import { Circle, RefreshCw, CheckCircle2, AlertCircle, DoorOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import qzTrayService from '@/lib/qzTrayService';
 import { openCashDrawer } from '@/lib/printUtils';
@@ -144,5 +144,5 @@ export default function POSPrinterStatus({ restaurant, isDark }) {
 
     if (isNativePrintApp()) return <NativeAppStatus restaurant={restaurant} t={t} isDark={isDark} />;
     if (hasQzPrinter(restaurant)) return <QzStatus restaurant={restaurant} t={t} isDark={isDark} />;
-    return <Printer className="hidden" aria-hidden="true" />;
+    return null;
 }
