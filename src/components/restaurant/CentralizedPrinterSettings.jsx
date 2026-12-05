@@ -401,6 +401,85 @@ function resolveBtSlotIndex(printers, printer) {
     return btPrinters.indexOf(printer);
 }
 
+// ── Android POS app printer picker ─────────────────────────────────────────
+// The app keeps its own printer list (Bluetooth / network / USB). On the
+// tablet itself we can read that list and let staff pick one; anywhere else
+// we can only show what was saved.
+function AndroidAppPrinterPanel({ printer, onUpdate }) {
+    const inApp = isNativePrintApp();
+    const [appPrinters, setAppPrinters] = useState([]);
+    const [loading, setLoading] = useState(false);
+
+    const load = useCallback(async () => {
+        if (!inApp) return;
+        setLoading(true);
+        try {
+            setAppPrinters(await listNativePrinters({ fresh: true }));
+        } catch (e) {
+            toast.error('Could not read the app printers: ' + (e?.message || e));
+        } finally {
+            setLoading(false);
+        }
+    }, [inApp]);
+
+    useEffect(() => { load(); }, [load]);
+
+    const selected = printer.android_printer_id || '';
+    return (
+        <div className="space-y-3">
+            <div className="p-3 bg-green-50 border border-green-200 rounded-lg flex gap-2 text-xs text-green-800">
+                <Info className="h-4 w-4 flex-shrink-0 mt-0.5" />
+                <span>
+                    Prints through the <strong>MealDrop POS Android app</strong> on the tablet. The printer itself
+                    (Bluetooth, Wi-Fi/network or USB) is added inside the app. Nothing to install on a PC, no QZ Tray.
+                </span>
+            </div>
+            {inApp ? (
+                <div>
+                    <div className="flex items-center justify-between">
+                        <Label className="text-xs">Printer in the app</Label>
+                        <div className="flex items-center gap-3">
+                            <button type="button" onClick={load} disabled={loading}
+                                className="text-xs text-orange-600 hover:text-orange-700 font-semibold disabled:opacity-40 flex items-center gap-1">
+                                <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />Refresh
+                            </button>
+                            <button type="button" onClick={() => nativeOpenSettings().catch(e => toast.error(e.message))}
+                                className="text-xs text-gray-600 hover:text-gray-800 font-semibold flex items-center gap-1">
+                                <Settings className="h-3 w-3" />App printer settings
+                            </button>
+                        </div>
+                    </div>
+                    <select
+                        value={selected}
+                        onChange={e => onUpdate({ android_printer_id: e.target.value })}
+                        className="mt-1 w-full border rounded-md px-3 py-2 text-sm bg-white"
+                    >
+                        <option value="">App default printer</option>
+                        {appPrinters.map(p => (
+                            <option key={p.id} value={p.id}>
+                                {p.name}{p.address ? ` — ${p.address}${p.port ? ':' + p.port : ''}` : ''} ({p.type}){p.isDefault ? ' · default' : ''}
+                            </option>
+                        ))}
+                        {selected && !appPrinters.some(p => p.id === selected) && (
+                            <option value={selected}>{selected} (not found in the app)</option>
+                        )}
+                    </select>
+                    {!loading && appPrinters.length === 0 && (
+                        <p className="text-xs text-amber-600 mt-1 flex items-center gap-1">
+                            <AlertCircle className="h-3 w-3" />No printers in the app yet — open App printer settings and add one.
+                        </p>
+                    )}
+                </div>
+            ) : (
+                <p className="text-xs text-gray-500">
+                    Uses <strong>{selected || 'the app default printer'}</strong>. To pick a specific app printer or test it,
+                    open this page on the tablet inside the MealDrop POS app.
+                </p>
+            )}
+        </div>
+    );
+}
+
 // ── Single printer card ────────────────────────────────────────────────────
 function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantId }) {
     const btSlotIndex = resolveBtSlotIndex(printers || [printer], printer);
@@ -441,6 +520,22 @@ function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantI
     }, [type]);
 
     const handleTestPrint = async () => {
+        // On the tablet every printer prints through the app, whatever its saved type.
+        if (isNativePrintApp()) {
+            setTesting(true);
+            try {
+                const { buildTestBytes } = await import('@/lib/escpos');
+                const { target, label } = await resolveNativeTarget(printer);
+                await nativePrintRaw(buildTestBytes(printer.name || label, printer.command_set || 'esc_pos', printer.printer_width || '80mm'), target);
+                toast.success(`Test page sent to ${label}`);
+            } catch (e) {
+                toast.error(`Test failed: ${e.message}`);
+            } finally {
+                setTesting(false);
+            }
+            return;
+        }
+        if (type === 'android_app') { toast.error('Open this page in the MealDrop POS app on the tablet to test this printer'); return; }
         if (type === 'network') return; // handled by NetworkPrinterManager's own test button
         if (type === 'qz_tray') {
             if (!printer.qz_printer_name) { toast.error('Enter the QZ Tray printer name first'); return; }
@@ -536,7 +631,10 @@ function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantI
                             Reconnect
                         </button>
                     )}
-                    {((type !== 'network' && service) || type === 'qz_tray') && (
+                    {type === 'android_app' && (
+                        <Badge className="bg-green-100 text-green-700 gap-1.5"><Smartphone className="h-3 w-3" />Android app</Badge>
+                    )}
+                    {((type === 'bluetooth' && service) || type === 'qz_tray' || isNativePrintApp()) && (
                         <button
                             onClick={handleTestPrint}
                             disabled={testing}
@@ -563,17 +661,12 @@ function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantI
                     const bluetoothWouldOverflow = type !== 'bluetooth' && btCountExcludingSelf >= 2;
                     return bluetoothWouldOverflow && (
                         <p className="text-xs text-amber-600 mb-2 flex items-center gap-1">
-                            <AlertCircle className="h-3 w-3" />Only 2 Bluetooth printers can be connected at once — use QZ Tray, Network, or USB for this one.
+                            <AlertCircle className="h-3 w-3" />Only 2 Bluetooth printers can be connected at once — use the Android app, QZ Tray or Network for this one.
                         </p>
                     );
                 })()}
-                <div className="grid grid-cols-4 gap-2">
-                    {[
-                        { value: 'qz_tray',   label: 'QZ Tray',   icon: Zap       },
-                        { value: 'bluetooth', label: 'Bluetooth', icon: Bluetooth },
-                        { value: 'usb',       label: 'USB',       icon: Usb       },
-                        { value: 'network',   label: 'Network',   icon: Wifi      },
-                    ].map(({ value, label, icon: ConnIcon }) => {
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {CONNECTION_TYPES.map(({ value, label, icon: ConnIcon, hint }) => {
                         const btCountExcludingSelf = (printers || []).filter(p => p !== printer && (p.connection_type || 'bluetooth') === 'bluetooth').length;
                         const disabled = value === 'bluetooth' && type !== 'bluetooth' && btCountExcludingSelf >= 2;
                         return (
@@ -591,6 +684,7 @@ function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantI
                             >
                                 <ConnIcon className="h-4 w-4" />
                                 {label}
+                                <span className="text-[10px] font-normal text-gray-400 leading-tight text-center">{hint}</span>
                             </button>
                         );
                     })}
@@ -688,25 +782,19 @@ function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantI
             {type === 'bluetooth' && !service && (
                 <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800 flex items-center gap-2">
                     <AlertCircle className="h-4 w-4 flex-shrink-0" />
-                    Bluetooth is limited to 2 printers at once. Please switch to QZ Tray, Network, or USB.
+                    Bluetooth is limited to 2 printers at once. Please switch to the Android app, QZ Tray or Network.
                 </div>
             )}
+            {type === 'android_app' && (
+                <AndroidAppPrinterPanel printer={printer} onUpdate={onUpdate} />
+            )}
             {type === 'usb' && (
-                <div className="space-y-3">
-                    <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg flex gap-2 text-xs text-blue-800">
-                        <Info className="h-4 w-4 flex-shrink-0 mt-0.5" />
-                        Enter Vendor ID and Product ID from Device Manager or printer specs.
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                        <div>
-                            <Label className="text-xs">Vendor ID (hex)</Label>
-                            <Input placeholder="e.g. 0x04b8" value={printer.usb_vendor_id || ''} onChange={e => onUpdate({ usb_vendor_id: e.target.value })} className="mt-1 font-mono text-sm" />
-                        </div>
-                        <div>
-                            <Label className="text-xs">Product ID (hex)</Label>
-                            <Input placeholder="e.g. 0x0202" value={printer.usb_product_id || ''} onChange={e => onUpdate({ usb_product_id: e.target.value })} className="mt-1 font-mono text-sm" />
-                        </div>
-                    </div>
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800 flex items-start gap-2">
+                    <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
+                    <span>
+                        USB printing from a browser is not supported. Plug the USB printer into the tablet, add it in the
+                        MealDrop POS app, then choose <strong>Android POS app</strong> above.
+                    </span>
                 </div>
             )}
             {type === 'network' && (
