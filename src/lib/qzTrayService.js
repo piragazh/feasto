@@ -10,6 +10,7 @@
 import qz from 'qz-tray';
 import { base44 } from '@/api/base44Client';
 import { buildReceiptBytes, buildTestBytes, buildCashDrawerBytes } from '@/lib/escpos';
+import { isNativePrintApp } from '@/lib/nativePrint';
 
 /** Promise wrapper with a timeout — rejects if not resolved within ms. */
 function withTimeout(promise, ms, label) {
@@ -154,6 +155,14 @@ class QZTrayService {
      */
     async connect(opts = {}) {
         const manual = !!opts.manual;
+        // QZ Tray is a Windows/Mac desktop program - it never exists inside the
+        // MealDrop POS Android app, which prints through its own bridge. Trying
+        // anyway costs a backend signing call (integration credits) and a 20s
+        // timeout on every POS load, then shows a misleading "QZ Off" error.
+        if (isNativePrintApp()) {
+            this._lastError = 'Not used on this device - the MealDrop POS app prints directly.';
+            return false;
+        }
         if (this._connected || this._connecting) return this._connected;
         // A manual attempt ignores the post-failure cooldown and resets the
         // auto-reconnect budget - otherwise clicking Reconnect within the
