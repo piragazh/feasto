@@ -5,7 +5,8 @@
  *
  * Data model: restaurant.printer_config.centralized_printers[] is the one
  * source of truth for printer configuration. Every printer entry has:
- *   - connection_type: 'qz_tray' | 'bluetooth' | 'network' | 'usb'
+ *   - connection_type: 'android_app' | 'qz_tray' | 'network' | 'bluetooth'
+ *                      ('usb' is a legacy value - only the Android app can print over USB)
  *   - role:            'receipt' | 'kitchen'   (kitchen tickets omit prices)
  *   - assigned_channels: any of 'online_order' | 'pos_order' | 'kiosk_order'
  * See CentralizedPrinterSettings.jsx for the settings UI that manages this
@@ -16,12 +17,24 @@
  * printWithCentralizedConfig() BROADCASTS to every enabled printer assigned
  * to the resolved channel — so a receipt printer and a kitchen printer can
  * both be assigned to 'pos_order' and both get a copy automatically.
+ *
+ * WHICH DEVICE IS PRINTING decides the route, not just the saved type:
+ *   - Inside the MealDrop POS Android app (window.MealDropPrint), every job
+ *     goes to the app's own printers. QZ Tray / Web Bluetooth do not exist
+ *     there. A printer entry is matched to an app printer by the app printer
+ *     picked in Settings, then by IP, then by name, else the app's default.
+ *     Exception: a Network printer the app does not know about keeps going
+ *     to the print-agent queue, so a kitchen printer handled elsewhere still
+ *     gets its ticket.
+ *   - In a normal browser (Windows POS PC, dashboard), the saved type is
+ *     used: QZ Tray, Network (agent queue) or Bluetooth.
  */
 import { printerManager } from '@/components/restaurant/PrinterService';
 import { base44 } from '@/api/base44Client';
 import { orderAllergenSummary } from '@/lib/allergen-logic';
 import qzTrayService from '@/lib/qzTrayService';
-import { buildCashDrawerBytes } from '@/lib/escpos';
+import { buildCashDrawerBytes, buildReceiptBytes } from '@/lib/escpos';
+import { isNativePrintApp, resolveNativeTarget, nativePrintRaw, nativeOpenDrawer } from '@/lib/nativePrint';
 
 // Only two physical Bluetooth radios/services exist in this app (Web Bluetooth
 // has no concept of "N devices" beyond what we've wired up). A printer's
@@ -100,6 +113,21 @@ function resolveBtService(printers, printerConfig) {
     return BT_SLOTS[btIndex];
 }
 
+/**
+ * Print on this tablet through the MealDrop POS Android app. Returns the
+ * resolved target, or null when this is a Network printer the app does not
+ * know about (the caller then sends it to the print-agent queue instead).
+ */
+async function printViaNativeApp(order, restaurant, printerConfig, globalCfg) {
+    const resolved = await resolveNativeTarget(printerConfig);
+    if (!resolved.matched && (printerConfig.connection_type === 'network') && printerConfig.network_ip) {
+        return null;
+    }
+    const cfg = buildPerPrinterConfig(globalCfg, printerConfig);
+    await nativePrintRaw(buildReceiptBytes(order, restaurant, cfg), resolved.target);
+    return resolved;
+}
+
 async function printViaQz(order, restaurant, printerConfig, globalCfg, openCashDrawer = false) {
     if (!printerConfig.qz_printer_name) throw new Error('QZ Tray printer name not set for this printer');
     if (!qzTrayService.isConnected()) {
@@ -170,6 +198,46 @@ async function printViaNetwork(order, restaurant, printerConfig, globalCfg, { op
     return 'agent_queue';
 }
 
+/** Printers that should get this order: assigned to the channel, else the first enabled one. */
+function matchPrintersForChannel(printers, channel) {
+    const effectiveChannel = resolveChannel(channel, printers);
+    const matched = printers.filter(p => p.enabled !== false && (p.assigned_channels || []).includes(effectiveChannel));
+    if (matched.length > 0) return matched;
+    const anyEnabled = printers.filter(p => p.enabled !== false);
+    return anyEnabled.length > 0 ? [anyEnabled[0]] : [];
+}
+
+/**
+ * Inside the Android app: send each assigned printer's copy to the matching
+ * app printer. With no printer set up on the web side at all, the receipt
+ * still prints on the app's default printer — the tablet works out of the box.
+ */
+async function printOnNativeApp(order, restaurant, channel, globalCfg, printers, printed, failed) {
+    const matched = printers.length > 0 ? matchPrintersForChannel(printers, channel) : [];
+    const jobs = matched.length > 0 ? matched : [{ name: 'Receipt', role: 'receipt' }];
+    const sent = new Set(); // one copy per app printer per role (no duplicate receipts)
+
+    for (const printerConfig of jobs) {
+        const role = printerConfig.role || 'receipt';
+        const name = printerConfig.name || 'Printer';
+        try {
+            const resolved = await resolveNativeTarget(printerConfig);
+            if (sent.has(`${resolved.target}|${role}`)) continue;
+            const result = await printViaNativeApp(order, restaurant, printerConfig, globalCfg);
+            if (result === null) {
+                const method = await printViaNetwork(order, restaurant, printerConfig, globalCfg);
+                printed.push({ name, role, method });
+                continue;
+            }
+            sent.add(`${result.target}|${role}`);
+            printed.push({ name: result.label || name, role, method: 'android_app' });
+        } catch (e) {
+            console.warn(`[printUtils] ${name} (android_app/${role}) failed:`, e?.message || e);
+            failed.push({ name, role, error: e?.message || String(e) });
+        }
+    }
+}
+
 /**
  * Print an order to every enabled printer assigned to the given channel —
  * e.g. a receipt printer AND a kitchen printer both assigned to 'pos_order'
@@ -205,15 +273,12 @@ export async function printWithCentralizedConfig(order, restaurant, channel, bro
     const printed = [];
     const failed = [];
 
-    if (printers.length > 0) {
-        const effectiveChannel = resolveChannel(channel, printers);
-        let matched = printers.filter(p => p.enabled !== false && (p.assigned_channels || []).includes(effectiveChannel));
-        // Nothing explicitly assigned to this channel — fall back to the first
-        // enabled printer only (not all of them), same as before.
-        if (matched.length === 0) {
-            const anyEnabled = printers.filter(p => p.enabled !== false);
-            if (anyEnabled.length > 0) matched = [anyEnabled[0]];
-        }
+    if (isNativePrintApp()) {
+        await printOnNativeApp(order, restaurant, channel, globalCfg, printers, printed, failed);
+    } else if (printers.length > 0) {
+        // Nothing explicitly assigned to this channel — falls back to the first
+        // enabled printer only (not all of them).
+        const matched = matchPrintersForChannel(printers, channel);
 
         for (const printerConfig of matched) {
             const type = printerConfig.connection_type || 'bluetooth';
@@ -229,8 +294,8 @@ export async function printWithCentralizedConfig(order, restaurant, channel, bro
                 } else if (type === 'network') {
                     const method = await printViaNetwork(order, restaurant, printerConfig, globalCfg);
                     printed.push({ name, role, method });
-                } else if (type === 'usb') {
-                    throw new Error('Direct USB printing is not implemented yet — use Network with a Local Print Agent on the PC the USB printer is plugged into instead.');
+                } else if (type === 'android_app' || type === 'usb') {
+                    throw new Error('This printer is connected to the MealDrop POS Android app — it prints from that tablet only.');
                 } else {
                     throw new Error(`Unknown connection type: ${type}`);
                 }
@@ -253,14 +318,22 @@ export async function printWithCentralizedConfig(order, restaurant, channel, bro
 
 /**
  * Open the cash drawer by sending the ESC/POS drawer-open command to the
- * first available printer assigned to 'pos_order' (prefers QZ Tray, then
- * Bluetooth, then Network).
+ * first available printer assigned to 'pos_order'. Inside the Android app the
+ * app opens the drawer wired to its printer; in a browser it prefers QZ Tray,
+ * then Bluetooth, then Network.
  */
 export async function openCashDrawer(restaurant) {
     const globalCfg = restaurant?.printer_config || {};
     const printers = globalCfg.centralized_printers || [];
     const candidates = printers.filter(p => p.enabled !== false && (p.assigned_channels || []).includes('pos_order'));
     const toTry = candidates.length > 0 ? candidates : printers.filter(p => p.enabled !== false);
+
+    if (isNativePrintApp()) {
+        const receiptFirst = toTry.find(p => (p.role || 'receipt') === 'receipt') || toTry[0];
+        const { target } = receiptFirst ? await resolveNativeTarget(receiptFirst) : { target: '' };
+        await nativeOpenDrawer(target);
+        return true;
+    }
 
     // Prefer QZ Tray if any candidate uses it — instant, no LAN round-trip.
     const ordered = [...toTry].sort((a, b) => {
@@ -326,15 +399,18 @@ export function resolvePosUtilityPrinter(restaurant) {
     const cfg = restaurant?.printer_config || {};
     const printers = cfg.centralized_printers || [];
     const posPrinters = printers.filter(p => p.enabled !== false && (p.assigned_channels || []).includes('pos_order'));
-    if (posPrinters.length === 0) return null;
+    if (posPrinters.length === 0) {
+        // Inside the Android app the app's default printer is always available.
+        return isNativePrintApp() ? { name: 'App printer', role: 'receipt', connection_type: 'android_app' } : null;
+    }
     return posPrinters.find(p => (p.role || 'receipt') === 'receipt') || posPrinters[0];
 }
 
 /**
  * Print arbitrary pre-built ESC/POS bytes (used by EOD/shift reports, which
  * build their own report layout) to the resolved POS utility printer.
- * Routes through QZ Tray (preferred) or Bluetooth — reports are a POS-only
- * concern and are not queued to a network agent.
+ * Routes through the Android app (on the tablet), QZ Tray or Bluetooth —
+ * reports are a POS-only concern and are not queued to a network agent.
  *
  * @param {object} restaurant
  * @param {Uint8Array} bytes
@@ -343,6 +419,12 @@ export function resolvePosUtilityPrinter(restaurant) {
 export async function printRawBytesToPosPrinter(restaurant, bytes) {
     const printer = resolvePosUtilityPrinter(restaurant);
     if (!printer) throw new Error('No POS printer configured. Set one up in Settings > Printing.');
+
+    if (isNativePrintApp()) {
+        const resolved = await resolveNativeTarget(printer);
+        await nativePrintRaw(bytes, resolved.target);
+        return resolved.label || printer.name || 'App printer';
+    }
 
     const type = printer.connection_type || 'bluetooth';
     if (type === 'qz_tray') {
@@ -362,5 +444,5 @@ export async function printRawBytesToPosPrinter(restaurant, bytes) {
         await service.sendCommand(bytes);
         return printer.name || 'Bluetooth printer';
     }
-    throw new Error(`Reports can only print via QZ Tray or Bluetooth — this printer is set to "${type}". Assign a QZ Tray or Bluetooth printer to POS Orders, or use Export CSV instead.`);
+    throw new Error(`Reports print from the POS device only (Android app, QZ Tray or Bluetooth) — this printer is set to "${type}". Print from the till, or use Export CSV instead.`);
 }
