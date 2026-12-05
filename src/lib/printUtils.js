@@ -154,7 +154,7 @@ async function printViaBluetooth(order, restaurant, printerConfig, globalCfg, pr
  * Network printers are almost never directly reachable from the cloud (they
  * sit behind a router on a private IP) — see NetworkPrinterManager's own UI
  * copy for the full explanation. So the reliable, primary path here is the
- * print-job queue: a Local Print Agent (desktop) or Android Print Agent
+ * print-job queue: the Android Print Agent
  * (tablet) running inside the restaurant polls this queue and delivers the
  * job to the printer over the LAN. We still attempt a quick direct send
  * first in case the printer genuinely is cloud-reachable (rare, e.g. port

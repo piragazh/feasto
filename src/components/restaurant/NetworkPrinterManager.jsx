@@ -154,7 +154,7 @@ export default function NetworkPrinterManager({ printer, onUpdate, restaurantId 
             const success = res.data?.success;
             setPingResult({ success, message: res.data?.message || (success ? 'Reachable from cloud' : 'Unreachable from cloud') });
             if (success) toast.success(res.data.message);
-            else toast.warning(res.data?.message || 'Not reachable from cloud — use the Local Print Agent instead');
+            else toast.warning(res.data?.message || 'Not reachable from cloud — use the Print Agent instead');
         } catch (e) {
             setPingResult({ success: false, message: e.message });
         } finally {
@@ -175,7 +175,7 @@ export default function NetworkPrinterManager({ printer, onUpdate, restaurantId 
                 command_set: commandSet,
             });
             if (res.data?.success) {
-                toast.success('Test job queued — the Local Print Agent will print it shortly');
+                toast.success('Test job queued — the Print Agent will print it shortly');
                 refreshAgent();
             } else {
                 toast.error(res.data?.error || 'Failed to queue test job');
@@ -214,7 +214,7 @@ export default function NetworkPrinterManager({ printer, onUpdate, restaurantId 
                 </div>
                 <p className="text-xs text-blue-700 leading-relaxed">
                     The cloud cannot directly reach a printer on your local Wi-Fi network — printers have private IP addresses (e.g. <code className="bg-blue-100 px-1 rounded font-mono">192.168.1.x</code>) that are invisible from the internet.
-                    The <strong>Local Print Agent</strong> runs on a PC/tablet on your restaurant's network. It polls the cloud for new print jobs and forwards them to your printer locally.
+                    The <strong>Print Agent</strong> runs on a PC/tablet on your restaurant's network. It polls the cloud for new print jobs and forwards them to your printer locally.
                 </p>
             </div>
 
@@ -235,7 +235,7 @@ export default function NetworkPrinterManager({ printer, onUpdate, restaurantId 
                         }`} />
                     </div>
                     <div>
-                        <p className="text-xs font-semibold text-gray-800">Local Print Agent</p>
+                        <p className="text-xs font-semibold text-gray-800">Print Agent</p>
                         <p className="text-[11px] text-gray-500">
                             {agentStatus === 'online'  ? 'Connected and processing print jobs' :
                              agentStatus === 'offline' ? 'Not detected — open the agent on your restaurant PC' :
@@ -255,7 +255,7 @@ export default function NetworkPrinterManager({ printer, onUpdate, restaurantId 
                         <Badge className="text-[10px] bg-orange-100 text-orange-700 px-1.5 py-0 h-4">Recommended</Badge>
                     </div>
                     <p className="text-[11px] text-orange-700 leading-relaxed">
-                        Print jobs are queued in the cloud and delivered by the Local Print Agent running on your restaurant's network. <strong>Works for all LAN printers.</strong>
+                        Print jobs are queued in the cloud and delivered by the Print Agent running on your restaurant's network. <strong>Works for all LAN printers.</strong>
                     </p>
                 </div>
                 <div className="p-3 rounded-lg border-2 border-gray-200 bg-gray-50">
@@ -310,7 +310,7 @@ export default function NetworkPrinterManager({ printer, onUpdate, restaurantId 
                         : <AlertCircle className="h-3.5 w-3.5 flex-shrink-0 mt-0.5" />}
                     <span>
                         {pingResult.message}
-                        {!pingResult.success && <span className="block mt-0.5 text-amber-700">This is expected — the printer is on your local network. The Local Print Agent handles printing from within your restaurant.</span>}
+                        {!pingResult.success && <span className="block mt-0.5 text-amber-700">This is expected — the printer is on your local network. The Print Agent handles printing from within your restaurant.</span>}
                     </span>
                 </div>
             )}
@@ -350,7 +350,7 @@ export default function NetworkPrinterManager({ printer, onUpdate, restaurantId 
                         <p><strong className="text-gray-800">2. Find the printer's IP address</strong><br />Print a network configuration page from the printer, or check your router's "Connected Devices" list.</p>
                         <p><strong className="text-gray-800">3. Reserve a static IP in your router</strong><br />Log into your router admin panel → DHCP reservations → add the printer's MAC address with a fixed IP (e.g. <code className="bg-gray-100 px-1 rounded font-mono">192.168.1.100</code>). This prevents the IP from changing after restarts.</p>
                         <p><strong className="text-gray-800">4. Enter the IP and port above, then save</strong><br />Default ESC/POS port is <code className="bg-gray-100 px-1 rounded font-mono">9100</code>.</p>
-                        <p><strong className="text-gray-800">5. Start the Local Print Agent</strong><br />Go to the <strong>Local Agent</strong> tab in Printer Settings. Open the agent on a PC or tablet that stays on within your restaurant. It will automatically pick up and print new orders.</p>
+                        <p><strong className="text-gray-800">5. Start the Print Agent</strong><br />Go to the <strong>Print Agent</strong> tab in Printer Settings and set up the Android print agent on a tablet that stays on inside your restaurant. (A tablet running the MealDrop POS app prints to its own printers directly and does not need this.) It will automatically pick up and print new orders.</p>
                         <p><strong className="text-gray-800">6. Queue a test print</strong><br />Click "Queue Test Print" above. The agent will receive the job and print a test page within seconds.</p>
                     </div>
                 </details>
