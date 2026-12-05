@@ -1048,7 +1048,12 @@ export default function CentralizedPrinterSettings({ restaurantId }) {
 
     const addPrinter = () => {
         if (printers.length >= 8) { toast.error('Maximum 8 printers supported'); return; }
-        setPrinters(prev => [...prev, { ...DEFAULT_PRINTER, name: `Printer ${String.fromCharCode(65 + prev.length)}` }]);
+        setPrinters(prev => [...prev, {
+            ...DEFAULT_PRINTER,
+            name: `Printer ${String.fromCharCode(65 + prev.length)}`,
+            // Start a new printer on the path this device can actually use.
+            connection_type: isNativePrintApp() ? 'android_app' : 'qz_tray',
+        }]);
     };
 
     const removePrinter = (index) => {
@@ -1074,8 +1079,7 @@ export default function CentralizedPrinterSettings({ restaurantId }) {
             <div className="flex gap-1 bg-gray-100 p-1 rounded-xl w-fit max-w-full overflow-x-auto" role="tablist">
                 {[
                     { id: 'printers', label: 'Printers', Icon: Printer },
-                    { id: 'agent', label: 'Desktop Agent', Icon: Monitor },
-                    { id: 'android_agent', label: 'Android Agent', Icon: Smartphone },
+                    { id: 'android_agent', label: 'Print Agent', Icon: Smartphone },
                     { id: 'diagnostics', label: 'Diagnostics', Icon: Activity },
                 ].map(({ id, label, Icon }) => (
                     <button
@@ -1098,10 +1102,6 @@ export default function CentralizedPrinterSettings({ restaurantId }) {
                 ))}
             </div>
 
-            {activeTab === 'agent' && (
-                <LocalPrintAgentPanel restaurantId={restaurantId} printers={printers} />
-            )}
-
             {activeTab === 'android_agent' && (
                 <AndroidAgentSetupPanel restaurantId={restaurantId} />
             )}
@@ -1111,6 +1111,22 @@ export default function CentralizedPrinterSettings({ restaurantId }) {
             )}
 
             {activeTab === 'printers' && (<>
+            {isNativePrintApp() && (
+                <div className="flex gap-3 p-4 bg-green-50 border border-green-200 rounded-xl text-sm text-green-800">
+                    <Smartphone className="h-5 w-5 flex-shrink-0 mt-0.5 text-green-600" />
+                    <div className="flex-1">
+                        <p className="font-semibold mb-1">This tablet prints through the MealDrop POS app</p>
+                        <p className="text-xs leading-relaxed">
+                            Every ticket from this device goes to a printer set up in the app — matched by the app printer
+                            picked below, then by IP, then by name, otherwise the app&apos;s default printer. QZ Tray and
+                            Bluetooth settings below only apply on other devices.
+                        </p>
+                    </div>
+                    <Button size="sm" variant="outline" className="self-start" onClick={() => nativeOpenSettings().catch(e => toast.error(e.message))}>
+                        <Settings className="h-4 w-4 mr-1.5" />App printers
+                    </Button>
+                </div>
+            )}
             {/* ── Bluetooth persistence notice ─── */}
             {/* Only relevant to Bluetooth printers. It used to show to everyone -
                 a network or Android-agent setup was greeted by a large warning
