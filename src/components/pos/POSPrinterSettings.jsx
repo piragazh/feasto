@@ -14,11 +14,11 @@ import CentralizedPrinterSettings from '@/components/restaurant/CentralizedPrint
  * dead for real order printing — see printWithCentralizedConfig() in
  * src/lib/printUtils.js. Embedding the single shared component here removes
  * that split entirely: there is now exactly one printer list, editable from
- * either place, and it supports everything POS needs directly — QZ Tray for
- * instant local receipts, Bluetooth/USB/Network, a dedicated Kitchen-role
- * printer alongside the customer Receipt printer (both print automatically
- * when assigned to the same order type), and the Local/Android Print Agent
- * tabs for LAN printers reached via a polling agent.
+ * either place. Print paths: the MealDrop POS Android app on tablets (prints
+ * to the printers set up inside the app), QZ Tray on a Windows POS PC,
+ * Network printers via the Android Print Agent queue, and Web Bluetooth in
+ * Chrome. A Kitchen-role printer can sit alongside the Receipt printer (both
+ * print automatically when assigned to the same order type).
  */
 export default function POSPrinterSettings({ restaurantId }) {
     return (
