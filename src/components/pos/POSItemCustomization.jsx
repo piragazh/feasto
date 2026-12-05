@@ -41,7 +41,6 @@ export default function POSItemCustomization({ item, open, onClose, onConfirm, p
          return opt.pos_price != null ? opt.pos_price : (opt.price || 0);
      };
      // Helper: get display price (online/base price, safe)
-     const optBasePrice = (opt) => opt?.price || 0;
 
      // Calculate total price including customizations (using POS prices where available)
      const calculatePrice = () => {
