@@ -377,6 +377,27 @@ export async function openCashDrawer(restaurant) {
 }
 
 /**
+ * Which printer channel an existing order belongs to — same rule as the
+ * Restaurant Dashboard's Live Orders: kiosk → kiosk_order, till / dine-in →
+ * pos_order, everything else (online delivery / collection, phone, QR) →
+ * online_order.
+ */
+export function orderPrintChannel(order) {
+    if (order?.order_source === 'kiosk') return 'kiosk_order';
+    if (order?.order_source === 'pos' || order?.order_type === 'dine_in') return 'pos_order';
+    return 'online_order';
+}
+
+/**
+ * Print (or reprint) the ticket for an existing order from any screen — POS
+ * queue, order history, Live Orders. Routes exactly like an automatic print,
+ * so on the Android POS app it goes to the app's printer.
+ */
+export function printOrderTicket(order, restaurant) {
+    return printWithCentralizedConfig(order, restaurant, orderPrintChannel(order));
+}
+
+/**
  * Returns true if any enabled printer is assigned to the given channel.
  */
 export function hasPrinterForChannel(restaurant, channel) {

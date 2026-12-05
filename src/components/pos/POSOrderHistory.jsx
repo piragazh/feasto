@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
-import { Search, ChevronDown, ChevronUp, Calendar, Filter } from 'lucide-react';
+import { Search, ChevronDown, ChevronUp, Calendar, Filter, Printer, Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { printOrderTicket } from '@/lib/printUtils';
 import { Input } from '@/components/ui/input';
 import { format, subDays, startOfDay, endOfDay } from 'date-fns';
 import { useMoney } from '@/lib/MoneyContext';
@@ -35,9 +37,23 @@ const DATE_PRESETS = [
     { label: 'All time',   getDates: () => ({ from: null, to: null }) },
 ];
 
-function OrderRow({ order, t, isDark }) {
+function OrderRow({ order, t, isDark, restaurant }) {
     const { money } = useMoney();
     const [expanded, setExpanded] = useState(false);
+    const [printing, setPrinting] = useState(false);
+
+    const reprint = async () => {
+        setPrinting(true);
+        try {
+            const result = await printOrderTicket(order, restaurant);
+            if (result.printed.length > 0) toast.success(`Printed via ${result.printed.map(p => p.name).join(', ')}`);
+            else toast.error(`Print failed: ${result.failed[0]?.error || 'no printer set up - see Settings > Printing'}`, { duration: 6000 });
+        } catch (e) {
+            toast.error('Print failed: ' + (e?.message || 'unknown error'));
+        } finally {
+            setPrinting(false);
+        }
+    };
     const statusClass = STATUS_COLORS[order.status] || 'bg-gray-500/10 text-gray-400 border-gray-500/30';
 
     return (
@@ -135,13 +151,23 @@ function OrderRow({ order, t, isDark }) {
                             <p className={`${isDark ? 'text-yellow-400' : 'text-yellow-700'} text-xs`}>📝 {order.notes}</p>
                         </div>
                     )}
+
+                    <button
+                        type="button"
+                        onClick={reprint}
+                        disabled={printing}
+                        className={`w-full h-11 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 ${isDark ? 'bg-white/5 border-white/10 text-gray-200 hover:bg-white/10' : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'}`}
+                    >
+                        {printing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}
+                        Reprint receipt
+                    </button>
                 </div>
             )}
         </div>
     );
 }
 
-export default function POSOrderHistory({ restaurantId, posTheme = 'dark' }) {
+export default function POSOrderHistory({ restaurantId, posTheme = 'dark', restaurant }) {
     const { money, prefix } = useMoney();
     const isDark = posTheme === 'dark';
     const t = {
@@ -267,7 +293,7 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark' }) {
                         <p className={`${t.textSub} text-xs mt-1`}>Try adjusting your filters</p>
                     </div>
                 ) : (
-                    filtered.map(order => <OrderRow key={order.id} order={order} t={t} isDark={isDark} />)
+                    filtered.map(order => <OrderRow key={order.id} order={order} t={t} isDark={isDark} restaurant={restaurant} />)
                 )}
             </div>
         </div>

@@ -637,7 +637,7 @@ export default function POSDashboard() {
                         discount={discount} restaurant={restaurant} terminal={posNumber} />
                 )}
                 {activeTab === 'kitchen' && <KitchenDisplaySystem restaurant={restaurant} />}
-                {activeTab === 'history' && <POSOrderHistory restaurantId={restaurant.id} posTheme={posTheme} />}
+                {activeTab === 'history' && <POSOrderHistory restaurantId={restaurant.id} posTheme={posTheme} restaurant={restaurant} />}
                 {/* Reports tab: sales figures, then exceptions beneath them.
                     Kept on the same tab rather than a separate one so an owner
                     reviewing the day sees the takings and what was voided or

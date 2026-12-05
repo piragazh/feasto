@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Edit2, Split, Percent, Ban, Globe, Store, Monitor, QrCode, Truck, UtensilsCrossed, Bike, Phone } from 'lucide-react';
+import { Edit2, Split, Percent, Ban, Globe, Store, Monitor, QrCode, Truck, UtensilsCrossed, Bike, Phone, Printer, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import OrderSearch from './OrderSearch';
 import OrderEditDialog from './OrderEditDialog';
@@ -18,6 +18,7 @@ import UberPushWarning from './UberPushWarning';
 import { statusUpdateFor } from '@/lib/kds-board';
 import { PERMISSIONS } from '@/lib/posPermissions';
 import { formatMoney } from '@/lib/money';
+import { printOrderTicket } from '@/lib/printUtils';
 
 export default function POSOrderQueue({ restaurantId, posTheme = 'dark', restaurant, activeStaffMember, terminal = null }) {
     const isDark = posTheme === 'dark';
@@ -89,6 +90,26 @@ function SourceBadge({ order }) {
     const [splittingOrder, setSplittingOrder] = useState(null);
     const [applyingPromo, setApplyingPromo] = useState(null);
     const [voidingOrder, setVoidingOrder] = useState(null);
+    const [printingId, setPrintingId] = useState(null);
+
+    // Print / reprint an order's ticket - the same routing as Live Orders on the
+    // Restaurant Dashboard (online, kiosk and phone orders included).
+    const printOrder = async (order, { quiet = false } = {}) => {
+        if (!order) return;
+        setPrintingId(order.id);
+        try {
+            const result = await printOrderTicket(order, restaurant);
+            if (result.printed.length > 0) {
+                if (!quiet) toast.success(`Printed via ${result.printed.map(p => p.name).join(', ')}`);
+            } else {
+                toast.error(`Print failed: ${result.failed[0]?.error || 'no printer set up - see Settings > Printing'}`, { duration: 6000 });
+            }
+        } catch (e) {
+            toast.error('Print failed: ' + (e?.message || 'unknown error'), { duration: 6000 });
+        } finally {
+            setPrintingId(null);
+        }
+    };
 
     const { data: orders = [], refetch, isLoading } = useQuery({
         queryKey: ['pos-orders', restaurantId],
@@ -194,6 +215,11 @@ function SourceBadge({ order }) {
                 await base44.entities.Order.update(orderId, statusUpdateFor(order, { status: newStatus }));
                 await releaseTableIfFinished(order, newStatus);
                 toast.success('Order status updated');
+                // Accepting an online / kiosk / phone order prints its ticket, as
+                // Accept does in Live Orders. Till sales already printed at payment.
+                if (newStatus === 'confirmed' && order?.status === 'pending' && order?.order_source !== 'pos') {
+                    printOrder({ ...order, status: newStatus }, { quiet: true });
+                }
             }
             refetch();
         } catch (error) {
@@ -427,12 +453,24 @@ function SourceBadge({ order }) {
                                         )}
 
                                         <div className="space-y-1 flex flex-col gap-1">
+                                            <Button
+                                                onClick={() => printOrder(order)}
+                                                disabled={printingId === order.id}
+                                                variant="outline"
+                                                className={`w-full text-xs h-11 rounded-xl ${isDark ? 'bg-white/5 border-white/10 text-gray-200 hover:bg-white/10' : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'}`}
+                                                title="Print this order's ticket"
+                                            >
+                                                {printingId === order.id
+                                                    ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                                                    : <Printer className="h-4 w-4 mr-1.5" />}
+                                                Print
+                                            </Button>
                                             {status === 'pending' && (
                                                 <Button
                                                     onClick={() => updateOrderStatus(order.id, 'confirmed')}
                                                     className="pos-action w-full bg-yellow-600 hover:bg-yellow-700 text-white text-xs h-11"
                                                 >
-                                                    Confirm
+                                                    {order.order_source === 'pos' ? 'Confirm' : 'Confirm & Print'}
                                                 </Button>
                                             )}
                                             {status === 'confirmed' && (
