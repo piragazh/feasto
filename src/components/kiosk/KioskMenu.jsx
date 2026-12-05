@@ -6,6 +6,7 @@ import KioskItemModal from './KioskItemModal';
 import { StaffHelpScreen } from './KioskStaffHelp';
 import { sellsAt, inHours, restaurantTz } from '@/lib/item-availability';
 import { useMoney } from '@/lib/MoneyContext';
+import { menuThumb, precacheMenuImages } from '@/lib/menuImages';
 
 export default function KioskMenu({
     restaurant, restaurantId, cart, cartTotal, cartCount,
@@ -42,6 +43,8 @@ export default function KioskMenu({
     // Item times run on the restaurant's own clock (UK unless its country says otherwise).
     const kioskTz = restaurantTz(restaurant);
     const menuItems = useMemo(() => kioskItems.filter(i => inHours(i, kioskNow, kioskTz)), [kioskItems, kioskNow, kioskTz]);
+    // Download the whole menu's tile pictures in the background (kept on the device).
+    useEffect(() => { precacheMenuImages(kioskItems.map(i => menuThumb(i.image_url))); }, [kioskItems]);
 
     const getOrderedCategories = () => {
         const order = restaurant?.category_order || [];
@@ -252,7 +255,7 @@ function KioskMenuCard({ item, cartCount, onClick }) {
             )}
             <div className="h-44 bg-gray-800 overflow-hidden">
                 {item.image_url ? (
-                    <img src={item.image_url} alt={item.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                    <img src={menuThumb(item.image_url)} alt={item.name} loading="lazy" decoding="async" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
                 ) : (
                     <div className="w-full h-full flex items-center justify-center">
                         <ShoppingCart className="h-10 w-10 text-gray-600" />

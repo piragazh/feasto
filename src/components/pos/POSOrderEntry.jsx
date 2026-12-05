@@ -30,6 +30,7 @@ import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { isItemAvailableNow, scheduledPrice } from '@/lib/pos-schedule-logic';
 import { getRestaurantTimeZone } from '@/lib/region';
 import { useMoney } from '@/lib/MoneyContext';
+import { menuThumb, precacheMenuImages } from '@/lib/menuImages';
 
 /** The sales screen in the new POS design - the same keys as the classic t. */
 export const T_V2 = {
@@ -182,6 +183,15 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     enabled: !!restaurantId,
     staleTime: 5 * 60 * 1000, // treat as fresh for 5 min
     });
+
+    // Download every tile picture (items + category art) in the background so
+    // categories open instantly; the service worker keeps them on the device.
+    useEffect(() => {
+        precacheMenuImages([
+            ...rawMenuItems.map(i => menuThumb(i.image_url)),
+            ...Object.values(restaurant?.category_images || {}).map(menuThumb),
+        ]);
+    }, [rawMenuItems, restaurant?.category_images]);
 
     /**
      * The menu AS IT IS RIGHT NOW.

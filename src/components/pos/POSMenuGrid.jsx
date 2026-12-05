@@ -3,6 +3,7 @@ import React from 'react';
 import { Input } from "@/components/ui/input";
 import { ShoppingCart, Search } from 'lucide-react';
 import { useMoney } from '@/lib/MoneyContext';
+import { menuThumb } from '@/lib/menuImages';
 
 /**
  * Tile colour accent.
@@ -126,7 +127,8 @@ export default function POSMenuGrid({ filteredItems, searchQuery, onSearchChange
                             <div className={`h-[55%] flex-shrink-0 w-full ${t.itemImg} overflow-hidden relative`}>
                                 {item.image_url ? (
                                     <img
-                                        src={item.image_url}
+                                        src={menuThumb(item.image_url)}
+                                        decoding="async"
                                         alt=""
                                         loading="lazy"
                                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -148,7 +150,7 @@ export default function POSMenuGrid({ filteredItems, searchQuery, onSearchChange
                                         glance even when the tile is small. */}
                                     {categoryImages?.[item.category] ? (
                                         <img
-                                            src={categoryImages[item.category]}
+                                            src={menuThumb(categoryImages[item.category])}
                                             alt=""
                                             loading="lazy"
                                             className="w-1/2 h-1/2 object-contain opacity-45"

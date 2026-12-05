@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowLeft, Trash2, Plus, Minus, ShoppingCart, X, Pencil } from 'lucide-react';
 import KioskItemModal from './KioskItemModal';
 import { useMoney } from '@/lib/MoneyContext';
+import { menuThumb } from '@/lib/menuImages';
 
 export default function KioskCart({
     cart, cartTotal, orderType, restaurant,
@@ -50,7 +51,7 @@ export default function KioskCart({
                         {cart.map(item => (
                             <div key={item.cartId} className="bg-gray-900 border border-white/[0.06] rounded-2xl p-5 flex items-start gap-4">
                                 {item.image_url && (
-                                    <img src={item.image_url} alt={item.name} className="w-20 h-20 rounded-xl object-cover flex-shrink-0" />
+                                    <img src={menuThumb(item.image_url)} alt={item.name} className="w-20 h-20 rounded-xl object-cover flex-shrink-0" />
                                 )}
                                 <div className="flex-1 min-w-0">
                                     <div className="flex items-start justify-between gap-2">
