@@ -63,7 +63,7 @@ describe('the new header keeps every classic function', () => {
         queueBadge: /pendingOnlineCount=\{pendingOnlineCount\}/, cart: /cartTotal=\{cartTotal\}/, theme: /onToggleTheme=\{toggleTheme\}/,
         switchTill: /onSwitchTill=\{\(\) => setPosNumber\(null\)\}/, customerDisplay: /CustomerDisplay/, kiosk: /KioskDashboard/,
         staff: /onSwitchStaff=\{\(\) => setShowStaffLogin\(true\)\}/, signOut: /base44\.auth\.logout\(\)/,
-        printer: /<QZTrayStatusBadge/, clock: /<POSClock/, classic: /onClassicDesign=\{\(\) => writeNewDesign\(false\)\}/,
+        printer: /<POSPrinterStatus/, clock: /<POSClock/, classic: /onClassicDesign=\{\(\) => writeNewDesign\(false\)\}/,
     };
     it('REGRESSION GUARD: the dashboard passes all 17 of them', () => {
         const missing = Object.entries(FUNCTIONS).filter(([, re]) => !re.test(use)).map(([k]) => k);
@@ -77,7 +77,7 @@ describe('the new header keeps every classic function', () => {
     it('switch off = the classic header and tab bar, untouched', () => {
         const classic = dash.slice(dash.indexOf(') : (<>'), dash.indexOf('</>)}'));
         expect(classic).toMatch(/\{TABS\.map\(tab => \{/);
-        expect(classic).toMatch(/<QZTrayStatusBadge/);
+        expect(classic).toMatch(/<POSPrinterStatus/);
         expect(classic).toMatch(/aria-label="Sign out"/);
     });
 });

@@ -19,7 +19,7 @@ import POSTablesView from '@/components/pos/POSTablesView.jsx';
 import POSStaffManager from '@/components/pos/POSStaffManager.jsx';
 import POSStaffLogin from '@/components/pos/POSStaffLogin.jsx';
 import POSEndOfDay from '@/components/pos/POSEndOfDay.jsx';
-import QZTrayStatusBadge from '@/components/pos/QZTrayStatusBadge.jsx';
+import POSPrinterStatus from '@/components/pos/POSPrinterStatus.jsx';
 import POSHeaderV2 from '@/components/pos/POSHeaderV2';
 import POSNewDesignSetting from '@/components/pos/POSNewDesignSetting';
 import { readNewDesign, writeNewDesign, NEW_DESIGN_EVENT } from '@/lib/posDesignV2';
@@ -434,7 +434,7 @@ export default function POSDashboard() {
                     onSwitchStaff={() => setShowStaffLogin(true)}
                     onSignOut={() => base44.auth.logout()}
                     onClassicDesign={() => writeNewDesign(false)}
-                    printerStatus={<QZTrayStatusBadge restaurant={restaurant} isDark={isDark} />}
+                    printerStatus={<POSPrinterStatus restaurant={restaurant} isDark={isDark} />}
                     clock={<POSClock />}
                 />
             ) : (<>
@@ -518,8 +518,8 @@ export default function POSDashboard() {
                             <span className="text-accent-500 font-bold text-sm">{cart.reduce((s, i) => s + i.quantity, 0)} · {money(cartTotal)}</span>
                         </div>
 
-                        {/* QZ Tray status + Open Cash Drawer button */}
-                        <QZTrayStatusBadge restaurant={restaurant} isDark={isDark} />
+                        {/* Printer status (Android app / QZ Tray) + Open Cash Drawer button */}
+                        <POSPrinterStatus restaurant={restaurant} isDark={isDark} />
 
                         {/* Theme toggle */}
                         <button 
