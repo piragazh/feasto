@@ -158,16 +158,24 @@ export async function cleanupLegacyServiceWorkers() {
   try {
     const registrations = await navigator.serviceWorker.getRegistrations();
 
+    // Only LEGACY workers and caches. This used to unregister /sw.js and delete
+    // every cache once per session - and the MealDrop POS Android app starts a
+    // new session on every launch, so the tablet threw away its stored menu
+    // pictures (and media screens their offline videos) every morning.
+    // Current caches ('mealdrop-*') are versioned and pruned by /sw.js itself.
     for (const reg of registrations) {
       const swUrl = reg.active?.scriptURL || reg.installing?.scriptURL || reg.waiting?.scriptURL || '';
-      log('Unregistering SW during debug cleanup:', swUrl);
+      let path = '';
+      try { path = new URL(swUrl).pathname; } catch { /* unknown -> legacy */ }
+      if (path === '/sw.js') continue;
+      log('Unregistering legacy SW:', swUrl);
       await reg.unregister();
     }
 
     if ('caches' in window) {
       const cacheKeys = await caches.keys();
-      await Promise.all(cacheKeys.map((key) => {
-        log('Deleting cache:', key);
+      await Promise.all(cacheKeys.filter((key) => !key.startsWith('mealdrop-')).map((key) => {
+        log('Deleting legacy cache:', key);
         return caches.delete(key);
       }));
     }
