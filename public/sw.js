@@ -27,12 +27,30 @@
  *   - Media screens: the players send the list of images/videos they are showing
  *     (SET_MEDIA_URLS / PRECACHE_URLS). Those files are kept in MEDIA_CACHE and
  *     served cache-first, with byte-range support so cached videos can play.
+ *
+ * PICTURES (IMAGE_CACHE):
+ *   - Public uploaded/external images (menu items, logos, categories) are kept
+ *     on the device and served cache-first. Upload URLs are unique per file, so
+ *     a cached copy never goes stale; anything older than 30 days is refreshed
+ *     quietly in the background. Some storage (old supabase.co uploads) sends
+ *     `no-cache`, which made the browser re-check every photo on every load.
+ *   - URLs carrying ?md_thumb=1 (POS / kiosk tiles) are shrunk once to a small
+ *     WebP before storing - a 1 MB PNG becomes ~30 KB and decodes instantly.
+ *     The marker is stripped before the request goes to the server.
+ *   - POS / kiosk send their menu's picture list (PRECACHE_IMAGES) so every
+ *     tile is ready before staff open the category.
+ *   - Private / signed URLs are never stored.
  */
 
 const CACHE_VERSION = 'v1';
 const STATIC_CACHE = `mealdrop-static-${CACHE_VERSION}`;
 const FONT_CACHE   = `mealdrop-fonts-${CACHE_VERSION}`;
 const MEDIA_CACHE  = 'mealdrop-media-v1';
+const IMAGE_CACHE  = 'mealdrop-images-v1';
+const IMAGE_MAX_ENTRIES = 1500;
+const IMAGE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+const THUMB_MAX_PX = 600;
 const DEV_LOG = false;
 
 // URLs currently held in MEDIA_CACHE (rebuilt whenever the worker starts)
@@ -90,7 +108,7 @@ self.addEventListener('activate', (event) => {
       // Delete any caches from previous versions
       const allKeys = await caches.keys();
       const oldKeys = allKeys.filter(
-        (k) => k.startsWith('mealdrop-') && k !== STATIC_CACHE && k !== FONT_CACHE && k !== MEDIA_CACHE
+        (k) => k.startsWith('mealdrop-') && k !== STATIC_CACHE && k !== FONT_CACHE && k !== MEDIA_CACHE && k !== IMAGE_CACHE
       );
       await Promise.all(oldKeys.map((k) => caches.delete(k)));
 
@@ -124,6 +142,14 @@ self.addEventListener('fetch', (event) => {
   // ── Media-screen files: served from MEDIA_CACHE when we have them ──────────
   if (mediaUrls.has(request.url)) {
     event.respondWith(serveMedia(request));
+    return;
+  }
+
+  // ── Pictures: device copy first (see PICTURES above) ─────────────────────────
+  // Checked before the never-cache rule: public upload links live under
+  // /api/apps/<id>/files/public/..., which that rule would otherwise skip.
+  if (isCacheableImage(request)) {
+    event.respondWith(serveImage(request, event));
     return;
   }
 
@@ -182,6 +208,126 @@ self.addEventListener('fetch', (event) => {
   // ── Everything else: network-only (don't cache API responses, manifests, etc.) ──
   // Intentional: we do not intercept, letting the browser handle normally.
 });
+
+// ─── Picture cache ────────────────────────────────────────────────────────────
+
+const PRIVATE_URL = /\/private\/|[?&](token|signature|sig|x-amz-[a-z-]+|expires|se|sp)=/i;
+const PUBLIC_FILE_PATH = /\/files\/(mp\/)?public\//;
+
+function isPublicImageUrl(url) {
+  let u;
+  try { u = new URL(url); } catch { return false; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+  if (PRIVATE_URL.test(u.pathname + u.search)) return false;
+  // Same-origin: only public upload links (app assets are handled elsewhere).
+  if (u.origin === self.location.origin) return PUBLIC_FILE_PATH.test(u.pathname);
+  return true;
+}
+
+function isCacheableImage(request) {
+  return request.destination === 'image' && isPublicImageUrl(request.url);
+}
+
+/** The real address to download: the ?md_thumb=1 marker is ours, not the server's. */
+function splitThumb(url) {
+  const u = new URL(url);
+  const thumb = u.searchParams.get('md_thumb') === '1';
+  if (thumb) u.searchParams.delete('md_thumb');
+  return { thumb, networkUrl: u.toString() };
+}
+
+async function shrinkImage(blob) {
+  try {
+    if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap !== 'function') return blob;
+    if (blob.size < 60 * 1024 || /svg|gif/i.test(blob.type)) return blob;
+    const bmp = await createImageBitmap(blob);
+    const scale = Math.min(1, THUMB_MAX_PX / Math.max(bmp.width, bmp.height));
+    const w = Math.max(1, Math.round(bmp.width * scale));
+    const h = Math.max(1, Math.round(bmp.height * scale));
+    const canvas = new OffscreenCanvas(w, h);
+    canvas.getContext('2d').drawImage(bmp, 0, 0, w, h);
+    bmp.close();
+    const out = await canvas.convertToBlob({ type: 'image/webp', quality: 0.82 });
+    return out.size > 0 && out.size < blob.size ? out : blob;
+  } catch {
+    return blob; // never lose a picture over a resize problem
+  }
+}
+
+/**
+ * Download a picture and store it. Uses a CORS request (all our image hosts
+ * allow it) so the stored copy is a normal response - opaque copies would
+ * each count as megabytes against the device's storage limit.
+ * Returns the stored response, or null if it could not be stored.
+ */
+async function fetchAndStoreImage(cacheKey) {
+  const { thumb, networkUrl } = splitThumb(cacheKey);
+  const res = await fetch(networkUrl, { mode: 'cors', credentials: 'omit', redirect: 'follow' });
+  if (!res.ok) return null;
+  let blob = await res.blob();
+  if (!blob.size || blob.size > IMAGE_MAX_BYTES) return null;
+  if (thumb) blob = await shrinkImage(blob);
+  const headers = new Headers({
+    'Content-Type': blob.type || res.headers.get('Content-Type') || 'image/*',
+    'X-SW-Cached-At': String(Date.now()),
+  });
+  const stored = new Response(blob, { status: 200, headers });
+  const cache = await caches.open(IMAGE_CACHE);
+  await cache.put(cacheKey, stored.clone());
+  trimImageCacheSoon();
+  return stored;
+}
+
+async function serveImage(request, event) {
+  const cacheKey = request.url;
+  try {
+    const cache = await caches.open(IMAGE_CACHE);
+    const cached = await cache.match(cacheKey);
+    if (cached) {
+      const at = Number(cached.headers.get('X-SW-Cached-At') || 0);
+      if (Date.now() - at > IMAGE_MAX_AGE_MS) {
+        event.waitUntil(fetchAndStoreImage(cacheKey).catch(() => {}));
+      }
+      return cached;
+    }
+    const stored = await fetchAndStoreImage(cacheKey);
+    if (stored) return stored;
+  } catch { /* fall through to a plain request */ }
+  // Host refused CORS or storage failed: show the picture normally, uncached.
+  const { networkUrl } = splitThumb(cacheKey);
+  return fetch(networkUrl, { mode: 'no-cors', credentials: 'omit' });
+}
+
+let trimTimer = null;
+function trimImageCacheSoon() {
+  if (trimTimer) return;
+  trimTimer = setTimeout(async () => {
+    trimTimer = null;
+    try {
+      const cache = await caches.open(IMAGE_CACHE);
+      const keys = await cache.keys();
+      const extra = keys.length - IMAGE_MAX_ENTRIES;
+      for (let i = 0; i < extra; i++) await cache.delete(keys[i]); // oldest first
+    } catch {}
+  }, 5000);
+}
+
+async function precacheImages(urls) {
+  const list = [...new Set((urls || []).filter((u) => typeof u === 'string' && isPublicImageUrl(u)))];
+  const cache = await caches.open(IMAGE_CACHE);
+  let i = 0;
+  // A few at a time: fast on good Wi-Fi without starving the till's API calls.
+  const worker = async () => {
+    while (i < list.length) {
+      const url = list[i++];
+      try {
+        if (await cache.match(url)) continue;
+        await fetchAndStoreImage(url);
+      } catch {}
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+}
 
 // ─── Media-screen cache ───────────────────────────────────────────────────────
 
@@ -271,6 +417,10 @@ self.addEventListener('message', (event) => {
     event.waitUntil(syncMediaCache(data.urls, true));
   } else if (data.type === 'PRECACHE_URLS') {
     event.waitUntil(syncMediaCache(data.urls, false));
+  } else if (data.type === 'PRECACHE_IMAGES') {
+    event.waitUntil(precacheImages(data.urls));
+  } else if (data.type === 'CLEAR_IMAGE_CACHE') {
+    event.waitUntil(caches.delete(IMAGE_CACHE));
   } else if (data.type === 'CLEAR_MEDIA_CACHE') {
     mediaUrls.clear();
     event.waitUntil(caches.delete(MEDIA_CACHE));
