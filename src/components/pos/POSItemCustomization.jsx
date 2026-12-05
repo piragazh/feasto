@@ -250,9 +250,6 @@ export default function POSItemCustomization({ item, open, onClose, onConfirm, p
                                                    </Label>
                                                    {optPrice(opt) > 0 && (
                                                    <span className="font-bold text-accent-400 text-sm flex items-center gap-1">
-                                                       {opt.pos_price != null && Number(opt.pos_price) !== Number(opt.price) && optBasePrice(opt) > 0 && (
-                                                           <span className="line-through text-gray-500 font-normal text-xs">{money(optBasePrice(opt))}</span>
-                                                       )}
                                                        +{money(optPrice(opt))}
                                                    </span>
                                                    )}
@@ -284,9 +281,6 @@ export default function POSItemCustomization({ item, open, onClose, onConfirm, p
                                             </Label>
                                             {optPrice(opt) > 0 && (
                                                 <span className={`font-bold text-accent-400 ${columns === 1 ? 'text-lg' : columns === 2 ? 'text-sm' : 'text-xs'} flex items-center gap-1`}>
-                                                    {opt.pos_price != null && Number(opt.pos_price) !== Number(opt.price) && optBasePrice(opt) > 0 && (
-                                                        <span className="line-through text-gray-500 font-normal text-xs">{money(optBasePrice(opt))}</span>
-                                                    )}
                                                     +{money(optPrice(opt))}
                                                 </span>
                                             )}
@@ -315,9 +309,6 @@ export default function POSItemCustomization({ item, open, onClose, onConfirm, p
                                             </Label>
                                             {optPrice(opt) > 0 && (
                                                 <span className={`font-bold text-accent-400 ${columns === 1 ? 'text-lg' : columns === 2 ? 'text-sm' : 'text-xs'} flex items-center gap-1`}>
-                                                    {opt.pos_price != null && Number(opt.pos_price) !== Number(opt.price) && optBasePrice(opt) > 0 && (
-                                                        <span className="line-through text-gray-500 font-normal text-xs">{money(optBasePrice(opt))}</span>
-                                                    )}
                                                     +{money(optPrice(opt))}
                                                 </span>
                                             )}
@@ -371,9 +362,6 @@ export default function POSItemCustomization({ item, open, onClose, onConfirm, p
                                                     </Label>
                                                     {optPrice(opt) > 0 && (
                                                     <span className="font-bold text-accent-400 text-xs flex items-center gap-1">
-                                                        {opt.pos_price != null && Number(opt.pos_price) !== Number(opt.price) && (
-                                                            <span className="line-through text-gray-500 font-normal text-[11px]">{money(optBasePrice(opt))}</span>
-                                                        )}
                                                         +{money(optPrice(opt))}
                                                     </span>
                                                     )}
@@ -408,9 +396,6 @@ export default function POSItemCustomization({ item, open, onClose, onConfirm, p
                                                     </Label>
                                                     {optPrice(opt) > 0 && (
                                                         <span className="font-bold text-accent-400 text-xs flex items-center gap-1">
-                                                            {opt.pos_price != null && Number(opt.pos_price) !== Number(opt.price) && (
-                                                                <span className="line-through text-gray-500 font-normal text-[11px]">{money(optBasePrice(opt))}</span>
-                                                            )}
                                                             +{money(optPrice(opt))}
                                                         </span>
                                                     )}

@@ -113,7 +113,10 @@ export default function POSMenuGrid({ filteredItems, searchQuery, onSearchChange
                     // through the item's NORMAL till price, not its online price.
                     const onOffer = item._base_price != null;
                     const struckPrice = onOffer ? item._base_price : item.price;
-                    const hasPosOverride = onOffer || (item.pos_price != null && item.pos_price !== item.price);
+                    // Only a live offer shows a struck-through price. The online price
+                    // is not shown when the till price differs: staff charge the till
+                    // price, and a crossed-out online price read as a discount.
+                    const hasPosOverride = onOffer;
                     const hasOptions = item.customization_options?.length > 0;
                     return (
                         <button
