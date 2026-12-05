@@ -60,9 +60,10 @@
       "enum": [
         "httpsms",
         "twilio",
+        "whatsapp_meta",
         "none"
       ],
-      "description": "SMS provider that handled (or attempted) this message"
+      "description": "Provider that handled (or attempted) this message. whatsapp_meta = MealDrop alerts number on Meta's WhatsApp Cloud API"
     },
     "provider_message_id": {
       "type": "string",
