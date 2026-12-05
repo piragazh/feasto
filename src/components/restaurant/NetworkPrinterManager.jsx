@@ -4,8 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import {
-    Wifi, WifiOff, CheckCircle2, AlertCircle,
+import { WifiOff, CheckCircle2, AlertCircle,
     FlaskConical, Info, Circle, Loader2, Signal,
     Bot, Router, ShieldAlert, ArrowRight
 } from 'lucide-react';
