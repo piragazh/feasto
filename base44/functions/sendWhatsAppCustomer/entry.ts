@@ -52,8 +52,62 @@ async function restaurantCountryFor(base44, restaurantId, orderId) {
 }
 // region-mirror:end
 
+// meta-alerts:start
+// MealDrop's WhatsApp alerts number on Meta's Cloud API (+44 7471 413139).
+// Same block in sendWhatsAppCustomer and sendWhatsAppOrder - keep them identical.
+// Needs secrets WHATSAPP_ALERTS_TOKEN (System User token) and
+// WHATSAPP_ALERTS_PHONE_NUMBER_ID. Without them nothing changes: Twilio sends as before.
+const META_GRAPH = `https://graph.facebook.com/${Deno.env.get('WHATSAPP_GRAPH_VERSION') || 'v23.0'}`;
+function metaAlertsConfig() {
+    const token = Deno.env.get('WHATSAPP_ALERTS_TOKEN');
+    const phoneId = Deno.env.get('WHATSAPP_ALERTS_PHONE_NUMBER_ID');
+    return token && phoneId ? { token, phoneId } : null;
+}
+// WhatsApp rejects template values containing newlines, tabs or 4+ spaces in a row.
+function metaParam(v) {
+    return String(v ?? '').replace(/[\r\n\t]+/g, ' ').replace(/ {4,}/g, '   ').trim().slice(0, 1000) || '-';
+}
+// definite=false means the result is unknown (network error, 429, 5xx): the message may
+// have gone out, so callers must NOT fall back to Twilio (that would send it twice).
+async function sendMetaTemplate(cfg, to, name, params, quickReplyPayloads = []) {
+    const components = [{ type: 'body', parameters: params.map((p) => ({ type: 'text', text: metaParam(p) })) }];
+    quickReplyPayloads.forEach((payload, index) => components.push({
+        type: 'button', sub_type: 'quick_reply', index: String(index), parameters: [{ type: 'payload', payload }],
+    }));
+    try {
+        const res = await fetch(`${META_GRAPH}/${cfg.phoneId}/messages`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                messaging_product: 'whatsapp', recipient_type: 'individual', to: String(to).replace(/\D/g, ''), type: 'template',
+                template: { name, language: { code: Deno.env.get('WHATSAPP_ALERTS_TEMPLATE_LANG') || 'en_GB' }, components },
+            }),
+        });
+        const data = await res.json().catch(() => ({}));
+        const id = data?.messages?.[0]?.id;
+        if (res.ok && id) return { ok: true, id };
+        const error = `Meta ${data?.error?.code || res.status}: ${data?.error?.message || 'send failed'}`.slice(0, 300);
+        return { ok: false, definite: !(res.ok || res.status === 429 || res.status >= 500), error };
+    } catch (e) {
+        return { ok: false, definite: false, error: `Meta network error: ${e.message}` };
+    }
+}
+// meta-alerts:end
+
+// Approved Meta templates on the alerts number, by order status (same variables as TEMPLATE_MAP).
+const META_STATUS_TEMPLATES = {
+    confirmed: 'mealdrop_order_confirmed',
+    preparing: 'mealdrop_order_preparing',
+    out_for_delivery: 'mealdrop_order_out_for_delivery',
+    delivered: 'mealdrop_order_delivered',
+    ready_for_collection: 'mealdrop_order_ready',
+    cancelled: 'mealdrop_order_cancelled',
+};
+
 /**
  * Sends a WhatsApp message to a customer for order status updates.
+ * Primary: Meta Cloud API from the MealDrop alerts number (META_STATUS_TEMPLATES).
+ * Fallback: Twilio Content Templates, only when Meta definitely refused the message.
  * Uses Twilio Content Templates to ensure delivery for business-initiated messages.
  *
  * Template map:
@@ -154,6 +208,34 @@ Deno.serve(async (req) => {
 
         // Fallback message body (used for simulation logs or if no template)
         const messageBody = message || `Order ${orderLabel} status: ${status || 'updated'}`;
+
+        // ── Primary: MealDrop alerts number on Meta ──
+        const metaCfg = metaAlertsConfig();
+        const metaTemplate = status ? META_STATUS_TEMPLATES[status] : null;
+        let metaFailure = null;
+        if (metaCfg && metaTemplate && template) {
+            const vars = Object.values(template.vars(orderLabel, restaurant, rejectionReason));
+            const meta = await sendMetaTemplate(metaCfg, cleanPhone, metaTemplate, vars);
+            if (meta.ok || !meta.definite) {
+                await base44.asServiceRole.entities.SmsLog.create({
+                    restaurant_id: restaurantId || null,
+                    restaurant_name: restaurantName || null,
+                    to: cleanPhone,
+                    message: messageBody,
+                    order_id: orderId || null,
+                    status: meta.ok ? 'sent' : 'uncertain',
+                    provider: 'whatsapp_meta',
+                    provider_message_id: meta.id || null,
+                    message_sid: meta.id || null,
+                    error_details: meta.ok ? `WhatsApp template ${metaTemplate}` : meta.error,
+                    type: 'customer_notification',
+                });
+                if (meta.ok) return Response.json({ success: true, provider: 'whatsapp_meta', messageId: meta.id });
+                return Response.json({ success: false, uncertain: true, error: meta.error }, { status: 502 });
+            }
+            metaFailure = meta.error;
+            console.warn(`[sendWhatsAppCustomer] Meta refused (${meta.error}) - falling back to Twilio`);
+        }
 
         if (!accountSid || !authToken || !twilioPhone) {
             await base44.asServiceRole.entities.SmsLog.create({
