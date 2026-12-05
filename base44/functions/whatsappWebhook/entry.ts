@@ -813,7 +813,6 @@ async function handleMessage(ctx, m) {
     return runAgent(ctx, text);
 }
 
-// ── Entry point ─────────────────────────────────────────────────────────────
 // ── MealDrop alerts number (WHATSAPP_ALERTS_PHONE_NUMBER_ID) ──
 // Not a restaurant ordering channel: it sends new-order alerts to restaurants
 // (sendWhatsAppOrder) and status updates to customers (sendWhatsAppCustomer).
@@ -932,6 +931,7 @@ async function handleAlertsNumber(base44, db, value) {
     }
 }
 
+// ── Entry point ─────────────────────────────────────────────────────────────
 Deno.serve(async (req) => {
     const url = new URL(req.url);
 
