@@ -146,6 +146,45 @@ Deno.serve(async (req) => {
 
         const order = orders[0];
 
+        // ── Who may trigger this (6 Dec 2026; it had no check at all) ──
+        // Server key, Super Admin or a manager of the restaurant: always. Otherwise only the
+        // Order.create workflow, i.e. a just-created order (< 30 min) - and one alert per order.
+        let trusted = false;
+        const internalKey = Deno.env.get('AI_CORE_API_KEY');
+        if (internalKey && typeof body.aiCoreKey === 'string' && body.aiCoreKey.length === internalKey.length) {
+            let diff = 0;
+            for (let i = 0; i < internalKey.length; i++) diff |= body.aiCoreKey.charCodeAt(i) ^ internalKey.charCodeAt(i);
+            trusted = diff === 0;
+        }
+        if (!trusted) {
+            let user = null;
+            try { user = await base44.auth.me(); } catch (_) { user = null; }
+            if (user?.role === 'admin') trusted = true;
+            else if (user) {
+                const managers = await base44.asServiceRole.entities.RestaurantManager.filter({ user_email: user.email, is_active: true }).catch(() => []);
+                trusted = managers.some((m) => m.restaurant_ids?.includes(order.restaurant_id));
+            }
+        }
+        if (!trusted && Date.now() - new Date(order.created_date).getTime() > 30 * 60 * 1000) {
+            return Response.json({ error: 'Unauthorized' }, { status: 401 });
+        }
+        if (restaurant_phone && !trusted) {
+            return Response.json({ error: 'Unauthorized' }, { status: 401 });
+        }
+
+        // Only orders the restaurant still has to accept. Till (POS / offline sync) and
+        // Uber Eats / marketplace orders are already in the restaurant's hands.
+        if (['pos', 'third_party'].includes(order.order_source) || order.status !== 'pending') {
+            return Response.json({ success: false, skipped: true, message: `No alert for ${order.order_source || 'this'} order in status ${order.status}` });
+        }
+
+        // One alert per order (workflow retries, double triggers)
+        const alertKey = `wa_alert_${order.id}`;
+        const already = await base44.asServiceRole.entities.SmsLog.filter({ idempotency_key: alertKey }, '-created_date', 5).catch(() => []);
+        if (already.some((r) => ['pending', 'sent', 'delivered', 'uncertain'].includes(r.status))) {
+            return Response.json({ success: true, duplicate: true, message: 'Restaurant already alerted for this order' });
+        }
+
         // Validate order has required fields
         if (!order.total || !order.items?.length) {
             return Response.json({ error: 'Order missing required fields' }, { status: 400 });
@@ -222,6 +261,7 @@ Deno.serve(async (req) => {
                     message_sid: meta.id || null,
                     error_details: meta.ok ? 'WhatsApp template mealdrop_new_order' : meta.error,
                     type: 'restaurant_alert',
+                    idempotency_key: alertKey,
                 });
                 if (meta.ok) return Response.json({ success: true, provider: 'whatsapp_meta', message_id: meta.id, message: 'Order sent to restaurant WhatsApp' });
                 return Response.json({ success: false, uncertain: true, error: meta.error }, { status: 502 });
@@ -318,6 +358,7 @@ Deno.serve(async (req) => {
             status: 'sent',
             message_sid: message.sid,
             type: 'restaurant_alert',
+            idempotency_key: alertKey,
             provider: 'twilio',
             is_fallback: !!metaFailure,
             ...(metaFailure ? { failure_reason: metaFailure } : {}),
