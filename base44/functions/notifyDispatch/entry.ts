@@ -142,7 +142,9 @@ Deno.serve(async (req) => {
         const order = (await base44.asServiceRole.entities.Order.filter({ id: orderId }))?.[0];
         if (!order) return Response.json({ skipped: true, reason: 'order not found' });
 
-        const oldStatus = type === 'update' ? (body.old_data?.status ?? null) : null;
+        // Workflows pass old_status as an arg ("${ .trigger.old_data.status }"); older payloads carry old_data.
+        const rawOld = body.old_status ?? body.old_data?.status ?? null;
+        const oldStatus = type === 'update' && rawOld && rawOld !== 'null' ? rawOld : null;
         if (type === 'update' && oldStatus !== null && oldStatus === order.status) {
             return Response.json({ skipped: true, reason: 'status unchanged' });
         }
