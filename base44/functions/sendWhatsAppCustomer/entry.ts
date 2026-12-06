@@ -96,6 +96,7 @@ async function sendMetaTemplate(cfg, to, name, params, quickReplyPayloads = []) 
 
 // Approved Meta templates on the alerts number, by order status (same variables as TEMPLATE_MAP).
 const META_STATUS_TEMPLATES = {
+    received: 'mealdrop_order_received',      // {{1}} order number, {{2}} restaurant - sent by notifyDispatch on a new order
     confirmed: 'mealdrop_order_confirmed',
     preparing: 'mealdrop_order_preparing',
     out_for_delivery: 'mealdrop_order_out_for_delivery',
@@ -120,6 +121,8 @@ const META_STATUS_TEMPLATES = {
  */
 
 const TEMPLATE_MAP = {
+    // No Twilio template for 'received': if Meta refuses it, Twilio sends the text free-form.
+    received:              { sid: 'TWILIO_WA_RECEIVED_SID',              vars: (o, r) => ({ "1": o, "2": r }) },
     confirmed:             { sid: 'TWILIO_WA_CONFIRMED_SID',             vars: (o, r) => ({ "1": o }) },
     preparing:             { sid: 'TWILIO_WA_PREPARING_SID',             vars: (o, r) => ({ "1": o }) },
     out_for_delivery:      { sid: 'TWILIO_WA_OUT_FOR_DELIVERY_SID',      vars: (o, r) => ({ "1": o }) },
