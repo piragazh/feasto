@@ -213,7 +213,7 @@ async function claimFallback(base44, smsLogId, failureStatus, failureReason) {
 // ── Create a separate SmsLog entry for the Twilio fallback attempt ─────
 async function logTwilioFallbackAttempt(base44, original, twilioResult, failureReason) {
     try {
-        await base44.asServiceRole.entities.SmsLog.create({
+        await base44.asServiceRole.entities.SmsLog.create({ channel: 'sms',
             restaurant_id: original.restaurant_id || null,
             restaurant_name: original.restaurant_name || null,
             to: original.to,
