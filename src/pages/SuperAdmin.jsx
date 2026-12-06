@@ -135,7 +135,7 @@ function SuperAdminInner() {
             title: 'Financial',
             items: [
                 { id: 'commission', label: 'Commission', icon: DollarSign },
-                { id: 'sms-log', label: 'SMS Log', icon: MessageSquare },
+                { id: 'sms-log', label: 'Messages', icon: MessageSquare },
                 { id: 'payouts', label: 'Payouts', icon: CreditCard },
                 { id: 'payout-history', label: 'Payout History', icon: DollarSign },
                 { id: 'refunds', label: 'Refunds', icon: Shield },
