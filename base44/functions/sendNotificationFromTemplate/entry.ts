@@ -139,7 +139,9 @@ Deno.serve(async (req) => {
     const fallbackMsg = `${restaurant.name}: ${STATUS_MESSAGES[newStatus] || 'Your order has been updated.'} (Order ${orderLabel})`;
 
     // ── SMS ───────────────────────────────────────────────────────────────────
-    if (smsEnabled) {
+    // WhatsApp takes priority: one update per status, on one channel (the rule the
+    // dashboard used to apply before it stopped sending its own copy).
+    if (smsEnabled && !waEnabled) {
       try {
         const smsTemplate = templates.find((t) => t.channel === 'sms');
         const message = resolveText('sms', smsTemplate) || fallbackMsg;
