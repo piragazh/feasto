@@ -170,7 +170,7 @@ async function sendTwilio(to, message) {
 
 async function logSms(db, job, provider, status, message, extra = {}) {
     try {
-        await db.SmsLog.create({
+        await db.SmsLog.create({ channel: 'sms',
             restaurant_id: job.restaurant_id, to: job.to, message, status, type: 'promotional', provider,
             request_id: job.idempotency_key, idempotency_key: job.idempotency_key, fallback_status: 'none', ...extra,
         });
