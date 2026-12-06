@@ -66,10 +66,12 @@ Deno.serve(async (req) => {
             return new Response('OK', { status: 200 });
         }
 
-        const restaurant = allRestaurants.find(r =>
+        // One phone can be the alert phone of several restaurants: keep them all.
+        const mine = allRestaurants.filter(r =>
             r.alert_phone && r.whatsapp_alerts_enabled && // Check WhatsApp is enabled
             (r.alert_phone === senderPhoneUK || r.alert_phone === senderPhone || r.alert_phone.replace(/\s/g, '') === senderPhoneUK.replace(/\s/g, ''))
         );
+        const restaurant = mine[0] || null;
 
         if (!restaurant) {
             console.log('No restaurant found or WhatsApp disabled for phone:', senderPhone);
@@ -79,10 +81,9 @@ Deno.serve(async (req) => {
         // Find the most recent pending order for this restaurant
         let pendingOrders = [];
         try {
-            pendingOrders = await base44.asServiceRole.entities.Order.filter({
-                restaurant_id: restaurant.id,
-                status: 'pending'
-            });
+            for (const r of mine) {
+                pendingOrders.push(...await base44.asServiceRole.entities.Order.filter({ restaurant_id: r.id, status: 'pending' }));
+            }
         } catch (error) {
             console.error('Failed to fetch pending orders:', error);
             return new Response('OK', { status: 200 });
@@ -108,19 +109,21 @@ Deno.serve(async (req) => {
         pendingOrders.sort((a, b) => new Date(b.created_date) - new Date(a.created_date));
         const order = pendingOrders[0];
 
-        // Update the order status
-        await base44.asServiceRole.entities.Order.update(order.id, {
-            status: action,
-            rejection_reason: action === 'cancelled' ? 'Rejected via WhatsApp' : undefined,
-            status_history: [
-                ...(order.status_history || []),
-                {
-                    status: action,
-                    timestamp: new Date().toISOString(),
-                    note: `Order ${action} via WhatsApp by restaurant`
-                }
-            ]
-        });
+        // Same path as the dashboard (audit log; a rejected card order is refunded). The
+        // customer's update goes out from the status-change workflow (notifyDispatch).
+        try {
+            const res = await base44.asServiceRole.functions.invoke(
+                action === 'confirmed' ? 'updateOrderStatus' : 'rejectOrderWithRefund',
+                action === 'confirmed'
+                    ? { order_id: order.id, new_status: 'confirmed', aiCoreKey: Deno.env.get('AI_CORE_API_KEY'), actor: `WhatsApp (Twilio) ${senderPhone}` }
+                    : { order_id: order.id, rejection_reason: 'Rejected via WhatsApp', aiCoreKey: Deno.env.get('AI_CORE_API_KEY'), actor: `WhatsApp (Twilio) ${senderPhone}` },
+            );
+            const data = res?.data ?? res;
+            if (data?.error || data?.success === false) throw new Error(data?.error || 'failed');
+        } catch (e) {
+            console.error('[handleWhatsAppReply] status change failed:', e?.message);
+            return new Response('OK', { status: 200 });
+        }
 
         // Store the reply for the message log
         await base44.asServiceRole.entities.Message.create({
@@ -131,23 +134,7 @@ Deno.serve(async (req) => {
             is_read: false
         });
 
-        // Notify customer via SMS about order status change
-        if (order.phone) {
-            try {
-                await base44.asServiceRole.functions.invoke('sendSMS', {
-                    to: order.phone,
-                    message: action === 'confirmed'
-                        ? `✅ Your order #${order.order_number || order.id.slice(-6)} from ${order.restaurant_name} has been CONFIRMED! We're preparing it now.`
-                        : `❌ Unfortunately your order #${order.order_number || order.id.slice(-6)} from ${order.restaurant_name} has been cancelled. Please contact the restaurant for more information.`,
-                    orderId: order.id,
-                    restaurantId: order.restaurant_id,
-                    restaurantName: order.restaurant_name,
-                    aiCoreKey: Deno.env.get('AI_CORE_API_KEY'),   // Twilio webhook: no signed-in user
-                });
-            } catch (smsError) {
-                console.error('Failed to send customer SMS after WhatsApp reply:', smsError);
-            }
-        }
+        // (Customer update: sent by the status-change workflow, not here.)
 
         // Send confirmation back to the restaurant
         const accountSid = Deno.env.get('TWILIO_ACCOUNT_SID');
