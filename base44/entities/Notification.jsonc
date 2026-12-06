@@ -23,7 +23,8 @@
         "new_order",
         "order_cancelled",
         "order_assigned",
-        "new_order_available"
+        "new_order_available",
+        "system_alert"
       ],
       "description": "Type of notification"
     },
