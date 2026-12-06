@@ -142,6 +142,7 @@ Deno.serve(async (req) => {
                     orderId: order.id,
                     restaurantId: order.restaurant_id,
                     restaurantName: order.restaurant_name,
+                    aiCoreKey: Deno.env.get('AI_CORE_API_KEY'),   // Twilio webhook: no signed-in user
                 });
             } catch (smsError) {
                 console.error('Failed to send customer SMS after WhatsApp reply:', smsError);
