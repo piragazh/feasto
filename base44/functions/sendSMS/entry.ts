@@ -499,7 +499,7 @@ Deno.serve(async (req) => {
         }
 
         // ══ FALLBACK: Twilio ══════════════════════════════════════════════
-        const isFallback = !!httpsmsResult; // true if we tried HTTPSMS first
+        const isFallback = !!httpsmsResult || !!httpsmsSkippedReason; // HTTPSMS tried first, or skipped as offline
         const twilioResult = await sendViaTwilio({
             to: formattedPhone,
             message,
@@ -515,6 +515,7 @@ Deno.serve(async (req) => {
                 providerMessageId: twilioResult.provider_message_id,
                 messageSid: twilioResult.provider_message_id, // backward-compat with message_sid
                 isFallback,
+                failureReason: httpsmsSkippedReason,
             });
             const maskedPhone = formattedPhone.replace(/\d(?=\d{3})/g, '*');
             console.log(`✅ SMS sent via Twilio${isFallback ? ' (fallback)' : ''} to ${maskedPhone}, SID: ${twilioResult.provider_message_id}`);
