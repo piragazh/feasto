@@ -50,10 +50,15 @@
         "customer_notification",
         "restaurant_alert",
         "promotional",
+        "driver_assignment",
+        "ai_payment_link",
+        "ai_transfer_alert",
+        "dashboard_offline",
+        "admin_message",
         "other"
       ],
       "default": "customer_notification",
-      "description": "Type of SMS"
+      "description": "Type of message. sendSMS passes its smsType here; before 6 Dec 2026 the driver/AI types were missing from this list, so those texts were never logged."
     },
     "provider": {
       "type": "string",
