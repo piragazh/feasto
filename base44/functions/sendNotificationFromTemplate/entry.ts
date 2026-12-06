@@ -50,11 +50,41 @@ Deno.serve(async (req) => {
 
   try {
     const base44 = createClientFromRequest(req);
-    const { restaurantId, orderId, newStatus, orderData, rejectionReason } = await req.json();
+    const { restaurantId, orderId, newStatus, rejectionReason, aiCoreKey } = await req.json();
 
-    if (!restaurantId || !orderId || !newStatus || !orderData) {
+    // Server-only (6 Dec 2026). Called by notifyDispatch with the server key. It used to take
+    // the customer's phone from the request body with no check, so anyone could aim it at any
+    // number - now the phone and order details come from the Order record.
+    const expected = Deno.env.get('AI_CORE_API_KEY');
+    let keyOk = false;
+    if (expected && typeof aiCoreKey === 'string' && aiCoreKey.length === expected.length) {
+      let diff = 0;
+      for (let i = 0; i < expected.length; i++) diff |= aiCoreKey.charCodeAt(i) ^ expected.charCodeAt(i);
+      keyOk = diff === 0;
+    }
+    if (!keyOk) {
+      return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 });
+    }
+
+    if (!restaurantId || !orderId || !newStatus) {
       return new Response(JSON.stringify({ error: 'Missing required fields' }), { status: 400 });
     }
+    const order = (await base44.asServiceRole.entities.Order.filter({ id: orderId }).catch(() => []))?.[0];
+    if (!order || order.restaurant_id !== restaurantId) {
+      return new Response(JSON.stringify({ error: 'Order not found' }), { status: 404 });
+    }
+    const orderData = {
+      order_number: order.order_number,
+      phone: order.phone,
+      guest_phone: order.phone,
+      guest_name: order.guest_name,
+      guest_email: order.guest_email,
+      delivery_address: order.delivery_address,
+      estimated_delivery: order.estimated_delivery,
+      items: order.items,
+      total: order.total,
+      rejection_reason: order.rejection_reason,
+    };
 
     let restaurant = null;
     try {
