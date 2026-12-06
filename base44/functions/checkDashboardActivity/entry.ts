@@ -7,8 +7,13 @@ Deno.serve(async (req) => {
         // Get all restaurants
         const restaurants = await base44.asServiceRole.entities.Restaurant.list();
         const now = new Date();
-        const currentDay = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'][now.getDay()];
-        const currentTime = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+        // Trading hours are UK local time. The server runs in UTC, which was an hour out
+        // all summer (BST). Restaurants abroad (e.g. LK) would need their own zone - TODO.
+        const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Europe/London', weekday: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+        }).formatToParts(now).map((p) => [p.type, p.value]));
+        const currentDay = String(parts.weekday).toLowerCase();
+        const currentTime = `${parts.hour}:${parts.minute}`;
         
         const alerts = [];
         
@@ -34,6 +39,11 @@ Deno.serve(async (req) => {
             
             // If no activity in last 30 minutes during trading hours, send alert
             if (minutesSinceActivity > 30 && restaurant.alert_phone) {
+                // At most one reminder per hour per restaurant (this runs every 15 minutes)
+                const lastAlert = (await base44.asServiceRole.entities.SmsLog.filter(
+                    { restaurant_id: restaurant.id, type: 'dashboard_offline' }, '-created_date', 1,
+                ).catch(() => []))[0];
+                if (lastAlert && now.getTime() - new Date(lastAlert.created_date).getTime() < 60 * 60 * 1000) continue;
                 try {
                     await base44.asServiceRole.functions.invoke('sendSMS', {
                         to: restaurant.alert_phone,
