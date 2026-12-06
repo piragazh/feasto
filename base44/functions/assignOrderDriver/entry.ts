@@ -348,6 +348,7 @@ Deno.serve(async (req) => {
                     restaurantId,
                     restaurantName: restaurant.name,
                     smsType: 'driver_assignment',
+                    aiCoreKey: Deno.env.get('AI_CORE_API_KEY'),   // server-to-server
                 });
             } catch (notifyErr) {
                 console.warn('[ASSIGN-DRIVER] Customer notification failed:', notifyErr.message);
