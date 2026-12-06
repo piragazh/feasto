@@ -850,9 +850,32 @@ async function handleAlertsNumber(base44, db, value) {
         try {
             const log = (await db.SmsLog.filter({ message_sid: st.id }))[0];
             if (!log) continue;
-            await db.SmsLog.update(log.id, st.status === 'delivered'
-                ? { status: 'delivered', delivered_at: new Date(Number(st.timestamp) * 1000 || Date.now()).toISOString() }
-                : { status: 'failed', failure_reason: (st.errors || []).map((e) => `${e.code}: ${e.title}`).join('; ').slice(0, 300) || 'failed' });
+            if (st.status === 'delivered') {
+                await db.SmsLog.update(log.id, { status: 'delivered', delivered_at: new Date(Number(st.timestamp) * 1000 || Date.now()).toISOString() });
+                continue;
+            }
+            // Failed (not on WhatsApp, blocked, payment problem, ...). Claim it atomically so
+            // Meta's retries can't trigger a second fallback, then send the same message by SMS.
+            const reason = (st.errors || []).map((e) => `${e.code}: ${e.title}`).join('; ').slice(0, 300) || 'failed';
+            const claim = await db.SmsLog.updateMany(
+                { id: log.id, status: log.status },
+                { $set: { status: 'failed', failure_reason: reason, fallback_status: 'pending' } },
+            ).catch(() => null);
+            const fresh = Date.now() - new Date(log.created_date).getTime() < 60 * 60 * 1000;
+            if (!claim || !(claim.updated > 0) || log.status === 'failed' || !fresh
+                || !['customer_notification', 'restaurant_alert'].includes(log.type)) continue;
+            const sms = String(log.message || '').replace(/\*/g, '').slice(0, 600);
+            let ok = false;
+            try {
+                const res = await base44.asServiceRole.functions.invoke('sendSMS', {
+                    to: log.to, message: sms, orderId: log.order_id || undefined,
+                    restaurantId: log.restaurant_id || undefined, restaurantName: log.restaurant_name || undefined,
+                    smsType: log.type, aiCoreKey: Deno.env.get('AI_CORE_API_KEY'),
+                });
+                ok = (res?.data ?? res)?.success === true;
+            } catch (e) { console.error('[whatsappWebhook] SMS fallback failed:', e?.message); }
+            await db.SmsLog.update(log.id, { fallback_status: ok ? 'sent' : 'failed' }).catch(() => {});
+            console.log(`[whatsappWebhook] WhatsApp ${log.id} failed (${reason}) - SMS fallback ${ok ? 'sent' : 'failed'}`);
         } catch (e) { console.error('[whatsappWebhook] alerts status failed:', e.message); }
     }
 
