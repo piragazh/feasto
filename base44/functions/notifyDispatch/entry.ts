@@ -127,7 +127,6 @@ Deno.serve(async (req) => {
     try {
         const base44 = createClientFromRequest(req);
         const body = await req.json().catch(() => ({}));
-        console.log(`${LOG} payload keys=${Object.keys(body || {}).join(',')} event=${JSON.stringify(body?.event || null).slice(0, 200)} event_type=${body?.event_type} entity_id=${body?.entity_id}`);
 
         // Workflows send either { event: { type, entity_id }, data, old_data } (older) or
         // { event_type, entity_id, data, old_data } (newer).
