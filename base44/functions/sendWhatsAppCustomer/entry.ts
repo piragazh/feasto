@@ -132,16 +132,33 @@ Deno.serve(async (req) => {
     try {
         const base44 = createClientFromRequest(req);
 
-        // Auth: either logged-in user OR recent guest order
-        let isAuthorized = false;
-        try {
-            const user = await base44.auth.me();
-            if (user) isAuthorized = true;
-        } catch (_) {
-            // guest path — validate by orderId + phone match
-        }
+        const { to, message, orderId, restaurantId, restaurantName, status, orderNumber, rejectionReason, aiCoreKey } = await req.json();
 
-        const { to, message, orderId, restaurantId, restaurantName, status, orderNumber, rejectionReason } = await req.json();
+        // Auth (6 Dec 2026 - being signed in is no longer enough): server functions with the
+        // internal key, Super Admin, an active manager of this restaurant / order, or the
+        // phone on a just-placed order (checked below).
+        let isAuthorized = false;
+        const internalKey = Deno.env.get('AI_CORE_API_KEY');
+        if (internalKey && typeof aiCoreKey === 'string' && aiCoreKey.length === internalKey.length) {
+            let diff = 0;
+            for (let i = 0; i < internalKey.length; i++) diff |= aiCoreKey.charCodeAt(i) ^ internalKey.charCodeAt(i);
+            if (diff === 0) isAuthorized = true;
+        }
+        if (!isAuthorized) {
+            let user = null;
+            try { user = await base44.auth.me(); } catch (_) { user = null; }
+            if (user?.role === 'admin') isAuthorized = true;
+            else if (user) {
+                try {
+                    let rid = restaurantId || null;
+                    if (!rid && orderId) rid = (await base44.asServiceRole.entities.Order.filter({ id: orderId }))?.[0]?.restaurant_id || null;
+                    if (rid) {
+                        const managers = await base44.asServiceRole.entities.RestaurantManager.filter({ user_email: user.email, is_active: true });
+                        isAuthorized = managers.some((m) => m.restaurant_ids?.includes(rid));
+                    }
+                } catch (e) { console.error('[sendWhatsAppCustomer] manager check failed:', e?.message); }
+            }
+        }
 
         if (!isAuthorized && orderId && to) {
             try {
@@ -209,6 +226,20 @@ Deno.serve(async (req) => {
         // Fallback message body (used for simulation logs or if no template)
         const messageBody = message || `Order ${orderLabel} status: ${status || 'updated'}`;
 
+        // ── Duplicate guard: one WhatsApp per order + status + number within 10 minutes ──
+        const idempotencyKey = orderId && status ? `wa_${orderId}_${status}_${cleanPhone.replace(/\D/g, '')}` : null;
+        if (idempotencyKey) {
+            try {
+                const prior = await base44.asServiceRole.entities.SmsLog.filter({ idempotency_key: idempotencyKey }, '-created_date', 5);
+                const recent = (prior || []).find((r) => ['pending', 'sent', 'delivered', 'uncertain'].includes(r.status)
+                    && Date.now() - new Date(r.created_date).getTime() < 10 * 60 * 1000);
+                if (recent) {
+                    console.log(`[sendWhatsAppCustomer] duplicate suppressed (${idempotencyKey})`);
+                    return Response.json({ success: true, duplicate: true, provider: recent.provider });
+                }
+            } catch (e) { console.warn('[sendWhatsAppCustomer] duplicate check failed (sending anyway):', e?.message); }
+        }
+
         // ── Primary: MealDrop alerts number on Meta ──
         const metaCfg = metaAlertsConfig();
         const metaTemplate = status ? META_STATUS_TEMPLATES[status] : null;
@@ -229,6 +260,7 @@ Deno.serve(async (req) => {
                     message_sid: meta.id || null,
                     error_details: meta.ok ? `WhatsApp template ${metaTemplate}` : meta.error,
                     type: 'customer_notification',
+                    idempotency_key: idempotencyKey,
                 });
                 if (meta.ok) return Response.json({ success: true, provider: 'whatsapp_meta', messageId: meta.id });
                 return Response.json({ success: false, uncertain: true, error: meta.error }, { status: 502 });
@@ -292,6 +324,7 @@ Deno.serve(async (req) => {
                 provider: 'twilio',
                 is_fallback: !!metaFailure,
                 ...(metaFailure ? { failure_reason: metaFailure } : {}),
+                idempotency_key: idempotencyKey,
             });
             return Response.json({ error: 'Failed to send WhatsApp message', details: result }, { status: 500 });
         }
@@ -311,6 +344,7 @@ Deno.serve(async (req) => {
             provider: 'twilio',
             is_fallback: !!metaFailure,
             ...(metaFailure ? { failure_reason: metaFailure } : {}),
+            idempotency_key: idempotencyKey,
         });
 
         return Response.json({ success: true, messageSid: result.sid });
