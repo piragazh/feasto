@@ -907,32 +907,35 @@ async function handleAlertsNumber(base44, db, value) {
                 continue;
             }
 
-            await db.Order.update(order.id, {
-                status: action,
-                ...(action === 'cancelled' ? { rejection_reason: 'Rejected via WhatsApp' } : {}),
-                status_history: [
-                    ...(order.status_history || []),
-                    { status: action, timestamp: new Date().toISOString(), note: `Order ${action} via WhatsApp by restaurant` },
-                ],
-            });
+            // The same path as the dashboard: updateOrderStatus (accept) or rejectOrderWithRefund
+            // (reject - refunds a card payment). Both audit-log the action; the customer's update
+            // then goes out from the status-change workflow (notifyDispatch).
+            const fn = action === 'confirmed' ? 'updateOrderStatus' : 'rejectOrderWithRefund';
+            const args = action === 'confirmed'
+                ? { order_id: order.id, new_status: 'confirmed' }
+                : { order_id: order.id, rejection_reason: 'Rejected via WhatsApp' };
+            let result = null;
+            try {
+                const res = await base44.asServiceRole.functions.invoke(fn, {
+                    ...args, aiCoreKey: Deno.env.get('AI_CORE_API_KEY'), actor: `WhatsApp ${from}`,
+                });
+                result = res?.data ?? res;
+            } catch (e) {
+                result = { error: e?.response?.data?.error || e?.message || 'failed' };
+            }
+            if (result?.error || result?.success === false) {
+                console.error(`[whatsappWebhook] ${fn} failed for ${order.id}:`, result?.error);
+                await alertsReply(from, `Sorry, order #${label} could not be ${action === 'confirmed' ? 'accepted' : 'rejected'} from WhatsApp. Please use the dashboard.`);
+                continue;
+            }
             await db.Message.create({
                 order_id: order.id, restaurant_id: order.restaurant_id, sender_type: 'restaurant',
                 message: `Restaurant ${action === 'confirmed' ? 'ACCEPTED' : 'REJECTED'} order via WhatsApp`, is_read: false,
             }).catch((e) => console.error('[whatsappWebhook] alerts Message log failed:', e.message));
 
-            // Tell the customer by SMS, exactly as the Twilio reply handler does
-            if (order.phone) {
-                await base44.asServiceRole.functions.invoke('sendSMS', {
-                    to: order.phone,
-                    message: action === 'confirmed'
-                        ? `✅ Your order #${label} from ${order.restaurant_name} has been CONFIRMED! We're preparing it now.`
-                        : `❌ Unfortunately your order #${label} from ${order.restaurant_name} has been cancelled. Please contact the restaurant for more information.`,
-                    orderId: order.id, restaurantId: order.restaurant_id, restaurantName: order.restaurant_name,
-                    aiCoreKey: Deno.env.get('AI_CORE_API_KEY'),   // Meta webhook: no signed-in user
-                }).catch((e) => console.error('[whatsappWebhook] alerts customer SMS failed:', e?.message));
-            }
-
-            await alertsReply(from, `${action === 'confirmed' ? '✅' : '❌'} Order #${label} has been ${action === 'confirmed' ? 'ACCEPTED' : 'REJECTED'} successfully.`);
+            const refundNote = action === 'cancelled' && result?.refunded ? ' The card payment has been refunded.'
+                : action === 'cancelled' && result?.requires_manual_action ? ' The card refund needs checking in the dashboard.' : '';
+            await alertsReply(from, `${action === 'confirmed' ? '✅' : '❌'} Order #${label} has been ${action === 'confirmed' ? 'ACCEPTED' : 'REJECTED'} successfully.${refundNote}`);
         } catch (e) {
             console.error(`[whatsappWebhook] alerts message ${m.id} failed:`, e.message);
         }
