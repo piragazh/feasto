@@ -102,19 +102,16 @@ function OrderDetailDialog({ order, restaurantName, restaurant, open, onClose, o
             const orderRef = order.order_number || `#${order.id?.slice(-6).toUpperCase()}`;
             const fullMessage = `⚠️ URGENT from MealDrop Admin\n\nRe: Order ${orderRef}\n\n${notifyMessage.trim()}`;
 
-            const preferWhatsApp = restaurant?.order_alert_channel === 'whatsapp' || restaurant?.whatsapp_alerts_enabled;
-            if (preferWhatsApp) {
-                await base44.functions.invoke('sendWhatsAppOrder', {
-                    to: alertPhone,
-                    message: fullMessage,
-                });
-            } else {
-                await base44.functions.invoke('sendSMS', {
-                    to: alertPhone,
-                    message: fullMessage,
-                });
-            }
-            toast.success(`Notification sent to restaurant via ${preferWhatsApp ? 'WhatsApp' : 'SMS'}`);
+            // Always SMS: a typed WhatsApp message can't be sent outside the 24-hour window, and
+            // sendWhatsAppOrder only sends the new-order alert (it rejected this call before).
+            await base44.functions.invoke('sendSMS', {
+                to: alertPhone,
+                message: fullMessage,
+                orderId: order.id,
+                restaurantId: order.restaurant_id,
+                smsType: 'admin_message',
+            });
+            toast.success('Notification sent to restaurant via SMS');
             setShowNotifyForm(false);
             setNotifyMessage('');
         } catch (e) {
@@ -190,7 +187,7 @@ function OrderDetailDialog({ order, restaurantName, restaurant, open, onClose, o
                                     />
                                     <div className="flex items-center justify-between">
                                         <p className="text-xs text-gray-400">
-                                            Will be sent via {restaurant?.order_alert_channel === 'whatsapp' || restaurant?.whatsapp_alerts_enabled ? 'WhatsApp' : 'SMS'}
+                                            Will be sent via SMS
                                             {restaurant?.alert_phone ? ` to ${restaurant.alert_phone}` : ' — ⚠️ No phone configured!'}
                                         </p>
                                         <Button
