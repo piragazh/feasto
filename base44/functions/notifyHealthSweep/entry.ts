@@ -13,7 +13,7 @@
  *    Texts httpSMS accepted ('pending' / 'uncertain') with no outcome after 20 minutes, while
  *    the phone is offline, are claimed atomically (status -> expired, fallback_status ->
  *    pending, the same claim the httpSMS webhook uses, so only one of them can send) and
- *    sent by Twilio. Only texts from the last 3 hours: older ones are history, not news.
+ *    sent by Twilio. Only texts from the last 45 minutes: older ones are history, not news.
  *    While the phone is online nothing is swept - the webhook reports those texts.
  */
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
@@ -21,7 +21,9 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 const LOG = '[notifyHealthSweep]';
 const OFFLINE_AFTER_MIN = 15;
 const STUCK_AFTER_MIN = 20;
-const SWEEP_WINDOW_H = 3;
+// Order updates go stale fast: a text older than this is no longer worth sending late.
+// (Was 3 h; the first run on 6 Dec re-sent 4 texts up to ~45 min old.)
+const SWEEP_WINDOW_H = 0.75;
 const HEALTH_KEY = 'httpsms_health';
 
 function regionTwilioFrom(country) {
