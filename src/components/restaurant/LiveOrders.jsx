@@ -292,15 +292,8 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
         },
         onSuccess: async (data, { orderIds, newStatus }) => {
             queryClient.invalidateQueries(['live-orders']);
-            
-            // Send notifications for each order
-            for (const orderId of orderIds) {
-                const order = allOrders.find(o => o.id === orderId);
-                if (order) {
-                    await sendCustomerNotification(orderId, newStatus);
-                }
-            }
-            
+            // Customer updates are sent server-side by the status-change workflow (notifyDispatch).
+
             toast.success(`${data.updated_count} orders updated to ${newStatus}`);
             setSelectedOrders([]);
             if (onOrderUpdate) onOrderUpdate();
