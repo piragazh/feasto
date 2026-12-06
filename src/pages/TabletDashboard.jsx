@@ -207,7 +207,10 @@ function LiveOrdersSection({ restaurantId }) {
             try {
                 await base44.functions.invoke('sendSMS', {
                     to: order?.phone,
-                    message: `Your order #${orderId.slice(-6)} is now: ${status.replace(/_/g, ' ')}.`
+                    message: `Your order #${orderId.slice(-6)} is now: ${status.replace(/_/g, ' ')}.`,
+                    // sendSMS now checks the sender manages this restaurant
+                    orderId,
+                    restaurantId,
                 });
             } catch {}
         },
