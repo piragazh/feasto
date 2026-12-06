@@ -251,7 +251,7 @@ Deno.serve(async (req) => {
             const vars = Object.values(template.vars(orderLabel, restaurant, rejectionReason));
             const meta = await sendMetaTemplate(metaCfg, cleanPhone, metaTemplate, vars);
             if (meta.ok || !meta.definite) {
-                await base44.asServiceRole.entities.SmsLog.create({
+                await base44.asServiceRole.entities.SmsLog.create({ channel: 'whatsapp',
                     restaurant_id: restaurantId || null,
                     restaurant_name: restaurantName || null,
                     to: cleanPhone,
@@ -273,7 +273,7 @@ Deno.serve(async (req) => {
         }
 
         if (!accountSid || !authToken || !twilioPhone) {
-            await base44.asServiceRole.entities.SmsLog.create({
+            await base44.asServiceRole.entities.SmsLog.create({ channel: 'whatsapp',
                 restaurant_id: restaurantId || null,
                 restaurant_name: restaurantName || null,
                 to: cleanPhone,
@@ -315,7 +315,7 @@ Deno.serve(async (req) => {
 
         if (!response.ok) {
             console.error('Twilio WhatsApp error:', result);
-            await base44.asServiceRole.entities.SmsLog.create({
+            await base44.asServiceRole.entities.SmsLog.create({ channel: 'whatsapp',
                 restaurant_id: restaurantId || null,
                 restaurant_name: restaurantName || null,
                 to: cleanPhone,
@@ -335,7 +335,7 @@ Deno.serve(async (req) => {
         const maskedPhone = cleanPhone.replace(/\d(?=\d{3})/g, '*');
         console.log(`✅ WhatsApp sent to ${maskedPhone}, SID: ${result.sid}, template: ${contentSid || 'free-form'}`);
 
-        await base44.asServiceRole.entities.SmsLog.create({
+        await base44.asServiceRole.entities.SmsLog.create({ channel: 'whatsapp',
             restaurant_id: restaurantId || null,
             restaurant_name: restaurantName || null,
             to: cleanPhone,
