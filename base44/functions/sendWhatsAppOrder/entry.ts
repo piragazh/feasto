@@ -249,7 +249,7 @@ Deno.serve(async (req) => {
                 paymentLabelFor(order.payment_method),
             ], [`ACCEPT:${order.id}`, `REJECT:${order.id}`]);
             if (meta.ok || !meta.definite) {
-                await base44.asServiceRole.entities.SmsLog.create({
+                await base44.asServiceRole.entities.SmsLog.create({ channel: 'whatsapp',
                     restaurant_id: order.restaurant_id,
                     restaurant_name: restaurant_data?.name || null,
                     to: toPhone,
@@ -279,7 +279,7 @@ Deno.serve(async (req) => {
             : (regionEnv('TWILIO_WHATSAPP_NUMBER', country) || Deno.env.get('TWILIO_PHONE_NUMBER'));
 
         if (!accountSid || !authToken || !twilioPhoneNumber) {
-            await base44.asServiceRole.entities.SmsLog.create({
+            await base44.asServiceRole.entities.SmsLog.create({ channel: 'whatsapp',
                 restaurant_id: order.restaurant_id,
                 restaurant_name: restaurant_data?.name || null,
                 to: toPhone,
@@ -332,7 +332,7 @@ Deno.serve(async (req) => {
             const errMsg = twilioError?.message || String(twilioError);
             console.error('[WhatsApp] Twilio send failed:', errMsg, '| Code:', twilioError?.code);
             // Log failure
-            await base44.asServiceRole.entities.SmsLog.create({
+            await base44.asServiceRole.entities.SmsLog.create({ channel: 'whatsapp',
                 restaurant_id: order.restaurant_id,
                 restaurant_name: restaurant_data?.name || null,
                 to: toPhone,
@@ -349,7 +349,7 @@ Deno.serve(async (req) => {
         }
 
         // Log the WhatsApp message
-        await base44.asServiceRole.entities.SmsLog.create({
+        await base44.asServiceRole.entities.SmsLog.create({ channel: 'whatsapp',
             restaurant_id: order.restaurant_id,
             restaurant_name: restaurant_data?.name || null,
             to: toPhone,
