@@ -381,7 +381,23 @@ Deno.serve(async (req) => {
         const twilioFrom = isUk ? (Deno.env.get('TWILIO_PHONE_NUMBER') || '') : (regionEnv('TWILIO_PHONE_NUMBER', country) || Deno.env.get('TWILIO_PHONE_NUMBER') || '');
 
         // ── Idempotency key ──
-        const idempotencyKey = buildIdempotencyKey({ orderId, smsType, to: formattedPhone, dedupeKey });
+        const idempotencyKey = buildIdempotencyKey({ orderId, smsType, to: formattedPhone, dedupeKey, hash: await textHash(message) });
+
+        // ── Duplicate guard ──
+        // The same text to the same number for the same order/job within 10 minutes is a
+        // repeat (two callers, a retried workflow, a double tap): don't send it again.
+        try {
+            const prior = await base44.asServiceRole.entities.SmsLog.filter({ idempotency_key: idempotencyKey }, '-created_date', 5);
+            const recent = (prior || []).find((r) =>
+                ['pending', 'sent', 'delivered', 'uncertain'].includes(r.status)
+                && Date.now() - new Date(r.created_date).getTime() < 10 * 60 * 1000);
+            if (recent) {
+                console.log(`[SMS-ROUTER] duplicate suppressed (${idempotencyKey}) - already ${recent.status} via ${recent.provider}`);
+                return Response.json({ success: true, duplicate: true, provider: recent.provider, messageSid: recent.provider_message_id || recent.message_sid || null });
+            }
+        } catch (e) {
+            console.warn('[SMS-ROUTER] duplicate check failed (sending anyway):', e?.message);
+        }
 
         const logParams = {
             restaurantId,
