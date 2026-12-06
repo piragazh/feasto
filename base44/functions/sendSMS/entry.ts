@@ -253,7 +253,7 @@ async function sendViaTwilio({ to, message, isFallback, from }) {
 // ── SmsLog helper (wraps create so logging failures never block SMS) ────
 async function logSmsAttempt(base44, p) {
     try {
-        await base44.asServiceRole.entities.SmsLog.create({
+        await base44.asServiceRole.entities.SmsLog.create({ channel: 'sms',
             restaurant_id: p.restaurantId || null,
             restaurant_name: p.restaurantName || null,
             to: p.to,
