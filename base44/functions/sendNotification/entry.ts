@@ -55,7 +55,15 @@ Deno.serve(async (req) => {
 
         // Handle direct notification request (backward compatibility)
         const { userId, title, message, type, orderId } = body;
-        
+
+        // SECURITY (6 Dec 2026): direct mode had no check - anyone could put a notification in
+        // any user's inbox. Now only Super Admin, or a user writing to their own inbox.
+        let caller = null;
+        try { caller = await base44.auth.me(); } catch (_) { caller = null; }
+        if (!caller || (caller.role !== 'admin' && caller.email !== userId)) {
+            return Response.json({ error: 'Unauthorized' }, { status: 401 });
+        }
+
         await base44.asServiceRole.entities.Notification.create({
             user_email: userId,
             title,
