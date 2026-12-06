@@ -19,7 +19,9 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 
 const LOG = '[notifyHealthSweep]';
-const OFFLINE_AFTER_MIN = 15;
+// The phone checks in roughly every 15-30 min (seen 6 Dec: 14 and 27 min gaps), so 15 min
+// flapped offline/online all evening. 45 min = a real outage.
+const OFFLINE_AFTER_MIN = 45;
 const STUCK_AFTER_MIN = 20;
 // Order updates go stale fast: a text older than this is no longer worth sending late.
 // (Was 3 h; the first run on 6 Dec re-sent 4 texts up to ~45 min old.)
