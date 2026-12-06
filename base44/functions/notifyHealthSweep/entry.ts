@@ -145,7 +145,7 @@ Deno.serve(async (req) => {
                 } catch (_) { /* GB */ }
                 const res = await twilioSend(row.to, row.message, regionTwilioFrom(country));
                 await db.SmsLog.update(row.id, { fallback_status: res.ok ? 'sent' : (res.notConfigured ? 'skipped' : 'failed') }).catch(() => {});
-                await db.SmsLog.create({
+                await db.SmsLog.create({ channel: 'sms',
                     restaurant_id: row.restaurant_id || null, restaurant_name: row.restaurant_name || null,
                     to: row.to, message: row.message, order_id: row.order_id || null,
                     status: res.ok ? 'sent' : (res.notConfigured ? 'simulated' : 'failed'),
