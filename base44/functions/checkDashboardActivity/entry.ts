@@ -37,7 +37,12 @@ Deno.serve(async (req) => {
                 try {
                     await base44.asServiceRole.functions.invoke('sendSMS', {
                         to: restaurant.alert_phone,
-                        message: `⚠️ ${restaurant.name}: Your restaurant dashboard appears to be closed. Please open it to accept orders. Trading hours are active until ${deliveryHours.close}.`
+                        message: `⚠️ ${restaurant.name}: Your restaurant dashboard appears to be closed. Please open it to accept orders. Trading hours are active until ${deliveryHours.close}.`,
+                        restaurantId: restaurant.id,
+                        restaurantName: restaurant.name,
+                        smsType: 'dashboard_offline',
+                        // A scheduled run has no signed-in user: present the server key
+                        aiCoreKey: Deno.env.get('AI_CORE_API_KEY'),
                     });
                     
                     alerts.push({
