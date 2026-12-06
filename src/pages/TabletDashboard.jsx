@@ -203,16 +203,8 @@ function LiveOrdersSection({ restaurantId }) {
                 status, timestamp: new Date().toISOString(), note: rejection_reason || ''
             }];
             await base44.entities.Order.update(orderId, { status, status_history: statusHistory, rejection_reason });
-            // SMS notification
-            try {
-                await base44.functions.invoke('sendSMS', {
-                    to: order?.phone,
-                    message: `Your order #${orderId.slice(-6)} is now: ${status.replace(/_/g, ' ')}.`,
-                    // sendSMS now checks the sender manages this restaurant
-                    orderId,
-                    restaurantId,
-                });
-            } catch {}
+            // Customer update: sent server-side by the status-change workflow (notifyDispatch),
+            // on the restaurant's chosen channel and wording.
         },
         onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tablet-orders', restaurantId] }),
     });
