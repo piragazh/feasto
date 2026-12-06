@@ -306,30 +306,10 @@ export function useCreateOrder({
                 );
             });
 
-            backgroundTasks.push(
-                base44.functions.invoke('shouldSendOrderStatusNotification', { restaurantId, status: 'confirmed' })
-                    .then(checkResult => {
-                        const { shouldSendSms, shouldSendWhatsApp } = checkResult?.data || {};
-                        if (!shouldSendSms && !shouldSendWhatsApp) return;
-                        const orderLabel = orderType === 'collection' && newOrder.order_number
-                            ? newOrder.order_number : `#${newOrder.id.slice(-6)}`;
-                        const itemsList = cart.slice(0, 3).map(item => `${item.quantity}x ${item.name}`).join('\n');
-                        const moreItems = cart.length > 3 ? `\n+${cart.length - 3} more items` : '';
-                        const customerMessage = orderType === 'collection'
-                            ? `✅ ORDER CONFIRMED - ${orderLabel}\n\n${restaurantName}\n\n${itemsList}${moreItems}\n\nTotal: ${formatMoney(total, restaurant)}\n\nCOLLECTION ORDER\nReady in 15-20 min`
-                            : `✅ ORDER CONFIRMED - ${orderLabel}\n\n${restaurantName}\n\n${itemsList}${moreItems}\n\nTotal: ${formatMoney(total, restaurant)}\nPayment: ${actualPaymentMethod}`;
-                        if (shouldSendWhatsApp) {
-                            return base44.functions.invoke('sendWhatsAppCustomer', { to: formData.phone, message: customerMessage, orderId: newOrder.id, restaurantId, restaurantName });
-                        } else {
-                            return base44.functions.invoke('sendSMS', { to: formData.phone, message: customerMessage, orderId: newOrder.id, restaurantId, restaurantName });
-                        }
-                    }).catch(e => console.error('Customer notification failed:', e))
-            );
-
-            backgroundTasks.push(
-                base44.functions.invoke('notifyRestaurantNewOrder', { orderId: newOrder.id, restaurantId, restaurantName })
-                    .catch(e => console.error('[Checkout] Restaurant new order notification failed:', e?.message || e))
-            );
+            // Notifications are sent server-side by the Order-create workflow (notifyDispatch):
+            // the restaurant's new-order alert and the customer's "order received" message.
+            // The browser used to send both itself - including "ORDER CONFIRMED" before the
+            // restaurant had accepted - and they were missed for orders placed any other way.
 
             await Promise.allSettled(backgroundTasks);
 
