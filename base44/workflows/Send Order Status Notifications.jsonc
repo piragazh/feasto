@@ -1,6 +1,6 @@
 {
   "name": "Send Order Status Notifications",
-  "description": "Sends push notifications when order status changes",
+  "description": "Order status changed: notifyDispatch sends the customer update (WhatsApp or SMS per restaurant settings), the restaurant alert if the order became pending, and the in-app notification.",
   "trigger": {
     "condition": "${ ((.trigger.changed_fields == null) or any(.trigger.changed_fields[]; IN(\"status\"))) }",
     "config": {
@@ -23,7 +23,7 @@
         "run_function": {
           "call": "invoke_backend_function",
           "with": {
-            "function_name": "sendNotification",
+            "function_name": "notifyDispatch",
             "args": {}
           },
           "then": "end"
