@@ -19,13 +19,28 @@ import Stripe from 'npm:stripe';
 Deno.serve(async (req) => {
   try {
     const base44 = createClientFromRequest(req);
-    const user = await base44.auth.me();
+    const { order_id, rejection_reason, aiCoreKey, actor } = await req.json();
+
+    // Staff user, or a server function with the server key acting for the restaurant
+    // (WhatsApp Reject button). Before 6 Dec 2026 a WhatsApp reject cancelled the order
+    // directly and a card payment was never refunded.
+    let user = null;
+    const expected = Deno.env.get('AI_CORE_API_KEY');
+    if (expected && typeof aiCoreKey === 'string' && aiCoreKey.length === expected.length) {
+      let diff = 0;
+      for (let i = 0; i < expected.length; i++) diff |= aiCoreKey.charCodeAt(i) ^ expected.charCodeAt(i);
+      if (diff === 0) {
+        const name = String(actor || 'system').slice(0, 80);
+        user = { email: `system:${name}`, full_name: name, role: 'admin' };
+      }
+    }
+    if (!user) {
+      try { user = await base44.auth.me(); } catch (_) { user = null; }
+    }
 
     if (!user) {
       return Response.json({ error: 'Unauthorized' }, { status: 401 });
     }
-
-    const { order_id, rejection_reason } = await req.json();
 
     if (!order_id || !rejection_reason) {
       return Response.json(
@@ -115,31 +130,8 @@ Deno.serve(async (req) => {
         }
       }
 
-      // Notify the customer of the cancellation (SMS/WhatsApp per restaurant settings) — fire and forget.
-      // Sent regardless of refund outcome so the customer is always informed.
-      // Wrapped in try so a notification problem can never stop the refund below.
-      try {
-        base44.asServiceRole.functions
-          .invoke('sendNotificationFromTemplate', {
-            restaurantId: order.restaurant_id,
-            orderId: order_id,
-            newStatus: 'cancelled',
-            orderData: {
-              order_number: order.order_number,
-              phone: order.phone,
-              guest_phone: order.phone,
-              guest_name: order.guest_name,
-              guest_email: order.guest_email,
-              delivery_address: order.delivery_address,
-              estimated_delivery: order.estimated_delivery,
-              items: order.items,
-            },
-            rejectionReason: rejection_reason,
-          })
-          .catch((e) => console.error('[rejectOrderWithRefund] Cancellation notification failed:', e?.message));
-      } catch (e) {
-        console.error('[rejectOrderWithRefund] Cancellation notification threw:', e?.message || e);
-      }
+      // The customer's cancellation message is sent by the "Send Order Status Notifications"
+      // workflow (notifyDispatch) when the status changes to cancelled - not from here.
     }
 
     // ─────────────────────────────────────────────────────────────────────────
