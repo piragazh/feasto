@@ -869,8 +869,13 @@ async function handleAlertsNumber(base44, db, value) {
             else if (text.includes('accept') || text === 'yes' || text === '1') action = 'confirmed';
             else if (text.includes('reject') || text === 'no' || text === '2') action = 'cancelled';
 
+            // One phone can be the alert phone of SEVERAL restaurants (e.g. PK STORE and
+            // Metro's Dagenham share one). Keep them all - taking only the first made a tap on
+            // another restaurant's order answer "No pending order found".
             const restaurants = await db.Restaurant.filter({ whatsapp_alerts_enabled: true });
-            const restaurant = restaurants.find((r) => r.alert_phone && alertPhoneDigits(r.alert_phone, r.country) === from);
+            const mine = restaurants.filter((r) => r.alert_phone && alertPhoneDigits(r.alert_phone, r.country) === from);
+            const mineIds = new Set(mine.map((r) => r.id));
+            const restaurant = mine[0] || null;
             if (!restaurant) {
                 await alertsReply(from, 'This number only sends MealDrop order alerts and order updates, and replies here are not read. For help with an order, please contact the restaurant directly.');
                 continue;
@@ -883,9 +888,11 @@ async function handleAlertsNumber(base44, db, value) {
             let order = null;
             if (orderId) {
                 order = (await db.Order.filter({ id: orderId }))[0] || null;
-                if (order && order.restaurant_id !== restaurant.id) order = null;
+                if (order && !mineIds.has(order.restaurant_id)) order = null;
             } else {
-                const pending = await db.Order.filter({ restaurant_id: restaurant.id, status: 'pending' });
+                // Typed ACCEPT / REJECT: the newest pending order across this phone's restaurants
+                const pending = [];
+                for (const r of mine) pending.push(...await db.Order.filter({ restaurant_id: r.id, status: 'pending' }));
                 pending.sort((a, b) => new Date(b.created_date) - new Date(a.created_date));
                 order = pending[0] || null;
             }
