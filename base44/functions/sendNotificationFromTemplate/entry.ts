@@ -153,6 +153,7 @@ Deno.serve(async (req) => {
             restaurantId,
             restaurantName: restaurant.name,
             smsType: 'customer_notification',
+            aiCoreKey: Deno.env.get('AI_CORE_API_KEY'),   // server-to-server: senders no longer trust any signed-in user
           })
           .catch((e) => console.warn('[STATUS-NOTIFY] SMS failed:', e?.message));
       } catch (e) {
@@ -190,6 +191,7 @@ Deno.serve(async (req) => {
             status: newStatus,
             orderNumber,
             rejectionReason: isCancellation ? (rejectionReason || 'No reason provided') : undefined,
+            aiCoreKey: Deno.env.get('AI_CORE_API_KEY'),
           })
           .catch((e) => console.warn('[STATUS-NOTIFY] WhatsApp failed:', e?.message));
       } catch (e) {
