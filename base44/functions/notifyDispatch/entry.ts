@@ -127,12 +127,14 @@ Deno.serve(async (req) => {
     try {
         const base44 = createClientFromRequest(req);
         const body = await req.json().catch(() => ({}));
+        console.log(`${LOG} payload keys=${Object.keys(body || {}).join(',')} event=${JSON.stringify(body?.event || null).slice(0, 200)} event_type=${body?.event_type} entity_id=${body?.entity_id}`);
 
         // Workflows send either { event: { type, entity_id }, data, old_data } (older) or
         // { event_type, entity_id, data, old_data } (newer).
         const type = body.event?.type || body.event_type || body.type || null;
         const orderId = body.event?.entity_id || body.entity_id || body.data?.id || null;
         if (!orderId || !['create', 'update'].includes(type)) {
+            console.warn(`${LOG} skipped: type=${type} orderId=${orderId}`);
             return Response.json({ skipped: true, reason: 'not an Order create/update event' });
         }
 
