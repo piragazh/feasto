@@ -24,14 +24,15 @@
           "call": "invoke_backend_function",
           "with": {
             "function_name": "notifyDispatch",
-            "args": {}
+            "args": {
+              "event_type": "${ .trigger.event_type }",
+              "entity_id": "${ .trigger.entity_id }",
+              "old_status": "${ .trigger.old_data.status }"
+            }
           },
           "then": "end"
         }
       }
     ]
-  },
-  "x-base44-migrated-from-automation": {
-    "legacy_payload_function": "sendNotification"
   }
 }
