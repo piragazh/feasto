@@ -69,7 +69,16 @@ function regionMoney(amount, restaurantOrCountry) {
 }
 // region-money:end
 
+// RETIRED 6 Dec 2026: restaurant new-order alerts (WhatsApp or SMS) are sent by notifyDispatch
+// from the Order-create workflow, for every order source. This only answered the browser
+// after web checkout, so AI phone / kiosk / QR orders never alerted by SMS. Kept as a no-op
+// for browsers still running the old checkout code, so they don't send a second alert.
+const RETIRED = true;
+
 Deno.serve(async (req) => {
+    if (RETIRED) {
+        return Response.json({ success: true, deferred: true, message: 'Restaurant alerts are sent by notifyDispatch' });
+    }
     try {
         const base44 = createClientFromRequest(req);
 
