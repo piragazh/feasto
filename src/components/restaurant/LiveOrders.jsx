@@ -324,10 +324,8 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
         },
         onSuccess: async (data, { orderId, status, rejection_reason, notify = true, _printAfter = false }) => {
             queryClient.invalidateQueries(['live-orders']);
-            
-            if (notify) {
-                await sendCustomerNotification(orderId, status, rejection_reason);
-            }
+            // No customer notification here: updateOrderStatus already sends it server-side
+            // (sendNotificationFromTemplate). Sending it from the browser too texted customers twice.
 
             // Print receipt after order is confirmed in the database.
             // Mark as printed BEFORE firing so the auto-print useEffect skips it.
@@ -416,7 +414,7 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
             });
             const result = response?.data;
             queryClient.invalidateQueries(['live-orders']);
-            await sendCustomerNotification(orderId, 'cancelled', reason);
+            // rejectOrderWithRefund notifies the customer server-side - not again from here.
             if (onOrderUpdate) onOrderUpdate();
             if (result?.refunded) {
                 toast.success('Order rejected and refund issued automatically');
