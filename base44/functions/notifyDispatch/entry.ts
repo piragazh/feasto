@@ -81,6 +81,9 @@ async function alertRestaurant(base44, order, restaurant) {
 // ── Customer: "we've received your order" ──────────────────────────────────
 async function customerReceived(base44, order, restaurant) {
     if (!order.phone) return { skipped: 'no customer phone' };
+    // Ordered in a chat on the restaurant's own WhatsApp number: that chat gets its updates
+    // (whatsappOrderNotify), so no second message from the MealDrop number.
+    if (order.ai_channel === 'whatsapp') return { skipped: 'whatsapp chat order' };
     const wa = restaurant.whatsapp_notification_settings || {};
     const sms = restaurant.sms_notification_settings || {};
     const label = orderLabel(order);
