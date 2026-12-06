@@ -7,17 +7,21 @@ Deno.serve(async (req) => {
         // Get all restaurants
         const restaurants = await base44.asServiceRole.entities.Restaurant.list();
         const now = new Date();
-        // Trading hours are UK local time. The server runs in UTC, which was an hour out
-        // all summer (BST). Restaurants abroad (e.g. LK) would need their own zone - TODO.
-        const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
-            timeZone: 'Europe/London', weekday: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-        }).formatToParts(now).map((p) => [p.type, p.value]));
-        const currentDay = String(parts.weekday).toLowerCase();
-        const currentTime = `${parts.hour}:${parts.minute}`;
+        // Trading hours are the restaurant's local time. The server runs in UTC, which was an
+        // hour out all summer (BST) and 5h30 out for Sri Lanka.
+        const ZONES = { GB: 'Europe/London', LK: 'Asia/Colombo' };
+        const localNow = (country) => {
+            const tz = ZONES[String(country || '').trim().toUpperCase()] || 'Europe/London';
+            const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+                timeZone: tz, weekday: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+            }).formatToParts(now).map((p) => [p.type, p.value]));
+            return { day: String(parts.weekday).toLowerCase(), time: `${parts.hour}:${parts.minute}` };
+        };
         
         const alerts = [];
         
         for (const restaurant of restaurants) {
+            const { day: currentDay, time: currentTime } = localNow(restaurant.country);
             // Check if restaurant should be accepting orders now
             const deliveryHours = restaurant.delivery_hours?.[currentDay];
             if (!deliveryHours || deliveryHours.closed) continue;
