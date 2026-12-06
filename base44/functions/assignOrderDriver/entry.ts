@@ -340,20 +340,9 @@ Deno.serve(async (req) => {
                 // Non-fatal — order assignment succeeded
             }
 
-            try {
-                await base44.asServiceRole.functions.invoke('sendSMS', {
-                    to: original.phone,
-                    message: `Your order is on its way! Driver ${driver.full_name} will arrive in ${eta}. 🚗`,
-                    orderId: original.id,
-                    restaurantId,
-                    restaurantName: restaurant.name,
-                    smsType: 'driver_assignment',
-                    aiCoreKey: Deno.env.get('AI_CORE_API_KEY'),   // server-to-server
-                });
-            } catch (notifyErr) {
-                console.warn('[ASSIGN-DRIVER] Customer notification failed:', notifyErr.message);
-                // Non-fatal
-            }
+            // Customer: the order moves to out_for_delivery above, so the status-change
+            // workflow (notifyDispatch) sends the "out for delivery" update on the restaurant's
+            // chosen channel. A separate driver text here made it two messages.
         }
 
         console.log(`[ASSIGN-DRIVER] ✓ Assigned driver=${driverId} (${driver.full_name}) to orders=${orderIds.join(',')} restaurant=${restaurantId} actor=${user.email} eta="${eta}"`);
