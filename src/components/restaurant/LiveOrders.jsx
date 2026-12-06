@@ -336,61 +336,8 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
         },
     });
 
-    const sendCustomerNotification = async (orderId, status, rejectionReason) => {
-        try {
-            const order = allOrders.find(o => o.id === orderId);
-            if (!order?.phone) return;
-
-            // Check which channels are enabled for this status
-            const checkResult = await base44.functions.invoke('shouldSendOrderStatusNotification', {
-                restaurantId,
-                status
-            });
-            const { shouldSendSms, shouldSendWhatsApp } = checkResult?.data || {};
-            if (!shouldSendSms && !shouldSendWhatsApp) return;
-
-            const orderLabel = order.order_type === 'collection' && order.order_number 
-                ? order.order_number 
-                : `#${order.id.slice(-6)}`;
-
-            const statusMessages = {
-                confirmed: `Your order ${orderLabel} has been confirmed and will be prepared shortly. ✅`,
-                preparing: `Your order ${orderLabel} is being prepared. 👨‍🍳`,
-                out_for_delivery: `Your order ${orderLabel} is on its way! 🚗`,
-                ready_for_collection: `Your order ${orderLabel} is ready for collection! Please come to the restaurant to collect. 🏪`,
-                delivered: `Your order ${orderLabel} has been delivered. Enjoy your meal! 🎉`,
-                collected: `Thank you for collecting your order ${orderLabel}! Enjoy! 🎉`,
-                cancelled: `Your order ${orderLabel} has been cancelled. ${rejectionReason ? `Reason: ${rejectionReason}` : 'Please contact the restaurant for more details.'} ❌`
-            };
-
-            const message = statusMessages[status] || `Order ${orderLabel} status updated.`;
-            
-            // WhatsApp takes priority — send only one channel to avoid duplicates
-            if (shouldSendWhatsApp) {
-                await base44.functions.invoke('sendWhatsAppCustomer', {
-                    to: order.phone,
-                    message,
-                    orderId: order.id,
-                    restaurantId,
-                    restaurantName: order.restaurant_name || undefined,
-                    status,
-                    orderNumber: orderLabel,
-                    rejectionReason: rejectionReason || undefined,
-                });
-            } else if (shouldSendSms) {
-                await base44.functions.invoke('sendSMS', {
-                    to: order.phone,
-                    message,
-                    orderId: order.id,
-                    restaurantId,
-                    restaurantName: order.restaurant_name || undefined,
-                    smsType: 'customer_notification',
-                });
-            }
-        } catch (error) {
-            console.error('Customer notification error:', error);
-        }
-    };
+    // Customer status messages are sent server-side by the status-change workflow
+    // (notifyDispatch). The browser-side sender that used to live here was removed 6 Dec 2026.
 
     const handleAccept = (orderId) => {
         // Print is triggered in onSuccess callback of updateOrderMutation to ensure
