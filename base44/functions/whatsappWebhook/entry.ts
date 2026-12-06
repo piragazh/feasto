@@ -921,6 +921,7 @@ async function handleAlertsNumber(base44, db, value) {
                         ? `✅ Your order #${label} from ${order.restaurant_name} has been CONFIRMED! We're preparing it now.`
                         : `❌ Unfortunately your order #${label} from ${order.restaurant_name} has been cancelled. Please contact the restaurant for more information.`,
                     orderId: order.id, restaurantId: order.restaurant_id, restaurantName: order.restaurant_name,
+                    aiCoreKey: Deno.env.get('AI_CORE_API_KEY'),   // Meta webhook: no signed-in user
                 }).catch((e) => console.error('[whatsappWebhook] alerts customer SMS failed:', e?.message));
             }
 
