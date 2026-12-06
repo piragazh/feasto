@@ -1,6 +1,6 @@
 {
   "name": "Send WhatsApp Order Notification via Twilio",
-  "description": "Sends a WhatsApp message to the restaurant via Twilio when a new order is placed",
+  "description": "New order: notifyDispatch decides the restaurant alert (WhatsApp or SMS) and the customer's 'order received' message. Name kept for history; it no longer calls Twilio directly.",
   "trigger": {
     "condition": null,
     "config": {
@@ -23,7 +23,7 @@
         "run_function": {
           "call": "invoke_backend_function",
           "with": {
-            "function_name": "sendWhatsAppOrder",
+            "function_name": "notifyDispatch",
             "args": {}
           },
           "then": "end"
