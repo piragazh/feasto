@@ -94,8 +94,17 @@ function normalizeUkMobile(rawPhone) {
 }
 
 // ── Idempotency key ─────────────────────────────────────────────────────
-function buildIdempotencyKey({ orderId, smsType, to, dedupeKey }) {
-    const type = smsType || 'customer_notification';
+// The key includes a short hash of the text (6 Dec 2026). Before, every status text
+// for an order shared ONE key (sms_{order}_customer_notification_{to}), so the httpSMS
+// webhook matched delivery/failure events to the wrong SmsLog row and a failed later
+// text could miss its Twilio fallback. Same text again = same key, which is what the
+// duplicate guard in the handler relies on.
+async function textHash(message) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(message || '')));
+    return Array.from(new Uint8Array(buf)).slice(0, 5).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+function buildIdempotencyKey({ orderId, smsType, to, dedupeKey, hash }) {
+    const type = `${smsType || 'customer_notification'}_${hash}`;
     // A text that is not about an order but must still go out each time it is asked for
     // (a new AI pay link, an AI transfer alert): without this, every such text to the same
     // number shares ONE key and a provider may drop the second as a repeat of the first.
@@ -274,17 +283,33 @@ Deno.serve(async (req) => {
 
         const { to, message, orderId, restaurantId, restaurantName, smsType, dedupeKey, aiCoreKey } = await req.json();
 
-        // SECURITY: Either authenticated user OR valid recent order (for guest checkout)
-        // — preserved exactly from original implementation —
+        // SECURITY (6 Dec 2026): being signed in is no longer enough - any customer account
+        // could text any number with any message. Allowed callers:
+        //   1. server functions presenting the internal key (AI_CORE_API_KEY), below;
+        //   2. Super Admin, or an active restaurant manager for this restaurant / order;
+        //   3. anyone (customer or guest) texting the phone on a just-placed order (< 10 min).
         let isAuthorized = false;
 
-        try {
-            const user = await base44.auth.me();
-            if (user) {
+        let user = null;
+        try { user = await base44.auth.me(); } catch (_) { user = null; }
+        if (user) {
+            if (user.role === 'admin') {
                 isAuthorized = true;
+            } else {
+                try {
+                    let rid = restaurantId || null;
+                    if (!rid && orderId) rid = (await base44.asServiceRole.entities.Order.filter({ id: orderId }))?.[0]?.restaurant_id || null;
+                    if (rid) {
+                        const managers = await base44.asServiceRole.entities.RestaurantManager.filter({ user_email: user.email, is_active: true });
+                        isAuthorized = managers.some((m) => m.restaurant_ids?.includes(rid));
+                    }
+                } catch (e) {
+                    console.error('[SMS-ROUTER] manager check failed:', e?.message);
+                }
             }
-        } catch (e) {
-            // Not authenticated — STRICT: only allow if orderId matches and `to` matches order.phone
+        }
+        if (!isAuthorized) {
+            // Order rule: only the phone on a just-placed order
             if (orderId && to) {
                 try {
                     const orders = await base44.asServiceRole.entities.Order.filter({ id: orderId });
