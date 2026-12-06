@@ -409,7 +409,25 @@ Deno.serve(async (req) => {
             idempotencyKey,
         };
 
-        const httpsmsConfigured = !!(httpsmsApiKey && httpsmsFrom);
+        let httpsmsConfigured = !!(httpsmsApiKey && httpsmsFrom);
+
+        // Phone offline (notifyHealthSweep checks the heartbeat every 5 min): go straight to
+        // Twilio rather than queue a text that only falls back once httpSMS expires it.
+        // Only for the UK phone - that is the one the sweep watches.
+        let httpsmsSkippedReason = null;
+        if (httpsmsConfigured && isUk) {
+            try {
+                const row = (await base44.asServiceRole.entities.SystemSettings.filter({ setting_key: 'httpsms_health' }))?.[0];
+                const health = row ? JSON.parse(row.setting_value || '{}') : null;
+                const fresh = health?.checked_at && Date.now() - new Date(health.checked_at).getTime() < 15 * 60 * 1000;
+                if (fresh && health.online === false) {
+                    httpsmsConfigured = false;
+                    httpsmsSkippedReason = `httpSMS phone offline (last heartbeat ${health.last_heartbeat || 'unknown'})`;
+                }
+            } catch (e) {
+                console.warn('[SMS-ROUTER] health check read failed (using httpSMS):', e?.message);
+            }
+        }
         const twilioConfigured = !!(Deno.env.get('TWILIO_ACCOUNT_SID') && Deno.env.get('TWILIO_AUTH_TOKEN') && twilioFrom);
 
         // ── Neither provider configured → simulate (preserved behaviour) ──
