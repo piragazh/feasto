@@ -115,18 +115,8 @@ export default function DeliveryMilestoneNotifier({ order }) {
             }
         }
 
-        // Send to database for notification history
-        try {
-            base44.functions.invoke('sendNotification', {
-                userId: orderData.created_by,
-                title: notification.title,
-                message: notification.body,
-                type: newStatus,
-                orderId: orderData.id
-            });
-        } catch (error) {
-            console.error('Failed to save notification:', error);
-        }
+        // Notification history is written server-side by the "Send Order Status Notifications"
+        // workflow on every status change. Saving it here as well created a second copy.
     };
 
     return null; // This is a logical component with no UI
