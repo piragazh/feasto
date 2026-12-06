@@ -163,22 +163,28 @@ async function sendViaTwilioFallback({ to, message, from }) {
 
 // ── Find SmsLog by request_id or provider_message_id ───────────────────
 async function findSmsLog(base44, requestId, providerMessageId) {
-    // Try request_id first (our idempotency key — most reliable match)
-    if (requestId) {
-        const logs = await base44.asServiceRole.entities.SmsLog.filter({
-            request_id: requestId,
-            provider: 'httpsms',
-        });
-        if (logs && logs.length > 0) return logs[0];
-    }
-
-    // Fallback: match by provider_message_id (data.id or data.message_id)
+    // httpSMS's own message id first: it is unique per text. (Until 6 Dec 2026 this
+    // matched request_id first, but every status text for an order shared one
+    // request_id, so events landed on the wrong row - 198 texts never left 'pending'
+    // and a failed later text could miss its Twilio fallback.)
     if (providerMessageId) {
         const logs = await base44.asServiceRole.entities.SmsLog.filter({
             provider_message_id: providerMessageId,
             provider: 'httpsms',
         });
         if (logs && logs.length > 0) return logs[0];
+    }
+
+    // Fallback: request_id (our idempotency key). If old rows share it, take the
+    // newest one still waiting for an outcome, else the newest.
+    if (requestId) {
+        const logs = await base44.asServiceRole.entities.SmsLog.filter({
+            request_id: requestId,
+            provider: 'httpsms',
+        }, '-created_date', 20);
+        if (logs && logs.length > 0) {
+            return logs.find((l) => ['pending', 'uncertain'].includes(l.status)) || logs[0];
+        }
     }
 
     return null;
