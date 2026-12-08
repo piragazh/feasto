@@ -159,6 +159,11 @@ describe('what the cook reads', () => {
         ]);
     });
 
+    it('drops the colon menu option names end with (no "Options:: Plain")', () => {
+        expect(itemModifiers({ customizations: { 'Options:': 'Plain', 'Choose A Drink:': 'Pepsi Max' } }).map(m => m.label))
+            .toEqual(['Options', 'Choose A Drink']);
+    });
+
     it('reads the till\'s per-item instructions', () => {
         expect(itemNote({ specialInstructions: ' no salt ' })).toBe('no salt');
         expect(itemNote({})).toBe('');
