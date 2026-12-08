@@ -9,6 +9,7 @@
  *   drift, the kitchen and the till disagree about what is ready to cook.
  */
 import { isAwaitingKioskPayment } from './kiosk-payment.js';
+import { courseOf } from './pos-course-logic.js';
 
 export const ACTIVE_STATUSES = ['pending', 'confirmed', 'preparing', 'ready_for_collection', 'out_for_delivery', 'new'];
 export const KIOSK_ACTIVE_STATUSES = ['new', 'confirmed', 'preparing', 'ready'];
@@ -364,7 +365,7 @@ export function mentionsAllergy(text) {
 
 /** Is this line waiting for its course to be fired? */
 export function isHeldItem(order, item) {
-    const coursed = new Set((order?.items || []).map(i => i?.course || 'mains')).size > 1;
+    const coursed = new Set((order?.items || []).map(courseOf)).size > 1;
     return coursed && item?.fired !== true;
 }
 
