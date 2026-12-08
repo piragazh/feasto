@@ -302,8 +302,8 @@ export function ticketStart(order, leadMins = 20) {
 
 // ── What is on the ticket ───────────────────────────────────────────────────
 
-const REMOVE_RE = /\b(no|without|remove|hold|minus|not)\b/i;
-const ADD_RE = /\b(extra|add|plus|double|with extra|large)\b/i;
+const REMOVE_RE = /\b(no|without|remove|removed|hold|minus|not)\b/i;
+const ADD_RE = /\b(extras?|add|adds|added|plus|double|triple)\b/i;
 const pretty = (s) => String(s || '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
 
 /**
