@@ -103,7 +103,8 @@ const CHECKS = [
     },
     {
         rule: 'canCompleteOrder — unpaid dine-in cannot be closed (KDS)',
-        file: 'src/components/kds/KitchenDisplaySystem.jsx',
+        // The kitchen display's lifecycle rules moved into the tested lib.
+        file: 'src/lib/kds-board.js',
         mustContain: 'unpaidDineIn',
         why: 'Same rule, second entry point.',
     },
