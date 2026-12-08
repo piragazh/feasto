@@ -810,6 +810,12 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
                                                                })()}
                                                            </Badge>
                                                        )}
+                                                       {/* The kitchen display marks delivery food ready WITHOUT moving
+                                                           the status (it stays 'preparing' so a driver can accept it),
+                                                           so say here that it is waiting on the pass. */}
+                                                       {order.order_type === 'delivery' && order.status === 'preparing' && kitchenStage(order) === 'ready' && (
+                                                           <Badge className="text-xs bg-green-600 text-white" size="sm">Food ready</Badge>
+                                                       )}
                                                    </div>
                                                    <p className="text-sm text-gray-500 mt-1">
                                                                       {order.created_date ? formatUKTime(order.created_date, 'datetime12', restaurantTimeZone) : '—'}
