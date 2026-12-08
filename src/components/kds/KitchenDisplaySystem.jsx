@@ -385,7 +385,7 @@ export default function KitchenDisplaySystem({ restaurant }) {
         try {
             await base44.entities.Order.update(order.id, update);
             return true;
-        } catch (e) {
+        } catch {
             touchedRef.current.set(order.id, Date.now());
             const current = ordersRef.current.filter(o => o.id !== order.id);
             setBoard(isOnKitchenBoard(order) ? [...current, order] : current);
