@@ -20,6 +20,7 @@ import RejectOrderDialog from './RejectOrderDialog';
 import DriverLocationMap from '@/components/driver/DriverLocationMap';
 import { staffErrorMessage } from '@/lib/function-errors';
 import UberPushWarning from '@/components/pos/UberPushWarning';
+import { kitchenStage } from '@/lib/kds-board';
 import { useMoney } from '@/lib/MoneyContext';
 
 // ── Canonical visibility helper ──────────────────────────────────────────
