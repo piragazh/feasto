@@ -259,7 +259,9 @@ export function kitchenAction(order, action, { now = new Date(), by } = {}) {
 /** The fields an update will overwrite, as they are now - enough to undo it. */
 export function undoFor(order, update) {
     const prev = {};
-    for (const key of Object.keys(update || {})) prev[key] = order?.[key] ?? null;
+    // An empty object, not null, for "no kitchen record": the field is typed
+    // as an object, and {} reads exactly like no record (no stage).
+    for (const key of Object.keys(update || {})) prev[key] = order?.[key] ?? (key === 'kitchen' ? {} : null);
     return prev;
 }
 

@@ -117,7 +117,7 @@ describe('undo and recall', () => {
         const o = order({ status: 'ready_for_collection' });
         const { update } = kitchenAction(o, 'bump', { now: NOW });
         const prev = undoFor(o, update);
-        expect(prev).toEqual({ status: 'ready_for_collection', kitchen: null });
+        expect(prev).toEqual({ status: 'ready_for_collection', kitchen: {} });
         expect(isOnKitchenBoard({ ...o, ...update, ...prev })).toBe(true);
     });
 
