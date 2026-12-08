@@ -22,6 +22,11 @@ export const KIOSK_ACTIVE_STATUSES = ['new', 'confirmed', 'preparing', 'ready'];
  */
 export function isOnKitchenBoard(order) {
     if (!order || isAwaitingKioskPayment(order)) return false;
+    // The kitchen has finished with it (for THIS course - a newly fired course
+    // makes the old bump stale and brings the ticket back).
+    if (kitchenStateOf(order)?.stage === 'bumped') return false;
+    // A driver has taken it: the food has left the kitchen.
+    if (order.status === 'out_for_delivery') return false;
     return order.order_source === 'kiosk'
         ? KIOSK_ACTIVE_STATUSES.includes(order.order_status)
         : ACTIVE_STATUSES.includes(order.status);
