@@ -180,6 +180,10 @@ export default function KitchenDisplaySystem({ restaurant }) {
             markHeard();
         } catch (e) {
             if (seq !== fetchSeqRef.current) return;
+            // Signed out or session expired: back through the login page, and
+            // straight back to this board afterwards.
+            const code = Number(e?.status ?? e?.response?.status ?? e?.originalError?.response?.status);
+            if (code === 401) { base44.auth.redirectToLogin(window.location.href); return; }
             console.error('KDS fetch error', e);
             syncOkRef.current = false;
             setSync(s => ({ ok: false, at: s.at }));
@@ -547,7 +551,7 @@ export default function KitchenDisplaySystem({ restaurant }) {
                             className="pos-icon-btn text-gray-400 hover:text-white" title="Fullscreen">
                             <Maximize className="h-5 w-5" />
                         </Button>
-                        <Button variant="ghost" size="icon" onClick={() => base44.auth.logout()} aria-label="Sign out"
+                        <Button variant="ghost" size="icon" onClick={() => base44.auth.logout(window.location.href)} aria-label="Sign out"
                             className="pos-icon-btn text-gray-400 hover:text-red-400" title="Sign out">
                             <LogOut className="h-5 w-5" />
                         </Button>
