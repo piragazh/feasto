@@ -27,6 +27,41 @@ export function isOnKitchenBoard(order) {
         : ACTIVE_STATUSES.includes(order.status);
 }
 
+// ── Keeping the board in step with the server ──────────────────────────────
+//
+// The board is fed by a live connection, with a fetch every 30s (and straight
+// after a reconnect or wake) as the safety net for anything it missed. The two
+// can cross: a fetch that left BEFORE a live event can land AFTER it and put
+// back the old state (an order the chef just started jumps back to New).
+
+/** Oldest first: cook in the order it was placed. */
+export const byPlacedTime = (a, b) => new Date(a.created_date) - new Date(b.created_date);
+
+/**
+ * The board after a fetched snapshot, without undoing newer live events.
+ *
+ * @param {object[]} current   the board as it is now
+ * @param {object[]} snapshot  what the server returned (any orders; filtered here)
+ * @param {Set<string>} touched ids a live event changed while the fetch was out -
+ *                              for those, the board already holds the newer truth
+ * @returns {{ board: object[], arrived: object[] }} `arrived`: orders the fetch
+ *          found that were not on the board - the ones the live feed missed
+ */
+export function mergeBoardSnapshot(current = [], snapshot = [], touched = new Set()) {
+    const seen = new Set();
+    const board = [];
+    for (const o of snapshot) {
+        if (!o?.id || seen.has(o.id) || touched.has(o.id)) continue;
+        seen.add(o.id);
+        if (isOnKitchenBoard(o)) board.push(o);
+    }
+    for (const o of current) if (touched.has(o.id)) board.push(o);
+    board.sort(byPlacedTime);
+    const before = new Set(current.map(o => o.id));
+    const arrived = board.filter(o => !before.has(o.id));
+    return { board, arrived };
+}
+
 // ── Keeping the two status fields in step ──────────────────────────────────
 //
 // The kitchen advanced kiosk orders by writing ONLY order_status; the till
