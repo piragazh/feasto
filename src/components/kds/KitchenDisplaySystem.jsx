@@ -346,7 +346,8 @@ export default function KitchenDisplaySystem({ restaurant }) {
     useEffect(() => {
         const nowIds = new Set(scheduled.map(o => o.id));
         const prev = scheduledIdsRef.current;
-        if (loadedRef.current && [...prev].some(id => !nowIds.has(id) && orders.some(o => o.id === id))) play('newOrder');
+        const due = [...prev].some(id => !nowIds.has(id) && orders.some(o => o.id === id && kitchenStage(o) === 'new'));
+        if (loadedRef.current && due) play('newOrder');
         scheduledIdsRef.current = nowIds;
     }, [scheduled, orders, play]);
 
@@ -503,7 +504,7 @@ export default function KitchenDisplaySystem({ restaurant }) {
         : 'connecting';
 
     const cooking = columns.filter(c => c.id !== 'ready').flatMap(c => c.orders).filter(o => !o.__voided);
-    const allDay = useMemo(() => allDaySummary(cooking), [cooking]);
+    const allDay = panel === 'allday' ? allDaySummary(cooking) : [];
     const lateCount = cooking.filter(o => now - ticketStart(o, lead) >= settings.lateMins * 60000).length;
 
     return (
