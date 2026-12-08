@@ -406,9 +406,9 @@ export default function Layout({ children, currentPageName }) {
 
 
 
-    const hideHeader = ['Checkout', 'WhatsAppCheckout', 'AiCheckout', 'POSDashboard', 'DriverApp', 'MediaScreen', 'MediaScreenManagement', 'Sitemap', 'TabletDashboard', 'KioskDashboard', 'CustomerDisplay', 'RestaurantDashboard'].includes(currentPageName);
+    const hideHeader = ['Checkout', 'WhatsAppCheckout', 'AiCheckout', 'POSDashboard', 'DriverApp', 'MediaScreen', 'MediaScreenManagement', 'Sitemap', 'TabletDashboard', 'KioskDashboard', 'CustomerDisplay', 'RestaurantDashboard', 'KitchenDisplay'].includes(currentPageName);
     const isFullScreenPage = ['MediaScreen', 'MediaScreenManagement', 'POSDashboard', 'TabletDashboard', 'KioskDashboard', 'CustomerDisplay', 'KitchenDisplay', 'WaiterApp'].includes(currentPageName);
-    const showBottomNav = !['Checkout', 'WhatsAppCheckout', 'AiCheckout', 'WhatsAppOrdering', 'RestaurantDashboard', 'AdminDashboard', 'AdminRestaurants', 'SuperAdmin', 'ManageRestaurantManagers', 'IntegrationCreditUsage', 'DriverDashboard', 'POSDashboard', 'PrivacyPolicy', 'TermsOfService', 'DriverApp', 'MediaScreen', 'MediaScreenManagement', 'Sitemap', 'CustomerDisplay', 'KioskDashboard', 'Finance'].includes(currentPageName);
+    const showBottomNav = !['Checkout', 'WhatsAppCheckout', 'AiCheckout', 'WhatsAppOrdering', 'RestaurantDashboard', 'AdminDashboard', 'AdminRestaurants', 'SuperAdmin', 'ManageRestaurantManagers', 'IntegrationCreditUsage', 'DriverDashboard', 'POSDashboard', 'PrivacyPolicy', 'TermsOfService', 'DriverApp', 'MediaScreen', 'MediaScreenManagement', 'Sitemap', 'CustomerDisplay', 'KioskDashboard', 'Finance', 'KitchenDisplay'].includes(currentPageName);
     const hideFooter = ['Checkout', 'WhatsAppCheckout', 'AiCheckout', 'WhatsAppOrdering', 'RestaurantDashboard', 'AdminDashboard', 'AdminRestaurants', 'SuperAdmin', 'ManageRestaurantManagers', 'IntegrationCreditUsage', 'DriverDashboard', 'POSDashboard', 'DriverApp', 'MediaScreen', 'MediaScreenManagement', 'Sitemap', 'KitchenDisplay', 'TabletDashboard', 'KioskDashboard', 'CustomerDisplay', 'Finance'].includes(currentPageName);
     
     // Custom domain home link
@@ -732,7 +732,7 @@ export default function Layout({ children, currentPageName }) {
             </main>
 
                 {/* AI Chatbot Widget */}
-                {!['AdminDashboard', 'AdminRestaurants', 'SuperAdmin', 'ManageRestaurantManagers', 'RestaurantDashboard', 'POSDashboard', 'MediaScreen', 'MediaScreenManagement', 'KioskDashboard'].includes(currentPageName) && <ChatbotWidget />}
+                {!['AdminDashboard', 'AdminRestaurants', 'SuperAdmin', 'ManageRestaurantManagers', 'RestaurantDashboard', 'POSDashboard', 'MediaScreen', 'MediaScreenManagement', 'KioskDashboard', 'KitchenDisplay'].includes(currentPageName) && <ChatbotWidget />}
 
                 {/* Footer */}
                 {!hideFooter && (
