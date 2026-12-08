@@ -327,7 +327,8 @@ export function itemModifiers(item) {
         if (!text || text === 'null' || text === 'undefined') return;
         const both = `${label} ${text}`;
         const tone = REMOVE_RE.test(both) ? 'remove' : ADD_RE.test(both) ? 'add' : 'normal';
-        out.push({ label: pretty(label), text, tone });
+        // Menu option names often end in a colon ("Options:"); the card adds its own.
+        out.push({ label: pretty(label).replace(/\s*:+$/, ''), text, tone });
     };
     const walk = (key, val) => {
         if (val == null || val === '' || val === false) return;
