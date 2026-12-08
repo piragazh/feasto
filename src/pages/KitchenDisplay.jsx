@@ -65,6 +65,9 @@ export default function KitchenDisplay() {
                     const staff = await base44.entities.StaffMember.filter({ email: user.email, is_active: true }).catch(() => []);
                     allowed = staff.map(s => s.restaurant_id).filter(Boolean);
                 }
+                // No manager or staff record (an owner, say): leave it to the
+                // restaurant's own access rules, as this page always did.
+                if (allowed.length === 0) allowed = null;
             }
 
             let restaurantId = candidates.find(id => !allowed || allowed.includes(id));
