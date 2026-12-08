@@ -132,7 +132,7 @@ function Settings({ settings: s, onChange }) {
             <Stepper label="Amber after" hint="Ticket turns amber" value={s.warnMins} onChange={set('warnMins')} min={1} max={120} />
             <Stepper label="Red after" hint="Ticket turns red - overdue" value={s.lateMins} onChange={set('lateMins')} min={2} max={180} />
             <Stepper label="Pre-orders appear" hint="Minutes before they are due" value={s.scheduledLeadMins} onChange={set('scheduledLeadMins')} min={0} max={180} />
-            <Stepper label="Remind every" hint="Beep while a new ticket sits unstarted" value={s.remindMins} onChange={set('remindMins')} min={0} max={30} offAtZero />
+            <Stepper label="Remind after" hint="Beep once a minute while a new ticket sits unstarted this long" value={s.remindMins} onChange={set('remindMins')} min={0} max={30} offAtZero />
             <Toggle label="Show Ready column" hint="Turn off on screens away from the pass" checked={s.showReady} onChange={set('showReady')} />
             <Toggle label="Sounds" checked={s.sound} onChange={set('sound')} />
             <Button onClick={() => onChange({ ...KDS_DEFAULTS })} className="mt-4 h-11 rounded-xl bg-gray-800 hover:bg-gray-700 text-white w-full">
