@@ -125,3 +125,270 @@ export function statusUpdateFor(order, change = {}) {
     }
     return {};
 }
+
+// ── The kitchen's own progress ──────────────────────────────────────────────
+//
+// The kitchen display used to drive `status` all the way to the end, which is
+// wrong for two kinds of order:
+//   - DELIVERY: "Mark Ready" set out_for_delivery with no driver. A driver can
+//     only accept an order that is 'preparing', so the order became impossible
+//     to dispatch, and the customer was told it was on its way while it sat on
+//     the pass. "Complete" then set 'delivered' while it was still in the shop.
+//   - TABLE ORDERS: a table bill is settled at the end of the meal, so served
+//     food could never leave the board, and a paid table was closed and freed
+//     the moment its food went out - with the diners still eating.
+// So the kitchen now records its own progress in `order.kitchen` and only moves
+// `status` where the kitchen genuinely owns the step.
+
+export const READY_STATUSES = ['ready_for_collection', 'out_for_delivery', 'ready'];
+const TERMINAL_STATUSES = ['collected', 'delivered', 'completed', 'cancelled', 'refunded'];
+const STAGE_RANK = { new: 0, preparing: 1, ready: 2 };
+
+/** The status the kitchen reads: order_status for kiosk orders, status otherwise. */
+export function displayStatus(order) {
+    return order?.order_source === 'kiosk' ? (order.order_status || order.status) : order?.status;
+}
+
+/** Newest fired_at on the order - which course "round" the kitchen is on. '' when not coursed. */
+export function kitchenCycle(order) {
+    let newest = '';
+    for (const it of order?.items || []) {
+        if (it?.fired === true && it.fired_at && String(it.fired_at) > newest) newest = String(it.fired_at);
+    }
+    return newest;
+}
+
+/** The kitchen's record for the CURRENT course round, or null if none / out of date. */
+export function kitchenStateOf(order) {
+    const k = order?.kitchen;
+    if (!k || typeof k !== 'object' || !k.stage) return null;
+    return (k.cycle || '') === kitchenCycle(order) ? k : null;
+}
+
+/** Which column the ticket belongs in: 'new' | 'preparing' | 'ready'. */
+export function kitchenStage(order) {
+    const k = kitchenStateOf(order);
+    // The kitchen worked an earlier course; this one has just been fired.
+    if (order?.kitchen?.stage && !k) return 'new';
+    const s = displayStatus(order);
+    const fromStatus = READY_STATUSES.includes(s) ? 'ready' : s === 'preparing' ? 'preparing' : 'new';
+    const fromKitchen = !k ? 'new' : k.stage === 'started' ? 'preparing' : 'ready';
+    // Another screen (the till, Live Orders) may be ahead of the kitchen: take
+    // whichever is further on.
+    return STAGE_RANK[fromKitchen] > STAGE_RANK[fromStatus] ? fromKitchen : fromStatus;
+}
+
+/**
+ * A table bill is settled at the table, not on the kitchen display. Closing an
+ * unpaid dine-in order here would free the table and leave the food paid for by
+ * nobody - the same rule as POSOrderQueue's isUnpaidDineIn.
+ */
+export function unpaidDineIn(order) {
+    return order?.order_type === 'dine_in'
+        && (!order.payment_status || order.payment_status === 'pending_payment');
+}
+
+/** Does bumping this ticket finish the ORDER too, or only the kitchen's part? */
+export function bumpClosesOrder(order) {
+    if (order?.order_type === 'delivery') return false;        // the driver finishes it
+    if (order?.order_type === 'dine_in' && (order.table_id || unpaidDineIn(order))) return false; // the bill does
+    return true;
+}
+
+const clean = (obj) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined && v !== null && v !== ''));
+
+/**
+ * The write for a kitchen action. Pure, so every rule is testable.
+ *
+ * @param {object} order
+ * @param {'start'|'ready'|'bump'|'recall'} action
+ * @returns {{ update?: object, error?: string }}
+ */
+export function kitchenAction(order, action, { now = new Date(), by } = {}) {
+    if (!order) return { error: 'Order not found' };
+    if (['cancelled', 'refunded'].includes(order.status) || order.order_status === 'cancelled') {
+        return { error: 'This order has been cancelled' };
+    }
+    const at = now.toISOString();
+    const cycle = kitchenCycle(order);
+    const k = kitchenStateOf(order) || {};
+    const kiosk = order.order_source === 'kiosk';
+    const s = displayStatus(order);
+    const base = { cycle, started_at: k.started_at, ready_at: k.ready_at };
+
+    if (action === 'start') {
+        const status = s === 'preparing' ? {}
+            : kiosk ? statusUpdateFor(order, { order_status: 'preparing' }) : { status: 'preparing' };
+        return { update: { ...status, kitchen: clean({ ...base, stage: 'started', started_at: at }) } };
+    }
+
+    if (action === 'ready') {
+        let status;
+        if (order.order_type === 'delivery') {
+            // Stays 'preparing' so a driver can accept it; the driver's pickup
+            // moves it to out_for_delivery and off this board.
+            status = (kiosk || ['pending', 'confirmed'].includes(order.status)) && s !== 'preparing'
+                ? (kiosk ? statusUpdateFor(order, { order_status: 'preparing' }) : { status: 'preparing' })
+                : {};
+        } else {
+            status = kiosk ? statusUpdateFor(order, { order_status: 'ready' }) : { status: 'ready_for_collection' };
+        }
+        return { update: { ...status, kitchen: clean({ ...base, stage: 'ready', started_at: base.started_at || at, ready_at: at }) } };
+    }
+
+    if (action === 'bump') {
+        const status = bumpClosesOrder(order) && !TERMINAL_STATUSES.includes(order.status)
+            ? (kiosk ? statusUpdateFor(order, { order_status: 'completed' }) : { status: 'collected' })
+            : {};
+        return { update: { ...status, kitchen: clean({ ...base, stage: 'bumped', ready_at: base.ready_at || at, bumped_at: at, bumped_by: by }) } };
+    }
+
+    if (action === 'recall') {
+        if (order.status === 'delivered') return { error: 'This order has already been delivered' };
+        let status = {};
+        if (['collected', 'completed'].includes(order.status) || order.order_status === 'completed') {
+            status = kiosk ? statusUpdateFor(order, { order_status: 'ready' }) : { status: 'ready_for_collection' };
+        }
+        return { update: { ...status, kitchen: clean({ ...base, stage: 'ready', ready_at: base.ready_at || at }) } };
+    }
+
+    return { error: `Unknown action ${action}` };
+}
+
+/** The fields an update will overwrite, as they are now - enough to undo it. */
+export function undoFor(order, update) {
+    const prev = {};
+    for (const key of Object.keys(update || {})) prev[key] = order?.[key] ?? null;
+    return prev;
+}
+
+/** Wording on the ticket's button for its stage. */
+export function actionLabel(order, stage) {
+    if (stage === 'new') return 'Start';
+    if (stage === 'preparing') return 'Ready';
+    if (order?.order_type === 'delivery') return 'Sent out';
+    if (order?.order_type === 'dine_in') return 'Served';
+    if (order?.order_source === 'third_party') return 'Picked up';
+    return 'Collected';
+}
+
+export const nextAction = (stage) => (stage === 'new' ? 'start' : stage === 'preparing' ? 'ready' : 'bump');
+
+// ── Time on the ticket ──────────────────────────────────────────────────────
+
+const ms = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t : 0; };
+
+/** When a scheduled order should reach the kitchen (ms), or 0 if not scheduled. */
+export function dueAt(order, leadMins = 20) {
+    if (!order?.is_scheduled || !order.scheduled_for) return 0;
+    const t = ms(order.scheduled_for);
+    return t ? t - leadMins * 60000 : 0;
+}
+
+/** A pre-order that is not due in the kitchen yet - kept off the columns until it is. */
+export function isScheduledLater(order, now = Date.now(), leadMins = 20) {
+    const due = dueAt(order, leadMins);
+    return !!due && due > now && kitchenStage(order) === 'new';
+}
+
+/**
+ * When this ticket's clock started (ms): the later of when it was placed, when
+ * it became due (pre-orders) and when its current course was fired. A pre-order
+ * for 7pm placed at noon is not "7 hours late" at 7pm.
+ */
+export function ticketStart(order, leadMins = 20) {
+    return Math.max(ms(order?.created_date), dueAt(order, leadMins), ms(kitchenCycle(order)));
+}
+
+// ── What is on the ticket ───────────────────────────────────────────────────
+
+const REMOVE_RE = /\b(no|without|remove|hold|minus|not)\b/i;
+const ADD_RE = /\b(extra|add|plus|double|with extra|large)\b/i;
+const pretty = (s) => String(s || '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+
+/**
+ * An item's options as the kitchen should read them, each with a tone so
+ * removals ("No onions") stand out from additions ("Extra cheese").
+ *
+ * Handles every shape the ordering screens write: single picks (string), multi
+ * picks (array, with per-option counts in itemQuantities), meal sub-choices
+ * ("<group>_meal_<sub>") and the older nested meal_customizations object.
+ *
+ * @returns {Array<{ label: string, text: string, tone: 'remove'|'add'|'normal' }>}
+ */
+export function itemModifiers(item) {
+    const out = [];
+    const qtys = item?.itemQuantities && typeof item.itemQuantities === 'object' ? item.itemQuantities : {};
+    const push = (label, text) => {
+        text = pretty(text);
+        if (!text || text === 'null' || text === 'undefined') return;
+        const both = `${label} ${text}`;
+        const tone = REMOVE_RE.test(both) ? 'remove' : ADD_RE.test(both) ? 'add' : 'normal';
+        out.push({ label: pretty(label), text, tone });
+    };
+    const walk = (key, val) => {
+        if (val == null || val === '' || val === false) return;
+        const meal = /^(.*)_meal_(.+)$/.exec(key);
+        const label = meal ? meal[2] : key;
+        if (Array.isArray(val)) {
+            const parts = val.filter(v => v != null && v !== '').map(v => {
+                const n = Number(qtys[`${key}_${v}`]);
+                return Number.isInteger(n) && n > 1 ? `${n}× ${v}` : String(v);
+            });
+            if (parts.length) push(label, parts.join(', '));
+        } else if (typeof val === 'object') {
+            if (val.selection != null) push(label, val.selection);
+            else for (const [k2, v2] of Object.entries(val)) walk(k2, v2);
+        } else if (val === true) {
+            push('', label);
+        } else {
+            push(label, val);
+        }
+    };
+    if (item?.customizations && typeof item.customizations === 'object') {
+        for (const [key, val] of Object.entries(item.customizations)) walk(key, val);
+    }
+    return out;
+}
+
+/** Free-text instructions on one line (the till writes specialInstructions). */
+export function itemNote(item) {
+    const n = item?.specialInstructions ?? item?.special_instructions ?? item?.notes;
+    return typeof n === 'string' && n.trim() ? n.trim() : '';
+}
+
+/** Does this text mention an allergy? Those notes are shown as a warning, not a footnote. */
+export function mentionsAllergy(text) {
+    return /allerg|anaphyla|coeliac|celiac|intoleran|epi-?pen|(gluten|nut|dairy|lactose|egg|sesame)[- ]free|\bno nuts?\b/i.test(String(text || ''));
+}
+
+/** Is this line waiting for its course to be fired? */
+export function isHeldItem(order, item) {
+    const coursed = new Set((order?.items || []).map(i => i?.course || 'mains')).size > 1;
+    return coursed && item?.fired !== true;
+}
+
+/**
+ * "All day": how many of each item the kitchen still has to make, across the
+ * tickets given (pass New + Preparing). Held lines are left out - they are not
+ * cooking yet. Items with different options are counted together by name, as
+ * a cook reads it ("8 × Chicken Burger").
+ */
+export function allDaySummary(orders = []) {
+    const totals = new Map();
+    for (const o of orders) {
+        for (const it of o?.items || []) {
+            if (isHeldItem(o, it)) continue;
+            const name = String(it?.name || 'Item').trim();
+            const qty = Number(it?.quantity) || 1;
+            totals.set(name, (totals.get(name) || 0) + qty);
+        }
+    }
+    return [...totals.entries()].map(([name, qty]) => ({ name, qty }))
+        .sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name));
+}
+
+/** A fingerprint of what is to be cooked, to spot an order edited while on the board. */
+export function itemsSignature(order) {
+    return JSON.stringify((order?.items || []).map(i => [i?.name, i?.quantity, i?.customizations || null, itemNote(i), i?.fired === true]));
+}
