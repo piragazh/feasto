@@ -1,11 +1,19 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { ACTIVE_STATUSES, KIOSK_ACTIVE_STATUSES, isOnKitchenBoard, statusUpdateFor, mergeBoardSnapshot, byPlacedTime } from '@/lib/kds-board';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import {
+    ACTIVE_STATUSES, KIOSK_ACTIVE_STATUSES, isOnKitchenBoard, mergeBoardSnapshot,
+    kitchenStage, kitchenAction, nextAction, undoFor, isScheduledLater, ticketStart,
+    allDaySummary, itemsSignature, isHeldItem,
+} from '@/lib/kds-board';
+import { loadSettings, saveSettings, loadDoneLines, saveDoneLines } from '@/lib/kds-settings';
+import { SOUNDS, unlock as unlockAudio, isLocked as audioIsLocked } from '@/lib/kds-sound';
 import { base44 } from '@/api/base44Client';
 import { toast } from 'sonner';
 import KDSColumn from '@/components/kds/KDSColumn';
+import KDSOrderCard from '@/components/kds/KDSOrderCard';
+import KDSPanels from '@/components/kds/KDSPanels';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { UtensilsCrossed, Volume2, VolumeX, Maximize, RefreshCw, Clock, LogOut } from 'lucide-react';
+import { UtensilsCrossed, Volume2, VolumeX, Maximize, RefreshCw, Clock, LogOut, ListOrdered, RotateCcw, CalendarClock, Settings2 } from 'lucide-react';
 
 // ── Staying connected ─────────────────────────────────────────────────────
 // The live connection is the main feed. It can die without any sign - a Wi-Fi
@@ -20,6 +28,17 @@ const CHECK_MS = 5000;
 const WAKE_GAP_MS = 20000;   // a 5s check that took 20s+: the tablet was asleep
 const STALE_MS = 75000;      // no successful sync for this long: don't show "Live"
 const ORDER_LIMIT = 200;
+const MENU_REFRESH_MS = 10 * 60000;
+const UPDATED_FLAG_MS = 3 * 60000;   // how long "Changed" stays on a ticket
+const UNDO_MS = 8000;
+
+const STAGES = [
+    { id: 'new', title: 'New', emoji: '🟡', color: 'yellow' },
+    { id: 'preparing', title: 'Preparing', emoji: '🔵', color: 'blue' },
+    { id: 'ready', title: 'Ready', emoji: '🟢', color: 'green' },
+];
+
+const isCancelled = (o) => ['cancelled', 'refunded'].includes(o?.status) || o?.order_status === 'cancelled';
 
 export default function KitchenDisplaySystem({ restaurant }) {
     const [orders, setOrders] = useState([]);
@@ -27,12 +46,33 @@ export default function KitchenDisplaySystem({ restaurant }) {
     // guaranteed to run immediately in React 18, so a flag set INSIDE one cannot
     // be trusted straight afterwards - this is read instead.
     const ordersRef = useRef([]);
-    useEffect(() => { ordersRef.current = orders; }, [orders]);
-    const [soundEnabled, setSoundEnabled] = useState(true);
-    const soundEnabledRef = useRef(true);
-    useEffect(() => { soundEnabledRef.current = soundEnabled; }, [soundEnabled]);
-    const [tick, setTick] = useState(0); // forces re-render every 30s for timer updates
-    const audioCtxRef = useRef(null);
+    const setBoard = useCallback((next) => { ordersRef.current = next; setOrders(next); }, []);
+
+    const [settings, setSettings] = useState(() => loadSettings(restaurant.id));
+    const settingsRef = useRef(settings);
+    useEffect(() => { settingsRef.current = settings; }, [settings]);
+    useEffect(() => { setSettings(loadSettings(restaurant.id)); }, [restaurant.id]);
+    const changeSettings = (next) => { setSettings(next); saveSettings(restaurant.id, next); };
+
+    const play = useCallback((name) => { if (settingsRef.current.sound) SOUNDS[name]?.(); }, []);
+
+    const [now, setNow] = useState(Date.now());
+    useEffect(() => {
+        const t = setInterval(() => setNow(Date.now()), 15000);
+        return () => clearInterval(t);
+    }, []);
+
+    // Tickets that need the kitchen's attention beyond their column
+    const [voided, setVoided] = useState({});    // id -> order, cancelled while on the board
+    const [updated, setUpdated] = useState({});  // id -> when its items changed
+    const [busy, setBusy] = useState({});        // id -> true while a tap is being saved
+    const [doneLines, setDoneLines] = useState(() => loadDoneLines());
+    const [panel, setPanel] = useState(null);    // 'allday' | 'recall' | 'scheduled' | 'settings'
+    const [recall, setRecall] = useState({ rows: [], loading: false });
+    const [selected, setSelected] = useState({ col: 0, idx: 0 });
+    const [audioLocked, setAudioLocked] = useState(false);
+    const lastUndoRef = useRef(null);            // { order, prev, label } - the last tap, for Undo / Backspace
+    const meRef = useRef(null);
 
     // Connection state
     const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine !== false);
@@ -42,57 +82,46 @@ export default function KitchenDisplaySystem({ restaurant }) {
     const lastFetchAtRef = useRef(0);
     const syncOkRef = useRef(null);
     const loadedRef = useRef(false);                       // no beep for the first load
-    const touchedRef = useRef(new Map());                  // order id -> when a live event changed it
+    const touchedRef = useRef(new Map());                  // order id -> when a live event (or a tap here) changed it
     const lastResyncRef = useRef(0);
 
-    // Get display status for kiosk orders
-    const getDisplayStatus = (order) => {
-        if (order.order_source === 'kiosk') {
-            return order.order_status || order.status;
-        }
-        return order.status;
-    };
-
-    // Live clock tick every 30 seconds to update timers
+    // ── Allergens: the menu, refreshed every few minutes ──────────────────
+    const [menuById, setMenuById] = useState(new Map());
     useEffect(() => {
-        const interval = setInterval(() => setTick(t => t + 1), 30000);
-        return () => clearInterval(interval);
-    }, []);
+        let stop = false;
+        const load = () => base44.entities.MenuItem.filter({ restaurant_id: restaurant.id })
+            .then(rows => { if (!stop) setMenuById(new Map((rows || []).map(m => [m.id, m]))); })
+            .catch(() => { /* allergen chips are extra information; the board works without them */ });
+        load();
+        const t = setInterval(load, MENU_REFRESH_MS);
+        return () => { stop = true; clearInterval(t); };
+    }, [restaurant.id]);
+    const showUnconfirmedAllergens = restaurant?.printer_config?.custom_show_allergens === true
+        || (restaurant?.printer_config?.centralized_printers || []).some(p => p?.custom_show_allergens);
 
-    const playNewOrderSound = useCallback(() => {
-        if (!soundEnabledRef.current) return;
-        try {
-            if (!audioCtxRef.current) audioCtxRef.current = new (window.AudioContext || window.webkitAudioContext)();
-            const ctx = audioCtxRef.current;
-            // A context created before anyone touched the screen starts
-            // suspended on Android; resume() is a no-op once it is running.
-            ctx.resume?.().catch(() => {});
-            // Three-tone beep
-            [0, 150, 300].forEach((delay, i) => {
-                setTimeout(() => {
-                    const osc = ctx.createOscillator();
-                    const gain = ctx.createGain();
-                    osc.connect(gain);
-                    gain.connect(ctx.destination);
-                    osc.frequency.value = 880 + i * 110;
-                    gain.gain.setValueAtTime(0.3, ctx.currentTime);
-                    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
-                    osc.start(ctx.currentTime);
-                    osc.stop(ctx.currentTime + 0.3);
-                }, delay);
-            });
-        } catch (e) { /* audio not available */ }
-    }, []);
+    useEffect(() => { base44.auth.me().then(u => { meRef.current = u; }).catch(() => {}); }, []);
 
+    // ── Marking tickets ───────────────────────────────────────────────────
+    const markVoided = useCallback((order) => {
+        setVoided(v => (v[order.id] ? v : { ...v, [order.id]: order }));
+        play('cancelled');
+    }, [play]);
+
+    const markUpdated = useCallback((id) => {
+        setUpdated(u => ({ ...u, [id]: Date.now() }));
+        play('updated');
+    }, [play]);
+
+    // ── Fetching ──────────────────────────────────────────────────────────
     // The live feed carries every restaurant's order events, so this can run
     // often: only re-render when the status would actually change.
     const lastHeardRef = useRef(0);
     const markHeard = useCallback(() => {
-        const now = Date.now();
-        if (syncOkRef.current === true && now - lastHeardRef.current < 5000) return;
-        lastHeardRef.current = now;
+        const t = Date.now();
+        if (syncOkRef.current === true && t - lastHeardRef.current < 5000) return;
+        lastHeardRef.current = t;
         syncOkRef.current = true;
-        setSync({ ok: true, at: now });
+        setSync({ ok: true, at: t });
     }, []);
 
     const fetchOrders = useCallback(async () => {
@@ -123,11 +152,30 @@ export default function KitchenDisplaySystem({ restaurant }) {
                 if (at >= startedAt) touched.add(id);
                 else touchedRef.current.delete(id);
             }
-            const { board, arrived } = mergeBoardSnapshot(ordersRef.current, [...legacy, ...kiosk], touched);
-            ordersRef.current = board;
-            setOrders(board);
-            // Found orders the live feed missed: announce them like any new order.
-            if (loadedRef.current && arrived.length > 0) playNewOrderSound();
+            const before = ordersRef.current;
+            const { board, arrived } = mergeBoardSnapshot(before, [...legacy, ...kiosk], touched);
+            setBoard(board);
+
+            if (loadedRef.current) {
+                // Found orders the live feed missed: announce them like any new order.
+                if (arrived.length > 0) play('newOrder');
+                // Edited while the live feed was down.
+                const prevById = new Map(before.map(o => [o.id, o]));
+                for (const o of board) {
+                    const p = prevById.get(o.id);
+                    if (p && itemsSignature(p) !== itemsSignature(o)) markUpdated(o.id);
+                }
+                // Gone from the board without a live event: finished elsewhere,
+                // or CANCELLED. A cancelled order must not vanish silently - the
+                // kitchen may be cooking it - so look the missing ones up.
+                const onBoard = new Set(board.map(o => o.id));
+                const gone = before.filter(o => !onBoard.has(o.id) && !touched.has(o.id)).slice(0, 5);
+                for (const o of gone) {
+                    base44.entities.Order.get(o.id)
+                        .then(full => { if (full && isCancelled(full)) markVoided({ ...o, ...full }); })
+                        .catch(() => {});
+                }
+            }
             loadedRef.current = true;
             markHeard();
         } catch (e) {
@@ -136,13 +184,13 @@ export default function KitchenDisplaySystem({ restaurant }) {
             syncOkRef.current = false;
             setSync(s => ({ ok: false, at: s.at }));
         }
-    }, [restaurant.id, playNewOrderSound, markHeard]);
+    }, [restaurant.id, play, markHeard, markUpdated, markVoided, setBoard]);
 
     // Re-join the live feed and catch up on anything missed while away.
     const resync = useCallback(() => {
-        const now = Date.now();
-        if (now - lastResyncRef.current < 2000) return; // 'online' and 'visible' often fire together
-        lastResyncRef.current = now;
+        const t = Date.now();
+        if (t - lastResyncRef.current < 2000) return; // 'online' and 'visible' often fire together
+        lastResyncRef.current = t;
         setSubKey(k => k + 1);
         fetchOrders();
     }, [fetchOrders]);
@@ -151,39 +199,46 @@ export default function KitchenDisplaySystem({ restaurant }) {
     useEffect(() => {
         loadedRef.current = false;
         touchedRef.current.clear();
-        ordersRef.current = [];
-        setOrders([]);
+        setBoard([]);
+        setVoided({});
+        setUpdated({});
         fetchOrders();
     }, [restaurant.id]);
 
-    // Real-time subscription
+    // ── Live feed ─────────────────────────────────────────────────────────
     useEffect(() => {
         const applyEvent = (event) => {
+            const before = ordersRef.current;
+            const prev = before.find(o => o.id === event.id);
             if (event.type === 'delete') {
                 // Delete events may carry no data - removing an id that is not on
                 // this board is harmless.
                 touchedRef.current.set(event.id, Date.now());
-                const next = ordersRef.current.filter(o => o.id !== event.id);
-                ordersRef.current = next;
-                setOrders(next);
+                if (prev) setBoard(before.filter(o => o.id !== event.id));
                 return;
             }
             if (event.data?.restaurant_id !== restaurant.id) return;
             touchedRef.current.set(event.id, Date.now());
 
+            const data = event.data;
             // Create and update are handled the same way, so an order the safety
             // fetch already put on the board is replaced, never shown twice.
-            const onBoard = isOnKitchenBoard(event.data);
-            const arrived = onBoard && !ordersRef.current.some(o => o.id === event.id);
-            const next = ordersRef.current.filter(o => o.id !== event.id);
+            const onBoard = isOnKitchenBoard(data);
+            const next = before.filter(o => o.id !== event.id);
             // Completed, cancelled - or still awaiting payment - off the board.
-            if (onBoard) { next.push(event.data); next.sort(byPlacedTime); }
-            ordersRef.current = next;
-            setOrders(next);
-            // A kiosk order joins the board by UPDATE when it is paid at the till,
-            // so the sound plays on arrival, not only on create - otherwise a
-            // paid order appears in silence, easy for a busy kitchen to miss.
-            if (arrived) playNewOrderSound();
+            if (onBoard) next.push(data);
+            setBoard(next);
+
+            if (prev && !onBoard && isCancelled(data)) {
+                markVoided({ ...prev, ...data });
+            } else if (onBoard && !prev) {
+                // A kiosk order joins the board by UPDATE when it is paid at the
+                // till, so the sound plays on arrival, not only on create.
+                play('newOrder');
+            } else if (onBoard && prev && itemsSignature(prev) !== itemsSignature(data)) {
+                // Items added, removed or changed - or a course fired - while on the board.
+                markUpdated(event.id);
+            }
         };
 
         const unsub = base44.entities.Order.subscribe((event) => {
@@ -200,24 +255,24 @@ export default function KitchenDisplaySystem({ restaurant }) {
             applyEvent(event);
         });
         return unsub;
-    }, [restaurant.id, subKey, playNewOrderSound, markHeard, fetchOrders]);
+    }, [restaurant.id, subKey, play, markHeard, markUpdated, markVoided, fetchOrders, setBoard]);
 
-    // Safety-net polling, and spotting a tablet that has just woken up
+    // ── Safety-net polling, and spotting a tablet that has just woken up ──
     useEffect(() => {
         let lastCheck = Date.now();
         const check = () => {
-            const now = Date.now();
-            const slept = now - lastCheck > WAKE_GAP_MS;
-            lastCheck = now;
+            const t = Date.now();
+            const slept = t - lastCheck > WAKE_GAP_MS;
+            lastCheck = t;
             if (slept) { resync(); return; }
             const every = syncOkRef.current === false ? RETRY_MS : POLL_MS;
-            if (now - lastFetchAtRef.current >= every) fetchOrders();
+            if (t - lastFetchAtRef.current >= every) fetchOrders();
         };
-        const t = setInterval(check, CHECK_MS);
-        return () => clearInterval(t);
+        const timer = setInterval(check, CHECK_MS);
+        return () => clearInterval(timer);
     }, [fetchOrders, resync]);
 
-    // Network and screen events
+    // ── Network and screen events ─────────────────────────────────────────
     useEffect(() => {
         const goOnline = () => { setOnline(true); resync(); };
         const goOffline = () => setOnline(false);
@@ -235,135 +290,259 @@ export default function KitchenDisplaySystem({ restaurant }) {
         };
     }, [resync]);
 
+    // ── Keep the screen on, and get sound working ─────────────────────────
+    useEffect(() => {
+        let lock = null;
+        const request = async () => {
+            try {
+                if (document.visibilityState === 'visible' && navigator.wakeLock && !lock) {
+                    lock = await navigator.wakeLock.request('screen');
+                    lock.addEventListener?.('release', () => { lock = null; });
+                }
+            } catch { /* not supported, or refused - the Android app keeps the screen on instead */ }
+        };
+        request();
+        const onVis = () => { if (document.visibilityState === 'visible') request(); };
+        document.addEventListener('visibilitychange', onVis);
+        return () => { document.removeEventListener('visibilitychange', onVis); lock?.release?.().catch(() => {}); };
+    }, []);
+
+    useEffect(() => {
+        // Sound stays locked until the screen is touched. Say so, rather than
+        // let the first order of the day arrive in silence.
+        setAudioLocked(audioIsLocked());
+        const onTouch = () => { unlockAudio(); setTimeout(() => setAudioLocked(audioIsLocked()), 300); };
+        window.addEventListener('pointerdown', onTouch);
+        window.addEventListener('keydown', onTouch);
+        return () => { window.removeEventListener('pointerdown', onTouch); window.removeEventListener('keydown', onTouch); };
+    }, []);
+
+    // ── What is on the board ──────────────────────────────────────────────
+    const lead = settings.scheduledLeadMins;
+    const scheduled = useMemo(
+        () => orders.filter(o => isScheduledLater(o, now, lead))
+            .sort((a, b) => Date.parse(a.scheduled_for) - Date.parse(b.scheduled_for)),
+        [orders, now, lead]);
+
+    const columns = useMemo(() => {
+        const hidden = new Set(scheduled.map(o => o.id));
+        const by = { new: [], preparing: [], ready: [] };
+        for (const o of orders) {
+            if (hidden.has(o.id) || voided[o.id]) continue;
+            by[kitchenStage(o)].push(o);
+        }
+        // Cancelled tickets stay where they were, at the top, until someone has seen them.
+        const voidedList = Object.values(voided).map(o => ({ ...o, __voided: true }));
+        for (const o of voidedList) (by[kitchenStage(o)] || by.new).unshift(o);
+        const byStart = (a, b) => ticketStart(a, lead) - ticketStart(b, lead);
+        by.new.sort((a, b) => (b.__voided ? 1 : 0) - (a.__voided ? 1 : 0) || byStart(a, b));
+        by.preparing.sort((a, b) => (b.__voided ? 1 : 0) - (a.__voided ? 1 : 0) || byStart(a, b));
+        by.ready.sort((a, b) => (Date.parse(a.kitchen?.ready_at || '') || ticketStart(a, lead)) - (Date.parse(b.kitchen?.ready_at || '') || ticketStart(b, lead)));
+        return STAGES.filter(s => s.id !== 'ready' || settings.showReady).map(s => ({ ...s, orders: by[s.id] }));
+    }, [orders, voided, scheduled, lead, settings.showReady]);
+
+    // A pre-order reaching its time is a new ticket for the kitchen.
+    const scheduledIdsRef = useRef(new Set());
+    useEffect(() => {
+        const nowIds = new Set(scheduled.map(o => o.id));
+        const prev = scheduledIdsRef.current;
+        if (loadedRef.current && [...prev].some(id => !nowIds.has(id) && orders.some(o => o.id === id))) play('newOrder');
+        scheduledIdsRef.current = nowIds;
+    }, [scheduled, orders, play]);
+
+    // Remind while a new ticket waits unstarted.
+    const lastReminderRef = useRef(0);
+    useEffect(() => {
+        const mins = settings.remindMins;
+        if (!mins) return;
+        const waiting = (columns.find(c => c.id === 'new')?.orders || []).some(o =>
+            !o.__voided && !(o.items || []).every(i => isHeldItem(o, i))
+            && now - ticketStart(o, lead) >= mins * 60000);
+        if (waiting && now - lastReminderRef.current >= 60000) {
+            lastReminderRef.current = now;
+            play('reminder');
+        }
+    }, [now, columns, settings.remindMins, lead, play]);
+
+    // "Changed" flags fade after a few minutes.
+    useEffect(() => {
+        setUpdated(u => {
+            const keep = Object.fromEntries(Object.entries(u).filter(([, t]) => now - t < UPDATED_FLAG_MS));
+            return Object.keys(keep).length === Object.keys(u).length ? u : keep;
+        });
+    }, [now]);
+
+    // ── Acting on a ticket ────────────────────────────────────────────────
+    /** Save a change, showing it straight away and putting it back if the save fails. */
+    const applyChange = useCallback(async (order, update, label) => {
+        const optimistic = { ...order, ...update };
+        touchedRef.current.set(order.id, Date.now());
+        const before = ordersRef.current;
+        const rest = before.filter(o => o.id !== order.id);
+        setBoard(isOnKitchenBoard(optimistic) ? [...rest, optimistic] : rest);
+        setBusy(b => ({ ...b, [order.id]: true }));
+        try {
+            await base44.entities.Order.update(order.id, update);
+            return true;
+        } catch (e) {
+            touchedRef.current.set(order.id, Date.now());
+            const current = ordersRef.current.filter(o => o.id !== order.id);
+            setBoard(isOnKitchenBoard(order) ? [...current, order] : current);
+            toast.error(`${label} didn't save for ${order.order_number || 'this order'} — check the connection and try again`);
+            return false;
+        } finally {
+            setBusy(b => { const n = { ...b }; delete n[order.id]; return n; });
+        }
+    }, [setBoard]);
+
+    const undo = useCallback(async (entry = lastUndoRef.current) => {
+        if (!entry) return;
+        lastUndoRef.current = null;
+        const ok = await applyChange({ ...entry.order, ...entry.update }, entry.prev, 'Undo');
+        if (ok) toast.success(`${entry.label} undone`);
+    }, [applyChange]);
+
+    const act = useCallback(async (order) => {
+        if (!order || busy[order.id]) return;
+        const stage = kitchenStage(order);
+        const action = nextAction(stage);
+        const { update, error } = kitchenAction(order, action, { by: meRef.current?.full_name || meRef.current?.email });
+        if (error) { toast.error(error); return; }
+        const prev = undoFor(order, update);
+        const label = action === 'start' ? 'Start' : action === 'ready' ? 'Ready' : 'Bump';
+        const ok = await applyChange(order, update, label);
+        if (!ok) return;
+        const entry = { order, update, prev, label: `${label} ${order.order_number || ''}`.trim() };
+        lastUndoRef.current = entry;
+        if (action === 'bump') {
+            toast(`${order.order_number || 'Order'} bumped`, {
+                duration: UNDO_MS,
+                action: { label: 'Undo', onClick: () => undo(entry) },
+            });
+        }
+    }, [busy, applyChange, undo]);
+
+    const dismissVoid = (id) => setVoided(v => { const n = { ...v }; delete n[id]; return n; });
+
+    const toggleLine = (key) => setDoneLines(d => {
+        const n = { ...d };
+        if (n[key]) delete n[key]; else n[key] = Date.now();
+        saveDoneLines(n);
+        return n;
+    });
+
+    // ── Recall ────────────────────────────────────────────────────────────
+    const loadRecall = useCallback(async () => {
+        setRecall({ rows: [], loading: true });
+        try {
+            const rows = await base44.entities.Order.filter({ restaurant_id: restaurant.id }, '-updated_date', 60);
+            const since = Date.now() - 2 * 60 * 60000;
+            const bumped = (rows || [])
+                .filter(o => o.kitchen?.stage === 'bumped' && Date.parse(o.kitchen.bumped_at) >= since && !isCancelled(o))
+                .sort((a, b) => Date.parse(b.kitchen.bumped_at) - Date.parse(a.kitchen.bumped_at))
+                .slice(0, 20);
+            setRecall({ rows: bumped, loading: false });
+        } catch {
+            setRecall({ rows: [], loading: false });
+            toast.error('Could not load finished tickets');
+        }
+    }, [restaurant.id]);
+
+    const doRecall = async (order) => {
+        const { update, error } = kitchenAction(order, 'recall');
+        if (error) { toast.error(error); return; }
+        const ok = await applyChange(order, update, 'Recall');
+        if (ok) {
+            toast.success(`${order.order_number || 'Order'} is back on the board`);
+            setRecall(r => ({ ...r, rows: r.rows.filter(o => o.id !== order.id) }));
+        }
+    };
+
+    const openPanel = (mode) => { setPanel(mode); if (mode === 'recall') loadRecall(); };
+
+    // ── Bump bar / keyboard ───────────────────────────────────────────────
+    // Arrows move between tickets, Enter or Space acts on the selected one,
+    // Backspace (or U) undoes the last tap. Most bump bars send these keys.
+    const columnsRef = useRef(columns);
+    useEffect(() => { columnsRef.current = columns; }, [columns]);
+    const selectedRef = useRef(selected);
+    useEffect(() => { selectedRef.current = selected; }, [selected]);
+    useEffect(() => {
+        const onKey = (e) => {
+            if (panel) return;
+            const tag = e.target?.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+            const cols = columnsRef.current;
+            const sel = selectedRef.current;
+            const colCount = cols.length;
+            const clampIdx = (c, i) => Math.max(0, Math.min(i, (cols[c]?.orders.length || 1) - 1));
+            if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                const c = Math.max(0, Math.min(colCount - 1, sel.col + (e.key === 'ArrowRight' ? 1 : -1)));
+                setSelected({ col: c, idx: clampIdx(c, sel.idx) });
+                e.preventDefault();
+            } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                setSelected({ col: sel.col, idx: clampIdx(sel.col, sel.idx + (e.key === 'ArrowDown' ? 1 : -1)) });
+                e.preventDefault();
+            } else if ((e.key === 'Enter' || e.key === ' ') && !e.target?.closest?.('button')) {
+                const o = cols[sel.col]?.orders[sel.idx];
+                if (o) { o.__voided ? dismissVoid(o.id) : act(o); e.preventDefault(); }
+            } else if (e.key === 'Backspace' || e.key === 'u' || e.key === 'U') {
+                undo();
+                e.preventDefault();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [panel, act, undo]);
+
+    // ── Header figures ────────────────────────────────────────────────────
     const connStatus = !online ? 'offline'
         : sync.ok === false ? 'reconnecting'
         : sync.at && Date.now() - sync.at < STALE_MS ? 'live'
         : sync.at ? 'reconnecting'
         : 'connecting';
 
-    const updateOrderStatus = async (orderId, newStatus) => {
-        const order = orders.find(o => o.id === orderId);
-        if (!order) return;
-
-        // A dine-in bill is settled at the table, not here. Completing an unpaid
-        // table order from the KDS would close it, free the table and leave the
-        // food paid for by nobody - see the same guard in POSOrderQueue.
-        const unpaidDineIn = order.order_type === 'dine_in'
-            && (!order.payment_status || order.payment_status === 'pending_payment');
-        if (['collected', 'delivered'].includes(newStatus) && unpaidDineIn) {
-            toast.error(`Table ${order.table_number || ''} hasn't paid yet — settle the bill on the POS first`.replace('  ', ' '));
-            return;
-        }
-
-        // Kiosk orders use order_status field
-        if (order.order_source === 'kiosk') {
-            // Block prep if awaiting payment
-            if (newStatus === 'preparing' && order.payment_status === 'pending_payment') {
-                return;
-            }
-            // Write BOTH status fields. Writing only order_status left the till
-            // showing a finished kiosk order in Confirmed forever.
-            await base44.entities.Order.update(orderId, statusUpdateFor(order, { order_status: newStatus }));
-        } else {
-            // Legacy orders use status field
-            await base44.entities.Order.update(orderId, { status: newStatus });
-        }
-
-        // Free the table when a dine-in order finishes here. Completing an order
-        // from the KDS otherwise leaves the table 'occupied' with a stale
-        // current_order_id, so the floor plan shows a full restaurant. The table
-        // goes to 'needs_cleaning' (matching POSTablesView) rather than straight
-        // to available, so staff still confirm it has been reset.
-        const TERMINAL = ['collected', 'delivered'];
-        if (order.table_id && order.order_type === 'dine_in' && TERMINAL.includes(newStatus)) {
-            try {
-                const tables = await base44.entities.RestaurantTable.filter({ id: order.table_id });
-                const table = tables?.[0];
-                // Only release if this order still owns the table - another order
-                // may have been started on it since.
-                if (table && (!table.current_order_id || table.current_order_id === order.id)) {
-                    await base44.entities.RestaurantTable.update(table.id, {
-                        status: 'needs_cleaning',
-                        current_order_id: null,
-                    });
-                }
-            } catch (e) {
-                console.warn('[KDS] Could not release table:', e?.message || e);
-            }
-        }
-        // Real-time subscription handles the UI update
-    };
-
-    // Filter by kiosk or legacy status
-    const pendingOrders = orders.filter(o => {
-        const status = getDisplayStatus(o);
-        return ['pending', 'confirmed', 'new'].includes(status);
-    });
-    const preparingOrders = orders.filter(o => {
-        const status = getDisplayStatus(o);
-        return status === 'preparing';
-    });
-    const readyOrders = orders.filter(o => {
-        const status = getDisplayStatus(o);
-        return ['ready_for_collection', 'out_for_delivery', 'ready'].includes(status);
-    });
-
-    const urgentCount = orders.filter(o => {
-        const mins = Math.floor((Date.now() - new Date(o.created_date).getTime()) / 60000);
-        return mins >= 15 && !['ready_for_collection', 'out_for_delivery'].includes(o.status);
-    }).length;
+    const cooking = columns.filter(c => c.id !== 'ready').flatMap(c => c.orders).filter(o => !o.__voided);
+    const allDay = useMemo(() => allDaySummary(cooking), [cooking]);
+    const lateCount = cooking.filter(o => now - ticketStart(o, lead) >= settings.lateMins * 60000).length;
 
     return (
-        <div className="min-h-screen bg-gray-950 flex flex-col select-none" style={{ fontFamily: "'Inter', sans-serif" }}>
+        <div className="min-h-screen h-full bg-gray-950 flex flex-col select-none" style={{ fontFamily: "'Inter', sans-serif" }}>
             {/* Top Bar */}
-            <div className="bg-gray-900 border-b border-gray-800 px-4 py-3 flex items-center justify-between shrink-0">
-                <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 bg-orange-500 rounded-xl flex items-center justify-center">
+            <div className="bg-gray-900 border-b border-gray-800 px-4 py-2 flex items-center justify-between gap-3 shrink-0 flex-wrap">
+                <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 bg-orange-500 rounded-xl flex items-center justify-center shrink-0">
                         <UtensilsCrossed className="h-5 w-5 text-white" />
                     </div>
-                    <div>
-                        <h1 className="text-white font-bold text-lg leading-none">{restaurant.name}</h1>
-                        <p className="text-gray-500 text-xs mt-0.5">Kitchen Display System</p>
+                    <div className="min-w-0">
+                        <h1 className="text-white font-bold text-lg leading-none truncate">{restaurant.name}</h1>
+                        <p className="text-gray-500 text-xs mt-0.5">Kitchen Display</p>
                     </div>
+                    {lateCount > 0 && (
+                        <Badge className="bg-red-500 text-white text-sm px-3 py-1">🔥 {lateCount} late</Badge>
+                    )}
                 </div>
 
-                {/* Counters */}
-                <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-2">
-                        <Badge className="bg-yellow-500/20 text-yellow-400 border border-yellow-500/30 text-sm px-3 py-1">
-                            🟡 {pendingOrders.length} New
-                        </Badge>
-                        <Badge className="bg-blue-500/20 text-blue-400 border border-blue-500/30 text-sm px-3 py-1">
-                            🔵 {preparingOrders.length} Preparing
-                        </Badge>
-                        <Badge className="bg-green-500/20 text-green-400 border border-green-500/30 text-sm px-3 py-1">
-                            🟢 {readyOrders.length} Ready
-                        </Badge>
-                        {urgentCount > 0 && (
-                            <Badge className="bg-red-500 text-white animate-pulse text-sm px-3 py-1">
-                                🔥 {urgentCount} Urgent
-                            </Badge>
-                        )}
-                    </div>
-
-                    {/* Connection */}
-                    <ConnectionStatus status={connStatus} lastSyncAt={sync.at} onRetry={resync} />
-
-                    {/* Live Clock */}
+                <div className="flex items-center gap-2 flex-wrap justify-end">
+                    <ConnectionStatus status={connStatus} lastSyncAt={sync.at} onRetry={() => { lastResyncRef.current = 0; resync(); }} />
                     <LiveClock />
 
-                    {/* Controls */}
-                    <div className="flex items-center gap-1 ml-2">
-                        <Button variant="ghost" size="icon" onClick={() => setSoundEnabled(s => !s)} aria-label={soundEnabled ? 'Mute new-order sound' : 'Unmute new-order sound'}
-                            className="pos-icon-btn text-gray-400 hover:text-white" title={soundEnabled ? 'Mute' : 'Unmute'}>
-                            {soundEnabled ? <Volume2 className="h-5 w-5" /> : <VolumeX className="h-5 w-5" />}
+                    <HeaderButton onClick={() => openPanel('allday')} icon={ListOrdered} label="All day" />
+                    <HeaderButton onClick={() => openPanel('scheduled')} icon={CalendarClock} label="Pre-orders" count={scheduled.length} />
+                    <HeaderButton onClick={() => openPanel('recall')} icon={RotateCcw} label="Recall" />
+                    <HeaderButton onClick={() => openPanel('settings')} icon={Settings2} label="Settings" />
+
+                    <div className="flex items-center gap-1">
+                        <Button variant="ghost" size="icon" onClick={() => changeSettings({ ...settings, sound: !settings.sound })} aria-label={settings.sound ? 'Mute sounds' : 'Unmute sounds'}
+                            className="pos-icon-btn text-gray-400 hover:text-white" title={settings.sound ? 'Mute' : 'Unmute'}>
+                            {settings.sound ? <Volume2 className="h-5 w-5" /> : <VolumeX className="h-5 w-5" />}
                         </Button>
                         <Button variant="ghost" size="icon" onClick={() => { lastResyncRef.current = 0; resync(); }} aria-label="Refresh orders"
                             className="pos-icon-btn text-gray-400 hover:text-white" title="Refresh">
                             <RefreshCw className="h-5 w-5" />
                         </Button>
                         <Button variant="ghost" size="icon"
-                            onClick={() => document.documentElement.requestFullscreen?.()} aria-label="Full screen"
+                            onClick={() => document.documentElement.requestFullscreen?.()?.catch?.(() => {})} aria-label="Full screen"
                             className="pos-icon-btn text-gray-400 hover:text-white" title="Fullscreen">
                             <Maximize className="h-5 w-5" />
                         </Button>
@@ -384,52 +563,66 @@ export default function KitchenDisplaySystem({ restaurant }) {
                         : 'Connection problem — reconnecting… New orders may be delayed'}
                 </div>
             )}
+            {settings.sound && audioLocked && (
+                <button type="button" onClick={() => { unlockAudio(); setTimeout(() => setAudioLocked(audioIsLocked()), 300); }}
+                    className="shrink-0 h-11 px-4 text-sm font-semibold text-center bg-blue-600 text-white">
+                    🔇 Tap here once to turn on order sounds
+                </button>
+            )}
 
-            {/* Board — 3 columns */}
-            <div className="flex-1 grid grid-cols-3 gap-0 overflow-hidden min-h-0">
-                <KDSColumn
-                    title="New Orders"
-                    emoji="🟡"
-                    color="yellow"
-                    orders={pendingOrders}
-                    onAction={(id) => updateOrderStatus(id, 'preparing')}
-                    actionLabel="Start Preparing"
-                    actionColor="blue"
-                    tick={tick}
-                />
-                <KDSColumn
-                    title="Preparing"
-                    emoji="🔵"
-                    color="blue"
-                    orders={preparingOrders}
-                    onAction={(id) => {
-                        const order = orders.find(o => o.id === id);
-                        updateOrderStatus(id, order?.order_type === 'delivery' ? 'out_for_delivery' : 'ready_for_collection');
-                    }}
-                    actionLabel="Mark Ready"
-                    actionColor="green"
-                    tick={tick}
-                />
-                {/* Ready orders need a completion action, otherwise they accumulate
-                    in this column for the whole service and the board becomes
-                    unreadable. Delivery completes as 'delivered', everything else
-                    as 'collected' - both terminal, so the order leaves the KDS. */}
-                <KDSColumn
-                    title="Ready"
-                    emoji="🟢"
-                    color="green"
-                    orders={readyOrders}
-                    onAction={(id) => {
-                        const order = orders.find(o => o.id === id);
-                        updateOrderStatus(id, order?.order_type === 'delivery' ? 'delivered' : 'collected');
-                    }}
-                    actionLabel="Complete"
-                    actionColor="green"
-                    tick={tick}
-                    isReady
-                />
+            {/* Board */}
+            <div className={`flex-1 grid gap-0 overflow-hidden min-h-0 ${columns.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                {columns.map((col, c) => (
+                    <KDSColumn
+                        key={col.id}
+                        title={col.title}
+                        emoji={col.emoji}
+                        color={col.color}
+                        orders={col.orders}
+                        last={c === columns.length - 1}
+                        renderCard={(order, i) => (
+                            <KDSOrderCard
+                                order={order}
+                                stage={col.id}
+                                now={now}
+                                settings={settings}
+                                menuById={menuById}
+                                showUnconfirmedAllergens={showUnconfirmedAllergens}
+                                doneLines={doneLines}
+                                onToggleLine={toggleLine}
+                                onAction={(o) => { setSelected({ col: c, idx: i }); act(o); }}
+                                busy={!!busy[order.id]}
+                                selected={selected.col === c && selected.idx === i}
+                                updated={!!updated[order.id]}
+                                voided={!!order.__voided}
+                                onDismissVoid={() => dismissVoid(order.id)}
+                            />
+                        )}
+                    />
+                ))}
             </div>
+
+            <KDSPanels
+                mode={panel}
+                onClose={() => setPanel(null)}
+                allDay={allDay}
+                recall={recall.rows}
+                recallLoading={recall.loading}
+                onRecall={doRecall}
+                scheduled={scheduled}
+                settings={settings}
+                onSettings={changeSettings}
+            />
         </div>
+    );
+}
+
+function HeaderButton({ onClick, icon: Icon, label, count }) {
+    return (
+        <Button onClick={onClick} className="h-11 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-200 font-semibold px-3" aria-label={label}>
+            <Icon className="h-4 w-4 mr-1.5" />{label}
+            {count > 0 && <span className="ml-1.5 bg-indigo-500 text-white rounded-full px-2 text-xs font-bold">{count}</span>}
+        </Button>
     );
 }
 
@@ -463,10 +656,10 @@ function LiveClock() {
         return () => clearInterval(t);
     }, []);
     return (
-        <div className="flex items-center gap-2 text-gray-300 bg-gray-800 rounded-xl px-3 py-1.5">
+        <div className="flex items-center gap-2 text-gray-300 bg-gray-800 rounded-xl px-3 h-11">
             <Clock className="h-4 w-4 text-gray-500" />
             <span className="font-mono font-semibold text-base tabular-nums">
-                {time.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                {time.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
             </span>
         </div>
     );
