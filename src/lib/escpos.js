@@ -239,6 +239,15 @@ export function buildReceiptBytes(order, restaurant, config, openCashDrawer = fa
         const custLines = formatCustomizations(item);
         for (const cl of custLines) add(`${cl}\n`);
 
+        // The till's per-item instructions ("no onions", "well done"). They were
+        // saved on the order but never printed, so the kitchen never saw them.
+        const itemNote = typeof item.specialInstructions === 'string' ? item.specialInstructions.trim() : '';
+        if (itemNote) {
+            add(cmd.boldOn);
+            for (const nl of wrapText(`  >> ${itemNote}`, W)) add(`${nl}\n`);
+            add(cmd.boldOff);
+        }
+
         if (idx < items.length - 1) blank();
     });
 
