@@ -293,6 +293,14 @@ function buildReceiptBytes(order, restaurant, config, openCashDrawer = false) {
             add(`${cl}\n`);
         }
 
+        // The till's per-item instructions - saved on the order, never printed before.
+        const itemNote = typeof item.specialInstructions === 'string' ? item.specialInstructions.trim() : '';
+        if (itemNote) {
+            add(cmd.boldOn);
+            for (const nl of wrapText(`  >> ${itemNote}`, W)) add(`${nl}\n`);
+            add(cmd.boldOff);
+        }
+
         // Blank line between items for readability (skip after last)
         if (idx < items.length - 1) blank();
     });
