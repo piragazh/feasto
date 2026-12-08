@@ -95,7 +95,7 @@ function Scheduled({ rows, leadMins }) {
     );
 }
 
-function Stepper({ label, hint, value, onChange, min, max, unit = 'min' }) {
+function Stepper({ label, hint, value, onChange, min, max, unit = 'min', offAtZero = false }) {
     return (
         <div className="flex items-center justify-between gap-3 py-3 border-b border-gray-800">
             <div>
@@ -105,7 +105,7 @@ function Stepper({ label, hint, value, onChange, min, max, unit = 'min' }) {
             <div className="flex items-center gap-2 shrink-0">
                 <Button onClick={() => onChange(Math.max(min, value - 1))} aria-label={`Less ${label}`}
                     className="h-11 w-11 rounded-xl bg-gray-800 hover:bg-gray-700 text-white p-0"><Minus className="h-4 w-4" /></Button>
-                <span className="w-16 text-center text-white font-bold text-lg tabular-nums">{value === 0 && unit === 'min' && min === 0 ? 'Off' : `${value} ${unit}`}</span>
+                <span className="w-16 text-center text-white font-bold text-lg tabular-nums">{value === 0 && offAtZero ? 'Off' : `${value} ${unit}`}</span>
                 <Button onClick={() => onChange(Math.min(max, value + 1))} aria-label={`More ${label}`}
                     className="h-11 w-11 rounded-xl bg-gray-800 hover:bg-gray-700 text-white p-0"><Plus className="h-4 w-4" /></Button>
             </div>
@@ -132,7 +132,7 @@ function Settings({ settings: s, onChange }) {
             <Stepper label="Amber after" hint="Ticket turns amber" value={s.warnMins} onChange={set('warnMins')} min={1} max={120} />
             <Stepper label="Red after" hint="Ticket turns red - overdue" value={s.lateMins} onChange={set('lateMins')} min={2} max={180} />
             <Stepper label="Pre-orders appear" hint="Minutes before they are due" value={s.scheduledLeadMins} onChange={set('scheduledLeadMins')} min={0} max={180} />
-            <Stepper label="Remind every" hint="Beep while a new ticket sits unstarted" value={s.remindMins} onChange={set('remindMins')} min={0} max={30} />
+            <Stepper label="Remind every" hint="Beep while a new ticket sits unstarted" value={s.remindMins} onChange={set('remindMins')} min={0} max={30} offAtZero />
             <Toggle label="Show Ready column" hint="Turn off on screens away from the pass" checked={s.showReady} onChange={set('showReady')} />
             <Toggle label="Sounds" checked={s.sound} onChange={set('sound')} />
             <Button onClick={() => onChange({ ...KDS_DEFAULTS })} className="mt-4 h-11 rounded-xl bg-gray-800 hover:bg-gray-700 text-white w-full">
