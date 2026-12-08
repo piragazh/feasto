@@ -84,9 +84,15 @@ export default function KitchenDisplaySystem({ restaurant }) {
         } catch (e) { /* audio not available */ }
     }, []);
 
+    // The live feed carries every restaurant's order events, so this can run
+    // often: only re-render when the status would actually change.
+    const lastHeardRef = useRef(0);
     const markHeard = useCallback(() => {
+        const now = Date.now();
+        if (syncOkRef.current === true && now - lastHeardRef.current < 5000) return;
+        lastHeardRef.current = now;
         syncOkRef.current = true;
-        setSync({ ok: true, at: Date.now() });
+        setSync({ ok: true, at: now });
     }, []);
 
     const fetchOrders = useCallback(async () => {
@@ -157,7 +163,9 @@ export default function KitchenDisplaySystem({ restaurant }) {
                 // Delete events may carry no data - removing an id that is not on
                 // this board is harmless.
                 touchedRef.current.set(event.id, Date.now());
-                setOrders(prev => prev.filter(o => o.id !== event.id));
+                const next = ordersRef.current.filter(o => o.id !== event.id);
+                ordersRef.current = next;
+                setOrders(next);
                 return;
             }
             if (event.data?.restaurant_id !== restaurant.id) return;
