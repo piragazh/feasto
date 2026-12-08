@@ -301,6 +301,39 @@
       ],
       "default": "pending"
     },
+    "kitchen": {
+      "type": "object",
+      "description": "Where the KITCHEN is with this order, kept apart from status. status is the customer's and the driver's lifecycle (a delivery order must stay 'preparing' until a driver accepts it; a table order stays open until the bill is paid), so the kitchen display records its own progress here instead of pushing status to states it does not own. cycle is the newest items[].fired_at when the stage was set: when a waiter fires another course the cycle no longer matches and the ticket comes back to the board as new.",
+      "properties": {
+        "stage": {
+          "type": "string",
+          "enum": [
+            "started",
+            "ready",
+            "bumped"
+          ]
+        },
+        "cycle": {
+          "type": "string",
+          "description": "Newest items[].fired_at at the time, or empty for orders without courses."
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ready_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "bumped_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "bumped_by": {
+          "type": "string"
+        }
+      }
+    },
     "order_type": {
       "type": "string",
       "enum": [
