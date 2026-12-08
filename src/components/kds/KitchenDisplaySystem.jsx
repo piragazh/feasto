@@ -4,7 +4,7 @@ import {
     kitchenStage, kitchenAction, nextAction, undoFor, isScheduledLater, ticketStart,
     allDaySummary, itemsSignature, isHeldItem,
 } from '@/lib/kds-board';
-import { loadSettings, saveSettings, loadDoneLines, saveDoneLines } from '@/lib/kds-settings';
+import { loadSettings, saveSettings, loadDoneLines, saveDoneLines, normaliseSettings } from '@/lib/kds-settings';
 import { SOUNDS, unlock as unlockAudio, isLocked as audioIsLocked } from '@/lib/kds-sound';
 import { base44 } from '@/api/base44Client';
 import { toast } from 'sonner';
@@ -52,7 +52,7 @@ export default function KitchenDisplaySystem({ restaurant }) {
     const settingsRef = useRef(settings);
     useEffect(() => { settingsRef.current = settings; }, [settings]);
     useEffect(() => { setSettings(loadSettings(restaurant.id)); }, [restaurant.id]);
-    const changeSettings = (next) => { setSettings(next); saveSettings(restaurant.id, next); };
+    const changeSettings = (next) => { const s = normaliseSettings(next); setSettings(s); saveSettings(restaurant.id, s); };
 
     const play = useCallback((name) => { if (settingsRef.current.sound) SOUNDS[name]?.(); }, []);
 
