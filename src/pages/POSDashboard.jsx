@@ -36,6 +36,7 @@ import POSLabourReport from '@/components/pos/POSLabourReport.jsx';
 import POSThemeSettings from '@/components/pos/POSThemeSettings.jsx';
 import POSNewOrderAlert from '@/components/pos/POSNewOrderAlert.jsx';
 import { playItemAdded, playItemRemoved } from '@/lib/posSound';
+import { warmPosBackend } from '@/lib/posWarmup';
 import { toast } from 'sonner';
 import { MoneyProvider } from '@/lib/MoneyContext';
 import { formatMoney } from '@/lib/money';
@@ -245,6 +246,11 @@ export default function POSDashboard() {
     // UI (dialogs, popovers, toasts) mounts to document.body and would otherwise
     // miss the accent variables entirely - see applyPaletteToDocument.
     useEffect(() => applyPaletteToDocument(posPalette), [posPalette]);
+
+    // A sale has started: wake the order function now, so it is ready by the
+    // time the cashier takes payment (throttled - see posWarmup).
+    const saleStarted = cart.length > 0;
+    useEffect(() => { if (saleStarted) warmPosBackend(); }, [saleStarted]);
     // New POS design: mark the page itself while the POS is open, so dialogs
     // (item options, payment...) - rendered outside the POS root - get the new
     // font, tokens and contrast too. Removed when the switch goes off or the
