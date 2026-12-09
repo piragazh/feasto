@@ -555,7 +555,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
             {/* ── Floor Plan View ── */}
             {viewMode === 'floorplan' && (
                 <div
-                    className={`flex-1 ${t.panel} rounded-xl border relative overflow-auto`}
+                    className={`flex-1 ${t.panel} ${v2 ? 'rounded-2xl' : 'rounded-xl'} border relative overflow-auto`}
                     style={{
                         minHeight: '500px',
                         backgroundImage: `radial-gradient(circle, ${t.grid} 1px, transparent 1px)`,
@@ -600,7 +600,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                     <Settings className="h-4 w-4" />
                                 </Button>
 
-                                <p className={`${t.text} font-bold text-sm text-center leading-tight px-1`}>{table.table_number}</p>
+                                <p className={`${t.text} ${v2 ? 'text-lg font-extrabold' : 'font-bold text-sm'} text-center leading-tight px-1`}>{table.table_number}</p>
                                 {table.assigned_server && (
                                     <div className="flex items-center gap-0.5 text-indigo-300 text-[11px] mt-0.5">
                                         <Users className="h-3 w-3" /><span className="truncate max-w-[70px]">{table.assigned_server}</span>
@@ -623,7 +623,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
 
             {/* ── Grid View ── */}
             {viewMode === 'grid' && (
-                <div className={`flex-1 min-h-0 ${t.panel} rounded-xl border p-4 overflow-y-auto`}>
+                <div className={`flex-1 min-h-0 ${t.panel} ${v2 ? 'rounded-2xl' : 'rounded-xl'} border p-4 overflow-y-auto`}>
                     {tables.length === 0 && (
                         <div className={`h-full flex flex-col items-center justify-center ${t.textMuted} text-center px-6 py-16`}>
                             <Grid3x3 className="h-16 w-16 mb-3 opacity-20" />
@@ -640,7 +640,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                             return (
                                 <div
                                     key={table.id}
-                                    className={`aspect-square rounded-xl p-2 flex flex-col relative border-2 transition-all ${statusColor(table.status)} ${hasOrders ? 'cursor-pointer hover:opacity-90' : ''}`}
+                                    className={`aspect-square ${v2 ? 'rounded-2xl p-3 shadow-sm' : 'rounded-xl p-2'} flex flex-col relative border-2 transition-all ${statusColor(table.status)} ${hasOrders ? 'cursor-pointer hover:opacity-90' : ''}`}
                                     onClick={() => { if (hasOrders) { setViewingTable(table); setShowPayment(false); } }}
                                 >
                                     <div className={`absolute top-2 right-2 w-2.5 h-2.5 rounded-full ${statusBadgeColor(table.status)}`} />
@@ -654,7 +654,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                         <Settings className="h-3 w-3" />
                                     </Button>
                                     <div className="flex-1 flex flex-col items-center justify-center">
-                                        <p className={`${t.text} font-bold text-sm text-center leading-tight`}>{table.table_number}</p>
+                                        <p className={`${t.text} ${v2 ? 'text-2xl font-extrabold' : 'font-bold text-sm'} text-center leading-tight`}>{table.table_number}</p>
                                         {table.assigned_server && (
                                             <div className="flex items-center gap-0.5 text-indigo-400 text-[11px]">
                                                 <Users className="h-3 w-3" /><span className="truncate max-w-[60px]">{table.assigned_server}</span>
