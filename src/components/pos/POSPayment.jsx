@@ -466,36 +466,42 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
         }
     };
 
+    /**
+     * Complete a sale.
+     *
+     * HARDWARE FIRST. The receipt prints and (for cash) the drawer opens the
+     * moment the payment is confirmed, while the order saves alongside it. This
+     * used to wait for the server before printing anything, then print, then
+     * send the drawer as a second job - 2-4 seconds of a customer staring at a
+     * closed drawer on a quiet till, where the order function had gone to sleep.
+     *
+     * The trade-off, chosen deliberately: if the server REFUSES the sale (price
+     * changed, item now unavailable, discount over the limit) the receipt has
+     * already printed. The cashier gets a loud error that the sale was NOT saved.
+     * Connection problems are not refusals - those orders queue offline and sync.
+     *
+     * ONE notification per sale: the success screen when a printer is set up
+     * (it shows the change), otherwise a single toast. Parent screens must not
+     * add their own "payment completed" toast on top.
+     */
     const completePayment = async (finalPayments) => {
+        if (completingRef.current) return;
+        // Checked before anything prints: a phone order without contact details
+        // must not produce a receipt for a sale that cannot be saved.
+        if (blockedForPhoneDetails) {
+            playError();
+            toast.error(`Payment failed: Add the ${phoneOrderMissing.join(' and ')} before taking payment`);
+            return;
+        }
+        completingRef.current = true;
         setIsProcessing(true);
-        try {
-            const result = await createOrder(finalPayments);
-            const hasCash = finalPayments.find(p => p.method === 'cash');
-            const totalPaidNow = finalPayments.reduce((s, p) => s + p.amount, 0);
-            const changeNow = Math.max(0, totalPaidNow - amountDue);
 
-            if (result?.offline) {
-                playAlert();
-                toast.success(
-                    `Order saved offline. Will sync when connection restores.`,
-                    { icon: <WifiOff className="h-4 w-4 text-yellow-400" />, duration: 4000 }
-                );
-            } else if (hasCash && changeNow > 0.005) {
-                playSuccess();
-                toast.success(`Payment complete. Change: ${money(changeNow)}`);
-            } else {
-                playSuccess();
-                toast.success('Payment complete');
-            }
-            publishCustomerDisplay({
-                status: 'paid',
-                restaurantName,
-                country: restaurant?.country,
-                change: changeNow,
-            });
+        const hasCash = finalPayments.find(p => p.method === 'cash');
+        const totalPaidNow = finalPayments.reduce((s, p) => s + p.amount, 0);
+        const changeNow = Math.max(0, totalPaidNow - amountDue);
 
-                    // Reuse the same shape that createOrder builds — no duplication
-            const orderDataForPrint = {
+        // Same shape that createOrder builds
+        const orderDataForPrint = {
                 restaurant_id: restaurantId,
                 restaurant_name: restaurantName || 'POS Order',
                 items: cart.map(i => ({ menu_item_id: i.menu_item_id || i.id, name: i.name, price: i.price, quantity: i.quantity, customizations: i.customizations || {} })),
@@ -514,33 +520,62 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                     return [isPh && phoneDetails.notes ? phoneDetails.notes : null, isPh && phoneDetails.collectionTime && orderType === 'phone_collection' ? `Ready in: ${phoneDetails.collectionTime}` : null, splitNotes, changeNote].filter(Boolean).join(' | ') || undefined;
                 })(),
                 ...(() => { const isPh = orderType === 'phone_collection' || orderType === 'phone_delivery'; return { ...(isPh && phoneDetails.phone ? { phone: phoneDetails.phone } : {}), ...(!(isPh && phoneDetails.phone) && loyaltyPhone ? { phone: loyaltyPhone } : {}), ...(isPh && phoneDetails.name ? { guest_name: phoneDetails.name } : {}), ...(isPh && phoneDetails.address ? { delivery_address: phoneDetails.address } : {}), ...(isPh && (phoneDetails.marketing?.sms || phoneDetails.marketing?.whatsapp) ? { marketing_opt_in: { sms: !!phoneDetails.marketing.sms, whatsapp: !!phoneDetails.marketing.whatsapp, email: false, method: 'pos_verbal' } } : {}) }; })(),
-            };
+        };
 
-            await printReceiptAfterPayment(orderDataForPrint, finalPayments);
-            // Open cash drawer after the receipt prints (via QZ Tray if available)
-            if (hasCash) {
-                try { await openCashDrawer(restaurant); } catch (e) { console.warn('[POS] Cash drawer open failed:', e.message); }
+        // Receipt + drawer start NOW, in parallel with the save. Not awaited:
+        // it reports its own problems, and a slow printer must not hold the till.
+        printReceiptAfterPayment(orderDataForPrint, finalPayments, { openDrawer: !!hasCash });
+        publishCustomerDisplay({
+            status: 'paid',
+            restaurantName,
+            country: restaurant?.country,
+            change: changeNow,
+        });
+
+        try {
+            const result = await createOrder(finalPayments);
+            const showSuccessView = hasPrinterForChannel(restaurant, 'pos_order');
+
+            if (result?.offline) {
+                playAlert();
+                toast.success(
+                    `Order saved offline. Will sync when connection restores.`,
+                    { icon: <WifiOff className="h-4 w-4 text-yellow-400" />, duration: 4000 }
+                );
+            } else {
+                playSuccess();
+                // Table bills: the table screen confirms once it has marked the
+                // orders paid. With the success view, that view is the confirmation.
+                if (!showSuccessView && !skipOrderCreation) {
+                    toast.success(hasCash && changeNow > 0.005
+                        ? `Payment complete. Change: ${money(changeNow)}`
+                        : 'Payment complete');
+                }
             }
+
             // Store the completed order so the success view can offer a Reprint
-            // button — staff can retry printing in one tap if the auto-print failed.
-            // Include the cash fields so a Reprint reproduces the ORIGINAL receipt
-            // exactly, change line included - a reprint that silently drops the
-            // change is worse than no reprint when a customer is querying it.
+            // button. Include the cash fields so a Reprint reproduces the ORIGINAL
+            // receipt exactly, change line included.
             setCompletedOrder({
                 ...orderDataForPrint,
                 cash_tendered: hasCash ? finalPayments.filter(p => p.method === 'cash').reduce((s, p) => s + (p.amount || 0), 0) : 0,
                 change_due: hasCash ? changeNow : 0,
             });
-            // If no printer is configured, skip the success view and complete immediately
-            // (no reprint possible, so no point showing the button).
-            if (!hasPrinterForChannel(restaurant, 'pos_order')) {
+            // No printer set up on this channel: no reprint possible, so skip the
+            // success view and go straight to the next sale.
+            if (!showSuccessView) {
                 onPaymentComplete();
             }
         } catch (e) {
+            completingRef.current = false;   // let the cashier retry after fixing it
             playError();
-            // The server's reason ("Discount over your limit..."), not axios's
-            // "Request failed with status code 400".
-            toast.error('Payment failed: ' + staffErrorMessage(e, 'Unknown error'));
+            // The server's reason ("Price changed..."), not axios's
+            // "Request failed with status code 400". The receipt has already
+            // printed, so say plainly that this sale is NOT recorded.
+            toast.error(
+                `Sale NOT saved: ${staffErrorMessage(e, 'Unknown error')} The receipt has already printed${hasCash ? ' and the drawer opened' : ''}. Fix this, remove the payment and take it again — or hand the money back.`,
+                { duration: 15000 }
+            );
         } finally {
             setIsProcessing(false);
         }
@@ -549,6 +584,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
     // Add a payment entry
     const addPayment = (method, amount) => {
         if (amount <= 0) return;
+        if (completingRef.current) return;   // sale already completing - ignore a double tap
         const allPayments = [...payments, { method, amount }];
         setPayments(allPayments);
         setActiveMethod(null);
