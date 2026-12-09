@@ -6,6 +6,7 @@ import { Check, X, ChevronRight, ChevronLeft } from 'lucide-react';
 import OnScreenKeyboard from './OnScreenKeyboard';
 import { toast } from 'sonner';
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 /**
  * V2 — Stepped / Big-Button touch customization UI.
@@ -15,6 +16,7 @@ import { useMoney } from '@/lib/MoneyContext';
 export default function POSItemCustomizationV2({ item, open, onClose, onConfirm, posTheme = 'dark', initialCustomizations = null, initialSpecialInstructions = '', initialIsMeal = false, initialMealCustomizations = null, isEditing = false }) {
     const { money } = useMoney();
     const isDark = posTheme === 'dark';
+    const v2 = usePosV2();
 
     const [customizations, setCustomizations] = useState({});
     const [specialInstructions, setSpecialInstructions] = useState('');
@@ -207,53 +209,92 @@ export default function POSItemCustomizationV2({ item, open, onClose, onConfirm,
         });
     };
 
-    const bg = isDark ? 'bg-[#151720]' : 'bg-white';
-    const text = isDark ? 'text-white' : 'text-gray-900';
-    const subtext = isDark ? 'text-gray-400' : 'text-gray-500';
-    const divider = isDark ? 'border-white/[0.06]' : 'border-gray-200';
+    // New POS design: the till's tokens; a chosen option keeps its text colour
+    // and takes an accent border + tint (Square / Toast), instead of a solid
+    // fill that made the price and tick disappear into the accent.
+    const bg = v2 ? 'bg-pos-surface' : isDark ? 'bg-[#151720]' : 'bg-white';
+    const text = v2 ? 'text-pos-text' : isDark ? 'text-white' : 'text-gray-900';
+    const subtext = v2 ? 'text-pos-muted' : isDark ? 'text-gray-400' : 'text-gray-500';
+    const divider = v2 ? 'border-pos-line' : isDark ? 'border-white/[0.06]' : 'border-gray-200';
     const optionBase = `w-full text-left rounded-2xl border-2 transition-all active:scale-95 flex items-center justify-between px-5 py-4 min-h-[72px]`;
-    const optionUnselected = isDark ? 'bg-white/[0.04] border-white/[0.08] hover:border-accent-500/40' : 'bg-gray-50 border-gray-200 hover:border-accent-400';
-    const optionSelected = 'bg-accent-500 border-accent-500 text-white';
+    const optionUnselected = v2 ? 'bg-pos-surface border-pos-line hover:border-accent-500/60' : isDark ? 'bg-white/[0.04] border-white/[0.08] hover:border-accent-400' : 'bg-gray-50 border-gray-200 hover:border-accent-400';
+    const optionSelected = v2 ? 'bg-accent-500/15 border-accent-500 text-pos-text' : 'bg-accent-500 border-accent-500 text-white';
+    // Selected price / tick: white on the classic solid fill, accent on the v2 tint.
+    const selAccent = v2 ? 'text-accent-500' : 'text-white';
+    // Many choices (drinks, sauces) sit two to a row so they fit without scrolling.
+    const optionGrid = v2 && (currentStep?.options?.length || 0) > 4 ? 'grid grid-cols-2 gap-3 space-y-0' : '';
+    const navBtn = v2 ? 'bg-pos-ground hover:bg-pos-line text-pos-text border border-pos-line' : isDark ? 'bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10' : 'bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200';
+    // What has been picked for a group, for the v2 step chips.
+    const pickedFor = (s) => {
+        if (!s || s.type === 'instructions') return specialInstructions.trim() ? 'Note added' : '';
+        if (s.type === 'meal_upgrade') return isMeal ? 'Meal' : '';
+        const v = (s._isMealSub ? mealCustomizations : customizations)[s.name];
+        return Array.isArray(v) ? (v.length ? `${v.length} chosen` : '') : (v || '');
+    };
 
     if (!item?.customization_options?.length) return null;
 
     return (
         <Dialog open={open} onOpenChange={onClose}>
-            <DialogContent hideClose className={`${bg} border ${divider} p-0 flex flex-col max-w-lg w-full max-h-[90dvh]`}>
+            <DialogContent hideClose className={`${bg} border ${divider} p-0 flex flex-col ${v2 ? 'max-w-2xl pos-sheet' : 'max-w-lg'} w-full max-h-[90dvh]`}>
 
                 {/* Header */}
                 <div className={`flex items-center justify-between px-5 py-4 border-b ${divider} flex-shrink-0`}>
-                    <div>
-                        <p className={`font-bold text-lg ${text}`}>{item.name}</p>
-                        <p className="text-accent-400 font-bold text-xl mt-0.5">{money(currentPrice)}</p>
+                    <div className="min-w-0">
+                        <p className={`${v2 ? 'font-extrabold text-2xl tracking-tight' : 'font-bold text-lg'} ${text} truncate`}>{item.name}</p>
+                        <p className={`${v2 ? 'text-accent-500 font-extrabold text-2xl tabular-nums' : 'text-accent-400 font-bold text-xl'} mt-0.5`}>{money(currentPrice)}</p>
                     </div>
-                    <button onClick={onClose} className={`h-11 w-11 rounded-full flex items-center justify-center ${isDark ? 'bg-white/5 hover:bg-white/10 text-gray-300' : 'bg-gray-100 hover:bg-gray-200 text-gray-600'}`} aria-label="Close">
+                    <button onClick={onClose} className={`h-12 w-12 rounded-full flex-shrink-0 flex items-center justify-center ${v2 ? 'bg-pos-ground hover:bg-pos-line text-pos-text' : isDark ? 'bg-white/5 hover:bg-white/10 text-gray-300' : 'bg-gray-100 hover:bg-gray-200 text-gray-600'}`} aria-label="Close">
                         <X className="h-5 w-5" />
                     </button>
                 </div>
 
+                {/* Step chips (new design): every group by name, with what was
+                    picked - staff can jump straight back to one and see the
+                    whole build at a glance. */}
+                {v2 && (
+                    <div className="flex gap-2 px-5 pt-3 pb-1 overflow-x-auto flex-shrink-0" role="tablist" aria-label="Options">
+                        {steps.map((s, i) => {
+                            const picked = pickedFor(s);
+                            const on = i === step;
+                            return (
+                                <button key={i} role="tab" aria-selected={on} onClick={() => setStep(i)}
+                                    className={`h-12 px-3 rounded-xl border text-left flex-shrink-0 max-w-[180px] transition-colors ${
+                                        on ? 'border-accent-500 bg-accent-500/15' : picked ? 'border-pos-line bg-pos-ground' : 'border-pos-line bg-pos-surface'}`}>
+                                    <span className="block text-xs font-extrabold text-pos-muted truncate leading-tight">
+                                        {(s.name || 'Options').replace(/:$/, '')}{s.required ? ' *' : ''}
+                                    </span>
+                                    <span className={`block text-sm font-bold truncate leading-tight ${picked ? 'text-pos-text' : 'text-pos-muted'}`}>
+                                        {picked || (s.type === 'instructions' ? 'Optional' : 'Choose')}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                )}
+
                 {/* Step indicator */}
-                <div className={`flex items-center gap-1.5 px-5 pt-3 pb-1 flex-shrink-0`}>
+                {!v2 && <div className={`flex items-center gap-1.5 px-5 pt-3 pb-1 flex-shrink-0`}>
                     {steps.map((s, i) => (
                         <button key={i} onClick={() => setStep(i)}
                             className={`h-2 rounded-full transition-all ${i === step ? 'bg-accent-500 flex-1' : i < step ? 'bg-accent-300 w-4' : isDark ? 'bg-white/10 w-4' : 'bg-gray-200 w-4'}`}
                         />
                     ))}
-                </div>
+                </div>}
 
                 {/* Step title */}
                 <div className="px-5 pt-2 pb-1 flex-shrink-0">
                     <p className={`text-xs font-semibold uppercase tracking-wide ${subtext}`}>
                         Step {step + 1} of {steps.length}
                     </p>
-                    <p className={`font-bold text-xl ${text} flex items-center gap-2`}>
+                    <p className={`${v2 ? 'font-extrabold text-2xl' : 'font-bold text-xl'} ${text} flex items-center gap-2`}>
                         {currentStep?.name}
                         {currentStep?.required && <span className="text-red-500 text-sm">*</span>}
                     </p>
                 </div>
 
                 {/* Step content */}
-                <div className={`flex-1 min-h-0 overflow-y-auto px-5 py-3 space-y-3 ${showKeyboard ? 'pb-80' : ''}`}>
+                <div className={`flex-1 min-h-0 overflow-y-auto px-5 py-3 space-y-3 ${optionGrid} ${showKeyboard ? 'pb-80' : ''}`}>
 
                     {/* Meal upgrade */}
                     {currentStep?.type === 'meal_upgrade' && currentStep.options?.map(opt => {
@@ -266,8 +307,8 @@ export default function POSItemCustomizationV2({ item, open, onClose, onConfirm,
                             >
                                 <span className="font-semibold text-lg">{opt.label}</span>
                                 <div className="flex items-center gap-3">
-                                    {optPrice(opt) > 0 && <span className={`font-bold text-base ${isSelected ? 'text-white' : 'text-accent-400'}`}>+{money(optPrice(opt))}</span>}
-                                    {isSelected && <Check className="h-6 w-6" />}
+                                    {optPrice(opt) > 0 && <span className={`font-bold text-base ${isSelected ? selAccent : 'text-accent-400'}`}>+{money(optPrice(opt))}</span>}
+                                    {isSelected && <Check className={`h-6 w-6 ${v2 ? 'text-accent-500' : ''}`} />}
                                 </div>
                             </button>
                         );
@@ -285,8 +326,8 @@ export default function POSItemCustomizationV2({ item, open, onClose, onConfirm,
                             >
                                 <span className="font-semibold text-lg">{opt.label}</span>
                                 <div className="flex items-center gap-3">
-                                    {optPrice(opt) > 0 && <span className={`font-bold text-base ${selected ? 'text-white' : 'text-accent-400'}`}>+{money(optPrice(opt))}</span>}
-                                    {selected && <Check className="h-6 w-6" />}
+                                    {optPrice(opt) > 0 && <span className={`font-bold text-base ${selected ? selAccent : 'text-accent-400'}`}>+{money(optPrice(opt))}</span>}
+                                    {selected && <Check className={`h-6 w-6 ${v2 ? 'text-accent-500' : ''}`} />}
                                 </div>
                             </button>
                         );
@@ -303,9 +344,11 @@ export default function POSItemCustomizationV2({ item, open, onClose, onConfirm,
                             >
                                 <span className="font-semibold text-lg">{opt.label}</span>
                                 <div className="flex items-center gap-3">
-                                    {optPrice(opt) > 0 && <span className={`font-bold text-base ${selected ? 'text-white' : 'text-accent-400'}`}>+{money(optPrice(opt))}</span>}
-                                    <div className={`h-6 w-6 rounded-xl border-2 flex items-center justify-center flex-shrink-0 ${selected ? 'bg-white border-white' : isDark ? 'border-white/30' : 'border-gray-300'}`}>
-                                        {selected && <Check className="h-4 w-4 text-accent-500" />}
+                                    {optPrice(opt) > 0 && <span className={`font-bold text-base ${selected ? selAccent : 'text-accent-400'}`}>+{money(optPrice(opt))}</span>}
+                                    <div className={`h-7 w-7 rounded-xl border-2 flex items-center justify-center flex-shrink-0 ${
+                                        v2 ? (selected ? 'bg-accent-500 border-accent-500' : 'border-pos-line')
+                                           : (selected ? 'bg-white border-white' : isDark ? 'border-white/30' : 'border-gray-300')}`}>
+                                        {selected && <Check className={`h-4 w-4 ${v2 ? 'text-white' : 'text-accent-500'}`} />}
                                     </div>
                                 </div>
                             </button>
@@ -320,7 +363,7 @@ export default function POSItemCustomizationV2({ item, open, onClose, onConfirm,
                                 value={specialInstructions}
                                 onChange={(e) => setSpecialInstructions(e.target.value)}
                                 onFocus={() => setShowKeyboard(true)}
-                                className={`${isDark ? 'bg-white/5 border-white/10 text-white placeholder-gray-500' : 'bg-gray-50 border-gray-200 text-gray-900 placeholder-gray-400'} resize-none h-32 text-base rounded-xl`}
+                                className={`${v2 ? 'bg-pos-ground border-pos-line text-pos-text placeholder:text-pos-muted' : isDark ? 'bg-white/5 border-white/10 text-white placeholder-gray-500' : 'bg-gray-50 border-gray-200 text-gray-900 placeholder-gray-400'} resize-none h-32 text-base rounded-xl`}
                             />
                             <p className={`text-xs ${subtext}`}>Optional — tap Skip if no special requests</p>
                         </div>
@@ -330,21 +373,21 @@ export default function POSItemCustomizationV2({ item, open, onClose, onConfirm,
                 {/* Footer nav */}
                 <div className={`flex gap-3 p-4 border-t ${divider} flex-shrink-0`}>
                     {step > 0 ? (
-                        <Button onClick={() => setStep(s => s - 1)}
-                            className={`h-14 px-5 font-bold text-base rounded-2xl ${isDark ? 'bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10' : 'bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200'}`}
+                        <Button onClick={() => setStep(s => s - 1)} aria-label="Previous option"
+                            className={`h-14 px-5 font-bold text-base rounded-2xl ${navBtn}`}
                         >
-                            <ChevronLeft className="h-5 w-5" />
+                            <ChevronLeft className="h-5 w-5" />{v2 && 'Back'}
                         </Button>
                     ) : (
                         <Button onClick={onClose}
-                            className={`flex-1 h-14 font-bold text-base rounded-2xl ${isDark ? 'bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10' : 'bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200'}`}
+                            className={`flex-1 h-14 font-bold text-base rounded-2xl ${navBtn}`}
                         >
                             Cancel
                         </Button>
                     )}
 
                     <Button onClick={handleNext}
-                        className={`flex-[3] h-14 font-bold text-base rounded-2xl flex items-center justify-center gap-2 bg-accent-500 hover:bg-accent-400 text-white`}
+                        className={`flex-[3] h-14 ${v2 ? 'font-extrabold text-lg' : 'font-bold text-base'} rounded-2xl flex items-center justify-center gap-2 bg-accent-500 hover:bg-accent-400 text-white`}
                     >
                         {isLastStep ? (
                             <>
