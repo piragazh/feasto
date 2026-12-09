@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { base44 } from '@/api/base44Client';
 import { Button } from "@/components/ui/button";
-import { DollarSign, CreditCard, AlertCircle, Trash2, WifiOff, CheckCircle, XCircle, Loader2, Monitor, FileText, Tag, Printer } from 'lucide-react';
+import { DollarSign, CreditCard, AlertCircle, Trash2, WifiOff, CheckCircle, XCircle, Loader2, Monitor, FileText, Tag, Printer, ArrowLeft, Banknote, Keyboard } from 'lucide-react';
 import { toast } from 'sonner';
 import NumericKeypad from './NumericKeypad';
 import POSDiscountPanel from './POSDiscountPanel';
@@ -17,6 +17,8 @@ import { POS_RADIUS, POS_TEXT, POS_TOUCH, POS_FOCUS, POS_TRANSITION } from '@/li
 import { playSuccess, playError, playAlert } from '@/lib/posSound';
 import { staffErrorMessage } from '@/lib/function-errors';
 import { warmPosBackend, notePosBackendUsed } from '@/lib/posWarmup';
+import { usePosV2 } from '@/lib/PosDesignContext';
+import { PosButton, PosSegmented, PosSectionLabel, PosTotalRow } from './POSUIKit';
 import {
     AlertDialog, AlertDialogAction, AlertDialogCancel,
     AlertDialogContent, AlertDialogDescription,
@@ -38,6 +40,56 @@ import { hasCardPayments } from '@/lib/region';
  * button can produce a short payment.
  */
 const UK_NOTES = [5, 10, 20, 50];
+
+/**
+ * The payment screen in the new POS design - the same keys as the classic t,
+ * so every dialog below restyles with no change to what it does. Tokens follow
+ * light / dark by themselves. Colour keeps its meaning: accent = money and the
+ * action that ends the flow, amber = still owed, green = change to hand back.
+ */
+const T_PAY_V2 = {
+    panel:     'bg-pos-surface border-pos-line',
+    right:     'bg-pos-surface border-pos-line',
+    text:      'text-pos-text',
+    subtext:   'text-pos-muted',
+    divider:   'border-pos-line',
+    row:       'bg-pos-ground',
+    inactBtn:  'bg-pos-surface hover:bg-pos-ground text-pos-text border border-pos-line',
+    backBtn:   'bg-pos-ground hover:bg-pos-line text-pos-text',
+    cancelBtn: 'bg-pos-ground hover:bg-pos-line text-pos-text',
+    dialog:    'pos-sheet bg-pos-surface border-pos-line p-6 sm:max-w-lg',
+    dialogTxt: 'text-pos-text text-xl font-extrabold',
+    dialogDesc:'text-pos-muted text-base',
+    cancelDlg: 'pos-sheet-cta px-6 bg-pos-ground hover:bg-pos-line text-pos-text border-pos-line',
+    totalBox:  'bg-pos-ground border border-pos-line',
+    totalTxt:  'text-pos-muted',
+    totalAmt:  'text-pos-text',
+    owedBox:   'pos-tone-warning border border-amber-600/30',
+    owedTxt:   '',
+    owedAmt:   '',
+    changeBox: 'pos-tone-success border-2 border-green-600/40',
+    changeTxt: '',
+    changeAmt: '',
+    segTrack:  'bg-pos-ground border border-pos-line',
+    segActive: 'bg-pos-surface text-pos-text shadow-sm',
+    segIdle:   'text-pos-muted hover:text-pos-text',
+    cashBtn:   'bg-accent-500 hover:bg-accent-600 text-white',
+    cardBtn:   'bg-accent-500 hover:bg-accent-600 text-white',
+    cardBtn2:  'pos-tone-info border border-blue-600/30',
+    // Dialog primary actions: 56px, the size of the action that ends a flow.
+    cta:       'pos-sheet-cta px-6',
+};
+
+/** "Choose A Drink: Pepsi" style options, as one readable line under the item. */
+function customizationLine(c) {
+    if (!c || typeof c !== 'object') return '';
+    return Object.values(c).flat().filter(v => v !== null && v !== undefined && v !== '' && typeof v !== 'object').join(', ');
+}
+
+const ORDER_TYPE_LABEL = {
+    takeaway: 'Takeaway', collection: 'Collection', delivery: 'Delivery', dine_in: 'Dine in',
+    phone_collection: 'Phone · collection', phone_delivery: 'Phone · delivery',
+};
 
 export function quickCashOptions(owed) {
     if (!(owed > 0)) return UK_NOTES;
@@ -71,7 +123,10 @@ export function quickCashOptions(owed) {
 export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackToCart, restaurantId, restaurantName, orderType, posTheme = 'dark', discount: initialDiscount, onApplyDiscount, onRemoveDiscount, restaurant, skipOrderCreation = false, existingOrderIds = null, phoneDetails = {}, quickSale = false, terminal = null }) {
     const { money, prefix } = useMoney();
     const isDark = posTheme === 'dark';
-    const t = {
+    // New POS design (per-till switch, src/lib/posDesignV2.js): its own layout
+    // and tokens below. Classic is unchanged.
+    const v2 = usePosV2();
+    const tClassic = {
         panel:    isDark ? 'bg-[#151720] border-white/[0.06]' : 'bg-white border-gray-200',
         right:    isDark ? 'bg-[#151720] border-white/[0.06]' : 'bg-white border-gray-200',
         text:     isDark ? 'text-white' : 'text-gray-900',
@@ -112,7 +167,9 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
         // Primary actions use the accent so they follow the restaurant palette.
         cardBtn:  'bg-accent-500 hover:bg-accent-400 text-white',
         cardBtn2: isDark ? 'bg-blue-500/10 hover:bg-blue-500/20 text-blue-300 border border-blue-500/30' : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200',
+        cta:      '',
     };
+    const t = v2 ? T_PAY_V2 : tClassic;
     // Local discount state — initialised from prop (set in cart), can be changed on payment screen too
     const [discount, setDiscount] = useState(initialDiscount || null);
     const handleApplyDiscount = (d) => { setDiscount(d); if (onApplyDiscount) onApplyDiscount(d); };
