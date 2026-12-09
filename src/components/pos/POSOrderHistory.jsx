@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
-import { Search, ChevronDown, ChevronUp, Calendar, Filter, Printer, Loader2, History, ReceiptText, PoundSterling, TrendingUp } from 'lucide-react';
+import { Search, ChevronDown, ChevronUp, Calendar, Filter, Printer, Loader2, History, ReceiptText, Banknote, TrendingUp } from 'lucide-react';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { PosScreenHeader, PosSegmented, PosStat, PosBadge, PosEmpty } from './POSUIKit';
 import { toast } from 'sonner';
@@ -347,7 +347,7 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
                 </div>
                 <div className="grid grid-cols-3 gap-3 flex-shrink-0">
                     <PosStat icon={ReceiptText} label="Orders" value={filtered.length} />
-                    <PosStat icon={PoundSterling} tone="accent" label="Revenue" value={money(totalRevenue)} hint="Excludes cancelled and refunded" />
+                    <PosStat icon={Banknote} tone="accent" label="Revenue" value={money(totalRevenue)} hint="Excludes cancelled and refunded" />
                     <PosStat icon={TrendingUp} label="Average order" value={money(paidCount ? totalRevenue / paidCount : 0)} />
                 </div>
                 <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
