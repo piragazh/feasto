@@ -17,6 +17,9 @@ import {
     Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
+import { PosButton, PosSectionLabel } from './POSUIKit';
+import { Search } from 'lucide-react';
 
 const DISCOUNT_REASON_CODES = [
     { value: 'customer_complaint', label: 'Customer Complaint' },
@@ -36,6 +39,8 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
     const [confirmSave, setConfirmSave] = useState(false);
     const [pendingRemoveIdx, setPendingRemoveIdx] = useState(null);
     const [saving, setSaving] = useState(false);
+    const v2 = usePosV2();
+    const [addSearch, setAddSearch] = useState('');
 
     // Reset state when a different order is opened
     useEffect(() => {
@@ -130,9 +135,96 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
         }
     };
 
+    const orderLabel = order?.order_number || order?.id?.slice(0, 8);
+    const q = addSearch.trim().toLowerCase();
+    const addable = q ? menuItems.filter(m => String(m.name || '').toLowerCase().includes(q)) : menuItems;
+
     return (
         <>
             <Dialog open={open} onOpenChange={onClose}>
+                {v2 ? (
+                <DialogContent className="pos-sheet bg-pos-surface border-pos-line text-pos-text max-w-3xl p-0 gap-0 max-h-[92dvh] flex flex-col overflow-hidden">
+                    <DialogHeader className="px-6 pt-6 pb-4 border-b border-pos-line">
+                        <DialogTitle className="text-2xl font-extrabold">Edit order #{orderLabel}</DialogTitle>
+                        <p className="text-sm font-semibold text-pos-muted">Changes update the live order and the kitchen copy.</p>
+                    </DialogHeader>
+                    <div className="flex-1 min-h-0 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                        <section className="min-h-0 flex flex-col border-r border-pos-line">
+                            <div className="px-6 pt-4"><PosSectionLabel>On the ticket</PosSectionLabel></div>
+                            <ul className="flex-1 min-h-0 overflow-y-auto px-6 divide-y divide-pos-line">
+                                {items.length === 0 && <li className="py-6 text-base font-semibold text-pos-muted">No items left on this order.</li>}
+                                {items.map((item, idx) => (
+                                    <li key={idx} className="py-3 flex items-center gap-3">
+                                        <div className="flex-1 min-w-0">
+                                            <p className="text-base font-bold truncate">{item.name}</p>
+                                            <p className="text-sm font-semibold text-pos-muted tabular-nums">{money(item.price)} each</p>
+                                        </div>
+                                        <div className="flex items-center gap-1">
+                                            <button type="button" aria-label={`Fewer ${item.name}`} onClick={() => updateQuantity(idx, item.quantity - 1)}
+                                                className="pos-key w-12 h-12 rounded-xl border border-pos-line bg-pos-raised flex items-center justify-center"><Minus className="h-5 w-5" /></button>
+                                            <span className="w-10 text-center text-lg font-extrabold tabular-nums">{item.quantity}</span>
+                                            <button type="button" aria-label={`More ${item.name}`} onClick={() => updateQuantity(idx, item.quantity + 1)}
+                                                className="pos-key w-12 h-12 rounded-xl border border-pos-line bg-pos-raised flex items-center justify-center"><Plus className="h-5 w-5" /></button>
+                                            <button type="button" aria-label={`Remove ${item.name}`} onClick={() => removeItem(idx)}
+                                                className="w-12 h-12 rounded-xl flex items-center justify-center pos-tone-text-danger hover:bg-red-500/10"><Trash2 className="h-5 w-5" /></button>
+                                        </div>
+                                    </li>
+                                ))}
+                            </ul>
+                            <div className="px-6 py-4 border-t border-pos-line space-y-3">
+                                <div className="flex items-end gap-3">
+                                    <div className="flex-1">
+                                        <Label className="text-sm font-bold text-pos-muted">Discount ({symbol})</Label>
+                                        <Input type="number" inputMode="decimal" value={discount} min="0" step="0.01"
+                                            onChange={(e) => setDiscount(parseFloat(e.target.value) || 0)}
+                                            className="mt-1 bg-pos-ground border-pos-line text-pos-text tabular-nums" />
+                                    </div>
+                                    <div className="text-right">
+                                        <p className="text-sm font-semibold text-pos-muted tabular-nums">Subtotal {money(subtotal)}</p>
+                                        <p className="text-3xl font-extrabold tabular-nums">{money(total)}</p>
+                                    </div>
+                                </div>
+                                {discountChanged && (
+                                    <Select value={discountReasonCode} onValueChange={setDiscountReasonCode}>
+                                        <SelectTrigger className="h-12 bg-pos-ground border-pos-line text-pos-text text-base" aria-label="Discount reason">
+                                            <SelectValue placeholder="Reason for the discount (required)" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {DISCOUNT_REASON_CODES.map(rc => <SelectItem key={rc.value} value={rc.value} className="h-11 text-base">{rc.label}</SelectItem>)}
+                                        </SelectContent>
+                                    </Select>
+                                )}
+                            </div>
+                        </section>
+                        <section className="min-h-0 flex flex-col">
+                            <div className="px-6 pt-4">
+                                <PosSectionLabel>Add items</PosSectionLabel>
+                                <div className="relative">
+                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-pos-muted" aria-hidden="true" />
+                                    <Input value={addSearch} onChange={(e) => setAddSearch(e.target.value)} placeholder="Search the menu"
+                                        className="pl-10 bg-pos-ground border-pos-line text-pos-text" />
+                                </div>
+                            </div>
+                            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-3 grid grid-cols-2 gap-2 content-start">
+                                {addable.map(m => (
+                                    <button key={m.id} type="button" onClick={() => addItem(m)}
+                                        className="pos-key min-h-[64px] px-3 py-2 rounded-xl border border-pos-line bg-pos-raised text-left">
+                                        <span className="block text-sm font-bold leading-tight line-clamp-2">{m.name}</span>
+                                        <span className="block text-sm font-semibold text-pos-muted tabular-nums">{money(m.pos_price ?? m.price)}</span>
+                                    </button>
+                                ))}
+                                {addable.length === 0 && <p className="col-span-2 py-6 text-base font-semibold text-pos-muted">Nothing matches “{addSearch}”.</p>}
+                            </div>
+                        </section>
+                    </div>
+                    <div className="px-6 py-4 border-t border-pos-line grid grid-cols-2 gap-3">
+                        <PosButton variant="secondary" size="xl" onClick={onClose}>Cancel</PosButton>
+                        <PosButton variant="primary" size="xl" onClick={() => setConfirmSave(true)} disabled={!canSave}>
+                            {saving ? <Loader2 className="h-5 w-5 animate-spin" /> : 'Save changes'}
+                        </PosButton>
+                    </div>
+                </DialogContent>
+                ) : (
                 <DialogContent className="bg-gray-800 border-gray-700 max-w-2xl max-h-screen overflow-y-auto">
                     <DialogHeader>
                         <DialogTitle className="text-white text-lg">Edit Order #{order?.id.slice(0, 8)}</DialogTitle>
@@ -246,6 +338,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                         </Button>
                     </DialogFooter>
                 </DialogContent>
+                )}
             </Dialog>
 
             {/* Confirm save changes */}

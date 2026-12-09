@@ -820,11 +820,11 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                 </div>
 
                 <ul className="flex-1 min-h-0 overflow-y-auto px-5 divide-y divide-pos-line">
-                    {cart.map(item => {
+                    {cart.map((item, idx) => {
                         const unit = item.pos_price != null ? item.pos_price : item.price;
                         const mods = customizationLine(item.customizations);
                         return (
-                            <li key={item.id} className="flex items-start gap-3 py-3">
+                            <li key={item.id || `${item.menu_item_id || item.name}-${idx}`} className="flex items-start gap-3 py-3">
                                 <span className="min-w-[40px] h-10 px-2 rounded-xl bg-pos-ground text-pos-text text-base font-extrabold tabular-nums flex items-center justify-center flex-shrink-0">
                                     {item.quantity}
                                 </span>
