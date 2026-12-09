@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { usePosV2 } from '@/lib/PosDesignContext';
+import { PosButton, PosSectionLabel } from './POSUIKit';
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -10,6 +12,7 @@ import { Combine, StickyNote, Sparkles, X, UserPlus, Split } from 'lucide-react'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 export default function TableActionsDialog({ open, onClose, table, tables, onRefresh }) {
+    const v2 = usePosV2();
     const [notes, setNotes] = useState(table?.notes || '');
     const [selectedTableToMerge, setSelectedTableToMerge] = useState('');
     const [assignedServer, setAssignedServer] = useState(table?.assigned_server || '');
@@ -195,6 +198,88 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
         t.status !== 'needs_cleaning' &&
         !(t.merged_with || []).includes(table.id)
     );
+
+    // ── New POS design: one quiet sheet instead of eight differently coloured
+    // buttons. The table's status is a choice with the current one marked; the
+    // other actions are plain buttons; Clean & reset is the one accent action.
+    if (v2) {
+        const STATUSES = [
+            { value: 'available', label: 'Available', dot: 'bg-green-600' },
+            { value: 'occupied', label: 'Occupied', dot: 'bg-accent-500' },
+            { value: 'reserved', label: 'Reserved', dot: 'bg-blue-600' },
+            { value: 'needs_cleaning', label: 'Needs cleaning', dot: 'bg-amber-500' },
+        ];
+        const mergedNames = (table?.merged_with || []).map(id => tables.find(tbl => tbl.id === id)?.table_number).filter(Boolean).join(', ');
+        return (
+            <Dialog open={open} onOpenChange={onClose}>
+                <DialogContent className="pos-sheet bg-pos-surface border-pos-line text-pos-text max-w-lg p-6 max-h-[90dvh] overflow-y-auto">
+                    <DialogHeader>
+                        <DialogTitle className="text-2xl font-extrabold">{table?.table_number}</DialogTitle>
+                        <p className="text-sm font-semibold text-pos-muted">{table?.capacity ? `${table.capacity} seats · ` : ''}Table actions</p>
+                    </DialogHeader>
+                    <div className="space-y-5">
+                        <section>
+                            <PosSectionLabel>Status</PosSectionLabel>
+                            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Table status">
+                                {STATUSES.map(st => {
+                                    const on = table?.status === st.value;
+                                    return (
+                                        <button key={st.value} type="button" role="radio" aria-checked={on} disabled={loading}
+                                            onClick={() => handleChangeStatus(st.value)}
+                                            className={`h-14 px-4 rounded-xl border-2 flex items-center gap-3 text-base font-bold transition-colors disabled:opacity-50 ${
+                                                on ? 'border-accent-500 bg-accent-500/15' : 'border-pos-line bg-pos-surface hover:border-accent-500/60'}`}>
+                                            <span className={`w-3 h-3 rounded-full ${st.dot}`} aria-hidden="true" />{st.label}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </section>
+                        <section>
+                            <PosSectionLabel>Notes for staff</PosSectionLabel>
+                            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Special requests for this table…"
+                                className="min-h-20 bg-pos-ground border-pos-line text-pos-text" />
+                            <PosButton variant="secondary" size="lg" block icon={StickyNote} onClick={handleSaveNotes} disabled={loading} className="mt-2">Save notes</PosButton>
+                        </section>
+                        <section>
+                            <PosSectionLabel>Server</PosSectionLabel>
+                            <div className="flex gap-2">
+                                <Input value={assignedServer} onChange={(e) => setAssignedServer(e.target.value)} placeholder="Server name"
+                                    className="flex-1 bg-pos-ground border-pos-line text-pos-text" />
+                                <PosButton variant="secondary" size="lg" icon={UserPlus} onClick={handleAssignServer} disabled={loading}>Assign</PosButton>
+                            </div>
+                        </section>
+                        <section>
+                            <PosSectionLabel>Merge / split</PosSectionLabel>
+                            {(table?.merged_with || []).length > 0 ? (
+                                <>
+                                    <p className="text-sm font-semibold text-pos-muted mb-2">Merged with {mergedNames}</p>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <PosButton variant="secondary" size="lg" icon={X} onClick={handleUnmergeTables} disabled={loading}>Unmerge</PosButton>
+                                        <PosButton variant="secondary" size="lg" icon={Split} onClick={handleSplitTable} disabled={loading}>Split</PosButton>
+                                    </div>
+                                </>
+                            ) : (
+                                <div className="flex gap-2">
+                                    <Select value={selectedTableToMerge} onValueChange={setSelectedTableToMerge}>
+                                        <SelectTrigger className="flex-1 h-12 bg-pos-ground border-pos-line text-pos-text text-base">
+                                            <SelectValue placeholder="Merge with…" />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {availableTablesToMerge.map(t => (
+                                                <SelectItem key={t.id} value={t.id} className="h-11 text-base">{t.table_number} · {String(t.status || '').replace('_', ' ')}</SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                    <PosButton variant="secondary" size="lg" icon={Combine} onClick={handleMergeTables} disabled={loading || !selectedTableToMerge}>Merge</PosButton>
+                                </div>
+                            )}
+                        </section>
+                        <PosButton variant="primary" size="xl" block icon={Sparkles} onClick={handleCleanTable} disabled={loading}>Clean &amp; reset table</PosButton>
+                    </div>
+                </DialogContent>
+            </Dialog>
+        );
+    }
 
     return (
         <Dialog open={open} onOpenChange={onClose}>
