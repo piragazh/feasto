@@ -172,7 +172,7 @@ export default function POSStaffManager({ restaurantId, posTheme = 'dark', curre
         pill:    isDark ? 'bg-white/5 hover:bg-white/10 border-white/[0.08] text-gray-300' : 'bg-gray-100 hover:bg-gray-200 border-gray-200 text-gray-600',
         pillActive: 'bg-accent-500 text-white border-accent-500',
     };
-    const t = v2 ? { ...tClassic, bg: 'bg-pos-surface', panel: 'bg-pos-surface border-pos-line', card: 'bg-pos-surface border-pos-line', text: 'text-pos-text', textMuted: 'text-pos-muted', textSub: 'text-pos-muted', input: 'bg-pos-ground border-pos-line text-pos-text placeholder:text-pos-muted', pill: 'bg-pos-raised hover:bg-pos-line border-pos-line text-pos-text', pillActive: 'bg-accent-500 text-white border-accent-500' } : tClassic;
+    const t = v2 ? { ...tClassic, bg: 'bg-pos-ground', panel: 'bg-pos-surface border-pos-line', card: 'bg-pos-surface border-pos-line', text: 'text-pos-text', textMuted: 'text-pos-muted', textSub: 'text-pos-muted', input: 'bg-pos-ground border-pos-line text-pos-text placeholder:text-pos-muted', pill: 'bg-pos-raised hover:bg-pos-line border-pos-line text-pos-text', pillActive: 'bg-accent-500 text-white border-accent-500' } : tClassic;
 
     const [search, setSearch] = useState('');
     const [roleFilter, setRoleFilter] = useState('all');
