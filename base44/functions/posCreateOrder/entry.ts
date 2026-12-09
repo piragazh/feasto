@@ -225,12 +225,19 @@ async function restaurantForRegion(base44, restaurantId) {
 
 Deno.serve(async (req) => {
     try {
+        const orderData = await req.json().catch(() => ({}));
+
+        // Wake-up call from the till (src/lib/posWarmup.js), sent when a sale
+        // starts so the first real save after a quiet spell isn't slowed by a
+        // cold start. Answers before any auth or data access and returns nothing.
+        if (orderData?.warmup === true) {
+            return Response.json({ ok: true });
+        }
+
         const base44 = createClientFromRequest(req);
         const user = await base44.auth.me();
 
         if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
-
-        const orderData = await req.json();
 
         // Who is actually operating the till. Verified from the signed session
         // token; the request body's own staff fields are ignored entirely.
@@ -269,13 +276,29 @@ Deno.serve(async (req) => {
             }
         }
 
+        // The three reads this sale needs are independent, so they run together
+        // rather than one after another (they were ~a second of the till's wait).
+        // Nothing is written or returned until the tenant check below passes.
+        //
+        // Only the menu items actually in the cart are read, not the whole menu:
+        // faster, and a large menu can no longer push a cart item past the
+        // page limit and get a valid sale refused as "no longer on the menu".
+        const cartMenuIds = [...new Set(orderData.items
+            .map(i => String(i?.menu_item_id || ''))
+            .filter(id => id && !id.startsWith('custom-')))];
+        const [managers, restaurants, menuItems] = await Promise.all([
+            user.role !== 'admin'
+                ? base44.asServiceRole.entities.RestaurantManager.filter({ user_email: user.email, is_active: true })
+                : Promise.resolve(null),
+            base44.asServiceRole.entities.Restaurant.filter({ id: orderData.restaurant_id }),
+            cartMenuIds.length > 0
+                ? base44.asServiceRole.entities.MenuItem.filter({ restaurant_id: orderData.restaurant_id, id: { $in: cartMenuIds } })
+                : Promise.resolve([]),
+        ]);
+
         // TENANT CHECK
         if (user.role !== 'admin') {
-            const managers = await base44.asServiceRole.entities.RestaurantManager.filter({
-                user_email: user.email,
-                is_active: true
-            });
-            const hasAccess = managers.some(m => m.restaurant_ids?.includes(orderData.restaurant_id));
+            const hasAccess = (managers || []).some(m => m.restaurant_ids?.includes(orderData.restaurant_id));
             if (!hasAccess) {
                 console.error(`[SECURITY] ${user.email} attempted to create order for restaurant ${orderData.restaurant_id}`);
                 return Response.json({ error: 'Access denied to this restaurant' }, { status: 403 });
@@ -283,7 +306,6 @@ Deno.serve(async (req) => {
         }
 
         // Verify restaurant
-        const restaurants = await base44.asServiceRole.entities.Restaurant.filter({ id: orderData.restaurant_id });
         if (!restaurants || restaurants.length === 0) {
             return Response.json({ error: 'Restaurant not found' }, { status: 404 });
         }
@@ -317,10 +339,7 @@ Deno.serve(async (req) => {
         // and getting that wrong would reprice legitimate orders - so it is a
         // separate, deliberate step rather than something rushed in here.
         const now = new Date();
-        const menuItems = await base44.asServiceRole.entities.MenuItem.filter({
-            restaurant_id: orderData.restaurant_id,
-        });
-        const menuById = new Map(menuItems.map(m => [m.id, m]));
+        const menuById = new Map((menuItems || []).map(m => [m.id, m]));
 
         const verifiedItems = [];
         for (const item of orderData.items) {
