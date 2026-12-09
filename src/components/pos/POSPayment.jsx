@@ -741,14 +741,329 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
 
     if (cart.length === 0) {
         return (
-            <div className={`flex items-center justify-center h-64 ${t.panel} rounded-2xl border`}>
-                <p className={`${t.subtext} text-lg`}>No items to pay for</p>
+            <div className={`flex flex-col items-center justify-center h-64 ${t.panel} rounded-2xl border`}>
+                {v2 && <Banknote className="h-10 w-10 text-pos-muted mb-3" aria-hidden="true" />}
+                <p className={`${t.subtext} text-lg ${v2 ? 'font-bold' : ''}`}>No items to pay for</p>
             </div>
         );
     }
 
+    // Print the bill before payment (the "Print Receipt" button), same as classic.
+    const handlePrintBill = async () => {
+        const orderData = {
+            id: Date.now().toString(),
+            created_date: new Date().toISOString(),
+            items: cart,
+            subtotal: cartSubtotal,
+            delivery_fee: 0,
+            discount: manualDiscountAmount + couponDiscountAmount,
+            total: effectiveTotal,
+            payment_method: payments.length === 1 ? payments[0].method : 'cash',
+            order_type: orderType || 'takeaway',
+            notes: payments.length > 1 ? payments.map(p => `${p.method}: ${money(p.amount)}`).join(', ') : undefined,
+        };
+        try {
+            const result = await printWithCentralizedConfig(orderData, restaurant, 'pos_order');
+            if (result.printed.length > 0) toast.success(`Printed via ${result.printed.map(p => p.name).join(', ')}`);
+            else toast.error(result.failed[0]?.error || 'No printer available');
+        } catch (e) {
+            toast.error('Print failed: ' + e.message);
+        }
+    };
+
+    const itemCount = cart.reduce((n, i) => n + (Number(i.quantity) || 0), 0);
+    const changeOwed = Math.max(0, totalPaid - amountDue);
+    const startExactCash = () => {
+        const pence = Math.round(remaining * 100);
+        setRawValue(pence > 0 ? String(pence) : '');
+        setActiveMethod('cash');
+        setShowCashConfirm(true);
+    };
+    const startFullCard = () => {
+        setRawValue(String(Math.round(remaining * 100)));
+        setActiveMethod('card');
+        setShowCardConfirm(true);
+    };
+
+    /**
+     * New POS design layout (Square / Toast standard).
+     *   Left  - the ticket: every line with its options, adjustments, totals.
+     *   Right - taking the money: the amount due as the largest figure on the
+     *           screen, the tender, then big cash tiles or the card action, with
+     *           the action that ends the sale at the bottom, in thumb reach.
+     * Same state, same handlers, same dialogs as classic - only the layout.
+     */
+    const v2Body = v2 && (
+        <>
+            {/* LEFT: the ticket */}
+            <section aria-label="Order" className="min-h-0 flex flex-col rounded-2xl bg-pos-surface border border-pos-line shadow-sm overflow-hidden">
+                <div className="flex items-center gap-3 px-5 py-3 border-b border-pos-line flex-shrink-0">
+                    {onBackToCart && (
+                        <PosButton variant="soft" size="lg" icon={ArrowLeft} onClick={onBackToCart} aria-label="Back to the order">
+                            Edit
+                        </PosButton>
+                    )}
+                    <div className="min-w-0">
+                        <h2 className="text-xl font-extrabold text-pos-text leading-tight">Current sale</h2>
+                        <p className="text-sm font-semibold text-pos-muted truncate">
+                            {itemCount} {itemCount === 1 ? 'item' : 'items'}{ORDER_TYPE_LABEL[orderType] ? ` · ${ORDER_TYPE_LABEL[orderType]}` : ''}
+                        </p>
+                    </div>
+                    {hasPrinterForChannel(restaurant, 'pos_order') && (
+                        <PosButton variant="secondary" size="lg" icon={FileText} onClick={handlePrintBill} className="ml-auto">
+                            Print bill
+                        </PosButton>
+                    )}
+                </div>
+
+                <ul className="flex-1 min-h-0 overflow-y-auto px-5 divide-y divide-pos-line">
+                    {cart.map(item => {
+                        const unit = item.pos_price != null ? item.pos_price : item.price;
+                        const mods = customizationLine(item.customizations);
+                        return (
+                            <li key={item.id} className="flex items-start gap-3 py-3">
+                                <span className="min-w-[40px] h-10 px-2 rounded-xl bg-pos-ground text-pos-text text-base font-extrabold tabular-nums flex items-center justify-center flex-shrink-0">
+                                    {item.quantity}
+                                </span>
+                                <div className="flex-1 min-w-0 pt-1.5">
+                                    <p className="text-base font-bold text-pos-text leading-snug">{item.name}</p>
+                                    {mods && <p className="text-sm font-medium text-pos-muted leading-snug mt-0.5">{mods}</p>}
+                                </div>
+                                <span className="pt-1.5 text-base font-extrabold tabular-nums text-pos-text">{money(unit * item.quantity)}</span>
+                            </li>
+                        );
+                    })}
+                </ul>
+
+                <div className="px-5 py-4 border-t border-pos-line bg-pos-raised space-y-3 flex-shrink-0">
+                    <div className="grid grid-cols-2 gap-2">
+                        <POSDiscountPanel
+                            cartSubtotal={cartSubtotal}
+                            discount={discount}
+                            onApply={handleApplyDiscount}
+                            onRemove={handleRemoveDiscount}
+                            restaurantId={restaurantId}
+                            t={t}
+                            isDark={isDark}
+                            couponActive={!!coupon}
+                            isOffline={isOffline}
+                        />
+                        {coupon ? (
+                            <div className="pos-tone-success flex items-center justify-between gap-2 h-11 px-3 rounded-xl">
+                                <span className="flex items-center gap-2 min-w-0 text-sm font-extrabold truncate">
+                                    <Tag className="h-4 w-4 flex-shrink-0" aria-hidden="true" />{coupon.coupon_code} −{money(coupon.discount_amount)}
+                                </span>
+                                <button onClick={handleRemoveCoupon} className="h-11 w-11 -mr-3 flex items-center justify-center rounded-xl" aria-label="Remove coupon">
+                                    <XCircle className="h-5 w-5" />
+                                </button>
+                            </div>
+                        ) : (
+                            <button
+                                onClick={() => setCouponDialogOpen(true)}
+                                disabled={!!discount || isOffline}
+                                title={discount ? 'Remove the manual discount to add a coupon' : isOffline ? 'Coupons are unavailable offline' : undefined}
+                                className="h-11 rounded-xl border border-pos-line bg-pos-surface hover:bg-pos-ground text-pos-text text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                                <Tag className="h-4 w-4" aria-hidden="true" />Coupon
+                            </button>
+                        )}
+                    </div>
+                    {loyaltyEnabled && !skipOrderCreation && (
+                        <POSLoyaltyPanel
+                            restaurantId={restaurantId}
+                            cartSubtotal={cartSubtotal}
+                            cartItems={cart}
+                            isDark={isDark}
+                            customer={loyaltyCustomer}
+                            onCustomerChange={setLoyaltyCustomer}
+                            onRewardApplied={handleApplyCoupon}
+                            couponActive={!!coupon}
+                            discountActive={!!discount}
+                            isOffline={isOffline}
+                        />
+                    )}
+                    <div className="space-y-1.5 pt-1">
+                        {(manualDiscountAmount > 0 || couponDiscountAmount > 0) && (
+                            <>
+                                <PosTotalRow label="Subtotal" value={money(cartSubtotal)} />
+                                {manualDiscountAmount > 0 && <PosTotalRow label="Discount" value={`−${money(manualDiscountAmount)}`} tone="success" />}
+                                {couponDiscountAmount > 0 && <PosTotalRow label="Coupon" value={`−${money(couponDiscountAmount)}`} tone="success" />}
+                            </>
+                        )}
+                        {tipAmount > 0 && <PosTotalRow label="Tip" value={money(tipAmount)} />}
+                        <PosTotalRow label="Total" value={money(effectiveTotal)} strong className="pt-1" />
+                    </div>
+                </div>
+            </section>
+
+            {/* RIGHT: taking the money */}
+            <section aria-label="Payment" className="min-h-0 flex flex-col rounded-2xl bg-pos-surface border border-pos-line shadow-sm p-5 overflow-y-auto">
+                {/* Amount due - the figure the whole screen is about */}
+                <div className="flex items-end justify-between gap-4 flex-wrap">
+                    <div className="min-w-0">
+                        <p className="text-sm font-extrabold uppercase tracking-wider text-pos-muted">
+                            {remaining > 0 ? (payments.length > 0 ? 'Still to pay' : 'Amount due') : 'Paid in full'}
+                        </p>
+                        <p className={`text-6xl font-extrabold tabular-nums tracking-tight leading-none mt-1.5 ${remaining > 0 && payments.length > 0 ? 'pos-tone-text-warning' : 'text-pos-text'}`}>
+                            {money(remaining > 0 ? remaining : amountDue)}
+                        </p>
+                        {tipAmount > 0 && <p className="mt-2 text-sm font-semibold text-pos-muted">Includes {money(tipAmount)} tip</p>}
+                    </div>
+                    {payments.length > 0 && remaining <= 0 && changeOwed > 0.005 && (
+                        <div className="pos-tone-success rounded-2xl px-5 py-3 text-right">
+                            <p className="text-xs font-extrabold uppercase tracking-wider">Change due</p>
+                            <p className="text-4xl font-extrabold tabular-nums leading-tight">{money(changeOwed)}</p>
+                        </div>
+                    )}
+                </div>
+
+                {/* Tenders already taken (split payments) */}
+                {payments.length > 0 && (
+                    <div className="mt-4 flex flex-wrap gap-2">
+                        {payments.map((p, i) => (
+                            <span key={i} className="inline-flex items-center gap-2 h-11 pl-3 pr-1 rounded-xl bg-pos-ground border border-pos-line text-sm font-bold text-pos-text">
+                                {p.method === 'card' ? <CreditCard className="h-4 w-4 text-pos-muted" /> : <Banknote className="h-4 w-4 text-pos-muted" />}
+                                <span className="capitalize">{p.method}</span>
+                                <span className="tabular-nums">{money(p.amount)}</span>
+                                <button onClick={() => removePayment(i)} disabled={isProcessing} className="h-9 w-9 rounded-lg flex items-center justify-center text-red-600 hover:bg-red-600/10 disabled:opacity-40" aria-label={`Remove ${p.method} payment of ${money(p.amount)}`}>
+                                    <Trash2 className="h-4 w-4" />
+                                </button>
+                            </span>
+                        ))}
+                    </div>
+                )}
+
+                {blockedForPhoneDetails && (
+                    <div className="mt-4 p-4 rounded-2xl pos-tone-warning">
+                        <p className="text-base font-extrabold">Customer details required</p>
+                        <p className="text-sm font-medium mt-0.5">
+                            Add the {phoneOrderMissing.join(' and ')} before taking payment — tap <strong>Phone Order</strong> at the top of the POS.
+                        </p>
+                    </div>
+                )}
+
+                {/* Choosing how to pay */}
+                {!activeMethod && (
+                    <>
+                        {tipsEnabled && (
+                            <div className="mt-5">
+                                <PosSectionLabel right={tipAmount > 0 && <span className="text-sm font-bold tabular-nums text-pos-text">+{money(tipAmount)}</span>}>Tip</PosSectionLabel>
+                                <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label="Tip amount">
+                                    {TIP_PRESETS.map(pct => {
+                                        const value = tipFromPercent(effectiveTotal, pct);
+                                        const selected = Math.abs(tipAmount - value) < 0.005;
+                                        return (
+                                            <button key={pct} type="button" role="radio" aria-checked={selected}
+                                                disabled={payments.length > 0} onClick={() => setTipAmount(value)}
+                                                className={`h-14 rounded-xl text-base font-extrabold transition-colors disabled:opacity-40 border ${
+                                                    selected ? 'bg-accent-500 text-white border-transparent' : 'bg-pos-surface hover:bg-pos-ground text-pos-text border-pos-line'}`}>
+                                                {pct === 0 ? 'No tip' : `${pct}%`}
+                                                {pct > 0 && <span className="block text-xs font-semibold opacity-80 tabular-nums">{money(value)}</span>}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
+
+                        <PosSegmented
+                            className="mt-5 w-full"
+                            size="xl"
+                            ariaLabel="Payment method"
+                            value={tenderType}
+                            onChange={setTenderType}
+                            options={[
+                                { value: 'cash', label: 'Cash', icon: Banknote, grow: true },
+                                { value: 'card', label: 'Card', icon: CreditCard, grow: true },
+                            ]}
+                        />
+
+                        {tenderType === 'cash' && (
+                            <>
+                                <PosSectionLabel className="mt-5">Cash received</PosSectionLabel>
+                                <div className="grid grid-cols-4 gap-3">
+                                    {quickCash.map(amt => (
+                                        <button key={amt} type="button" disabled={blockedForPhoneDetails} onClick={() => handleQuickCash(amt)}
+                                            className="h-20 rounded-2xl bg-pos-ground hover:bg-pos-line border border-pos-line text-3xl font-extrabold tabular-nums tracking-tight text-pos-text transition-colors active:scale-[0.98] disabled:opacity-40">
+                                            {prefix}{amt}
+                                        </button>
+                                    ))}
+                                </div>
+                                <div className="mt-auto pt-5 grid grid-cols-2 gap-3">
+                                    <PosButton variant="secondary" size="hero" icon={Keyboard} disabled={blockedForPhoneDetails} onClick={() => setActiveMethod('cash')}>
+                                        Other amount
+                                    </PosButton>
+                                    <PosButton variant="primary" size="hero" icon={Banknote} disabled={blockedForPhoneDetails || remaining <= 0} onClick={startExactCash}>
+                                        Exact {money(remaining)}
+                                    </PosButton>
+                                </div>
+                            </>
+                        )}
+
+                        {tenderType === 'card' && (
+                            <>
+                                <div className="mt-5 flex-1 min-h-[160px] flex flex-col items-center justify-center text-center rounded-2xl bg-pos-ground border-2 border-dashed border-pos-line p-6">
+                                    <CreditCard className="h-12 w-12 text-pos-muted" aria-hidden="true" />
+                                    <p className="mt-3 text-lg font-extrabold text-pos-text">
+                                        {hasConfiguredTerminal ? `Sends to ${cardTerminal.reader_label || cardTerminal.reader_id}` : 'Take the card on the card machine'}
+                                    </p>
+                                    <p className="mt-1 text-sm font-medium text-pos-muted max-w-sm">
+                                        {hasConfiguredTerminal ? 'The customer taps or inserts their card on the reader.' : 'Then confirm here to record the payment.'}
+                                    </p>
+                                </div>
+                                <div className="pt-5 grid grid-cols-2 gap-3">
+                                    <PosButton variant="secondary" size="hero" icon={Keyboard} disabled={blockedForPhoneDetails} onClick={() => { setRawValue(''); setActiveMethod('card'); }}>
+                                        Part amount
+                                    </PosButton>
+                                    <PosButton variant="primary" size="hero" icon={CreditCard} disabled={blockedForPhoneDetails || remaining <= 0} onClick={startFullCard}>
+                                        Charge {money(remaining)}
+                                    </PosButton>
+                                </div>
+                            </>
+                        )}
+                    </>
+                )}
+
+                {/* Cash: any amount on the keypad */}
+                {activeMethod === 'cash' && (
+                    <div className="mt-5 flex flex-col gap-3">
+                        <PosSectionLabel className="mb-0">Cash received — enter the amount</PosSectionLabel>
+                        <div className="grid grid-cols-4 gap-2">
+                            {quickCash.map(amt => (
+                                <button key={amt} type="button" onClick={() => setRawValue(String(amt * 100))}
+                                    className={`h-14 rounded-xl text-xl font-extrabold tabular-nums border transition-colors ${
+                                        numericInput === amt ? 'bg-accent-500 text-white border-transparent' : 'bg-pos-surface hover:bg-pos-ground text-pos-text border-pos-line'}`}>
+                                    {prefix}{amt}
+                                </button>
+                            ))}
+                        </div>
+                        <NumericKeypad rawValue={rawValue} onRawChange={setRawValue} onComplete={handleCashConfirm} isDark={isDark} />
+                        <PosButton variant="soft" size="xl" block onClick={() => { setActiveMethod(null); setRawValue(''); }}>Cancel</PosButton>
+                    </div>
+                )}
+
+                {/* Card: full or part amount */}
+                {activeMethod === 'card' && (
+                    <div className="mt-5 flex flex-col gap-3">
+                        <div className="grid grid-cols-2 gap-3">
+                            <PosButton variant="primary" size="hero" onClick={() => { setRawValue(String(Math.round(remaining * 100))); setShowCardConfirm(true); }}>
+                                Full {money(remaining)}
+                            </PosButton>
+                            <PosButton variant="secondary" size="hero" disabled={numericInput <= 0} onClick={() => setShowCardConfirm(true)}>
+                                {numericInput > 0 ? `Charge ${money(numericInput)}` : 'Enter amount below'}
+                            </PosButton>
+                        </div>
+                        <NumericKeypad rawValue={rawValue} onRawChange={setRawValue} onComplete={() => setShowCardConfirm(true)} isDark={isDark} />
+                        <PosButton variant="soft" size="xl" block onClick={() => { setActiveMethod(null); setRawValue(''); }}>Cancel</PosButton>
+                    </div>
+                )}
+            </section>
+        </>
+    );
+
     return (
-        <div className={`grid grid-cols-2 gap-4 h-full ${t.bg}`}>
+        <div className={v2 ? 'grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-4 h-full min-h-0' : `grid grid-cols-2 gap-4 h-full ${t.bg}`}>
+            {v2 ? v2Body : (<>
             {/* LEFT: Summary */}
             <div className={`${t.panel} ${POS_RADIUS.panel} border p-4 flex flex-col`}>
                 <div className="flex justify-between items-center mb-3">
@@ -1077,6 +1392,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                     </div>
                 )}
             </div>
+            </>)}
 
             {/* Cash confirm dialog */}
             <AlertDialog open={showCashConfirm} onOpenChange={setShowCashConfirm}>
