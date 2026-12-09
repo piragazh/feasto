@@ -836,7 +836,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                 </ul>
 
                 <div className="px-5 py-4 border-t border-pos-line bg-pos-raised space-y-3 flex-shrink-0">
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-2">
                         <POSDiscountPanel
                             cartSubtotal={cartSubtotal}
                             discount={discount}
@@ -1402,18 +1402,31 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                             <AlertCircle className="h-5 w-5 text-green-500" />
                             Confirm Cash Payment
                         </AlertDialogTitle>
-                        <AlertDialogDescription className={t.dialogDesc}>
+                        <AlertDialogDescription className={t.dialogDesc} asChild={v2}>
+                            {v2 ? (
+                                <div className="grid grid-cols-2 gap-3 pt-2">
+                                    <div className="rounded-2xl bg-pos-ground p-4">
+                                        <p className="text-xs font-extrabold uppercase tracking-wider text-pos-muted">Cash received</p>
+                                        <p className="text-3xl font-extrabold tabular-nums text-pos-text mt-1">{money(numericInput)}</p>
+                                    </div>
+                                    <div className={`rounded-2xl p-4 ${numericInput > remaining + 0.001 ? 'pos-tone-success' : 'bg-pos-ground'}`}>
+                                        <p className={`text-xs font-extrabold uppercase tracking-wider ${numericInput > remaining + 0.001 ? '' : 'text-pos-muted'}`}>Change due</p>
+                                        <p className={`text-3xl font-extrabold tabular-nums mt-1 ${numericInput > remaining + 0.001 ? '' : 'text-pos-text'}`}>{money(Math.max(0, numericInput - remaining))}</p>
+                                    </div>
+                                </div>
+                            ) : (<>
                             Process cash payment of {money(numericInput)}?
                             {numericInput > remaining + 0.001 && (
                                 <span className="block mt-1 font-semibold text-accent-400">
                                     Change due: {money((numericInput - remaining))}
                                 </span>
                             )}
+                            </>)}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel className={t.cancelDlg}>Go Back</AlertDialogCancel>
-                        <AlertDialogAction onClick={() => { setShowCashConfirm(false); addPayment('cash', numericInput); }} className="bg-green-600 hover:bg-green-700 text-white">
+                        <AlertDialogAction onClick={() => { setShowCashConfirm(false); addPayment('cash', numericInput); }} className={`bg-green-600 hover:bg-green-700 text-white ${t.cta}`}>
                             Process {money(numericInput)}
                         </AlertDialogAction>
                     </AlertDialogFooter>
@@ -1434,7 +1447,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                         <AlertDialogCancel className={t.cancelDlg}>Go Back</AlertDialogCancel>
-                        <AlertDialogAction onClick={() => { setShowCashUnderConfirm(false); addPayment('cash', numericInput); }} className="bg-accent-500 hover:bg-accent-600 text-white">
+                        <AlertDialogAction onClick={() => { setShowCashUnderConfirm(false); addPayment('cash', numericInput); }} className={`bg-accent-500 hover:bg-accent-600 text-white ${t.cta}`}>
                             Accept Partial
                         </AlertDialogAction>
                     </AlertDialogFooter>
