@@ -1480,7 +1480,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                             a distinct "card machine is working" state, not a
                             primary action. */}
                         <AlertDialogAction onClick={processCard} disabled={isProcessing}
-                            className="bg-accent-500 hover:bg-accent-400 text-white">
+                            className={`bg-accent-500 hover:bg-accent-400 text-white ${t.cta}`}>
                             {hasConfiguredTerminal ? `Send ${money((numericInput > 0 ? numericInput : remaining))} to Terminal` : (isProcessing ? 'Processing...' : 'Confirm')}
                         </AlertDialogAction>
                     </AlertDialogFooter>
@@ -1536,7 +1536,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
 
             {/* Terminal success screen */}
             <AlertDialog open={terminalStep === 'success'}>
-                <AlertDialogContent className={`${isDark ? 'bg-[#151720] border-green-500/30' : 'bg-white border-green-200'} border`}>
+                <AlertDialogContent className={v2 ? `${t.dialog} border` : `${isDark ? 'bg-[#151720] border-green-500/30' : 'bg-white border-green-200'} border`}>
                     <AlertDialogHeader>
                         <AlertDialogTitle className={`${t.dialogTxt} flex items-center gap-2`}>
                             <CheckCircle className="h-6 w-6 text-green-500" />
@@ -1572,7 +1572,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
 
             {/* Terminal failed screen */}
             <AlertDialog open={terminalStep === 'failed'}>
-                <AlertDialogContent className={`${isDark ? 'bg-[#151720] border-red-500/30' : 'bg-white border-red-200'} border`}>
+                <AlertDialogContent className={v2 ? `${t.dialog} border` : `${isDark ? 'bg-[#151720] border-red-500/30' : 'bg-white border-red-200'} border`}>
                     <AlertDialogHeader>
                         <AlertDialogTitle className={`${t.dialogTxt} flex items-center gap-2`}>
                             <XCircle className="h-6 w-6 text-red-500" />
@@ -1591,15 +1591,45 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                         <Button onClick={() => { setTerminalStep(null); setActiveMethod(null); }} variant="outline" className={`flex-1 ${t.cancelDlg}`}>
                             Back to Methods
                         </Button>
-                        <Button onClick={handleTerminalRetry} className="flex-1 bg-accent-500 hover:bg-accent-600 text-white">
+                        <Button onClick={handleTerminalRetry} className={`flex-1 bg-accent-500 hover:bg-accent-600 text-white ${t.cta}`}>
                             Retry
                         </Button>
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
 
+            {/* Payment success view — new design: the change to hand back is the
+                largest thing on the screen, then Reprint / New sale at 56px. */}
+            {completedOrder && v2 && (
+                <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-6" role="dialog" aria-modal="true" aria-labelledby="pos-paid-title">
+                    <div className="pos-sheet border border-pos-line bg-pos-surface w-full max-w-md p-8 text-center shadow-2xl">
+                        <div className="w-20 h-20 rounded-full pos-tone-success flex items-center justify-center mx-auto">
+                            <CheckCircle className="h-11 w-11" aria-hidden="true" />
+                        </div>
+                        <h3 id="pos-paid-title" className="mt-4 text-2xl font-extrabold text-pos-text">Payment complete</h3>
+                        <p className="mt-1 text-base font-semibold text-pos-muted">
+                            {money(effectiveTotal)} · <span className="capitalize">{completedOrder.payment_method || 'paid'}</span>
+                        </p>
+                        {completedOrder.change_due > 0.005 && (
+                            <div className="mt-6 rounded-2xl pos-tone-success py-5 px-4">
+                                <p className="text-sm font-extrabold uppercase tracking-wider">Give change</p>
+                                <p className="text-6xl font-extrabold tabular-nums tracking-tight leading-none mt-2">{money(completedOrder.change_due)}</p>
+                            </div>
+                        )}
+                        <div className="mt-6 grid grid-cols-2 gap-3">
+                            <PosButton variant="secondary" size="xl" icon={reprinting ? Loader2 : Printer} disabled={reprinting} onClick={handleReprintReceipt}>
+                                Reprint
+                            </PosButton>
+                            <PosButton variant="primary" size="xl" autoFocus onClick={() => { setCompletedOrder(null); onPaymentComplete(); }}>
+                                New sale
+                            </PosButton>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* Payment success view — Reprint Receipt + New Order */}
-            {completedOrder && (
+            {completedOrder && !v2 && (
                 <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
                     <div className={`${t.dialog} border rounded-2xl p-8 max-w-sm w-full text-center shadow-2xl`}>
                         <div className="w-16 h-16 rounded-full bg-green-500/15 border-2 border-green-500/30 flex items-center justify-center mx-auto mb-4">
