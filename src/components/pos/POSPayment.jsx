@@ -573,7 +573,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
             // "Request failed with status code 400". The receipt has already
             // printed, so say plainly that this sale is NOT recorded.
             toast.error(
-                `Sale NOT saved: ${staffErrorMessage(e, 'Unknown error')} The receipt has already printed${hasCash ? ' and the drawer opened' : ''}. Fix this, remove the payment and take it again — or hand the money back.`,
+                `Sale NOT saved: ${String(staffErrorMessage(e, 'Unknown error')).trim().replace(/([^.!?])$/, '$1.')} The receipt has already printed${hasCash ? ' and the drawer opened' : ''}. Fix this, remove the payment and take it again — or hand the money back.`,
                 { duration: 15000 }
             );
         } finally {
@@ -1220,9 +1220,17 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                             <CheckCircle className="h-9 w-9 text-green-500" />
                         </div>
                         <h3 className={`${t.text} text-xl font-bold mb-1`}>Payment Complete</h3>
-                        <p className={`${t.subtext} text-sm mb-6`}>
+                        <p className={`${t.subtext} text-sm ${completedOrder.change_due > 0.005 ? 'mb-3' : 'mb-6'}`}>
                             {money(effectiveTotal)} — {completedOrder.payment_method || 'paid'}
                         </p>
+                        {/* This view is the sale's only confirmation (no toast as well),
+                            so it must carry the one figure the cashier needs. */}
+                        {completedOrder.change_due > 0.005 && (
+                            <div className={`${t.changeBox} px-4 py-3 rounded-xl flex items-baseline justify-between gap-3 mb-6`}>
+                                <p className={`${t.changeTxt} text-xs font-semibold uppercase tracking-wide`}>Change due</p>
+                                <p className={`${t.changeAmt} ${POS_TEXT.moneyLarge}`}>{money(completedOrder.change_due)}</p>
+                            </div>
+                        )}
                         <div className="flex flex-col gap-2">
                             <Button
                                 onClick={handleReprintReceipt}
