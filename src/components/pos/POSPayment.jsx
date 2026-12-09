@@ -120,7 +120,7 @@ export function quickCashOptions(owed) {
     return [...new Set(opts)].filter(v => v > owed).sort((a, b) => a - b).slice(0, 4);
 }
 
-export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackToCart, restaurantId, restaurantName, orderType, posTheme = 'dark', discount: initialDiscount, onApplyDiscount, onRemoveDiscount, restaurant, skipOrderCreation = false, existingOrderIds = null, phoneDetails = {}, quickSale = false, terminal = null }) {
+export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackToCart, restaurantId, restaurantName, orderType, posTheme = 'dark', discount: initialDiscount, onApplyDiscount, onRemoveDiscount, restaurant, skipOrderCreation = false, existingOrderIds = null, phoneDetails = {}, quickSale = false, terminal = null, ticketTitle = null, ticketActions = null }) {
     const { money, prefix } = useMoney();
     const isDark = posTheme === 'dark';
     // New POS design (per-till switch, src/lib/posDesignV2.js): its own layout
@@ -804,16 +804,19 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                         </PosButton>
                     )}
                     <div className="min-w-0">
-                        <h2 className="text-xl font-extrabold text-pos-text leading-tight">Current sale</h2>
+                        <h2 className="text-xl font-extrabold text-pos-text leading-tight truncate">{ticketTitle || 'Current sale'}</h2>
                         <p className="text-sm font-semibold text-pos-muted truncate">
                             {itemCount} {itemCount === 1 ? 'item' : 'items'}{ORDER_TYPE_LABEL[orderType] ? ` · ${ORDER_TYPE_LABEL[orderType]}` : ''}
                         </p>
                     </div>
-                    {hasPrinterForChannel(restaurant, 'pos_order') && (
-                        <PosButton variant="secondary" size="lg" icon={FileText} onClick={handlePrintBill} className="ml-auto">
-                            Print bill
-                        </PosButton>
-                    )}
+                    <div className="ml-auto flex items-center gap-2 flex-shrink-0">
+                        {ticketActions}
+                        {hasPrinterForChannel(restaurant, 'pos_order') && (
+                            <PosButton variant="secondary" size="lg" icon={FileText} onClick={handlePrintBill}>
+                                Print bill
+                            </PosButton>
+                        )}
+                    </div>
                 </div>
 
                 <ul className="flex-1 min-h-0 overflow-y-auto px-5 divide-y divide-pos-line">
@@ -862,7 +865,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                                 onClick={() => setCouponDialogOpen(true)}
                                 disabled={!!discount || isOffline}
                                 title={discount ? 'Remove the manual discount to add a coupon' : isOffline ? 'Coupons are unavailable offline' : undefined}
-                                className="h-11 rounded-xl border border-pos-line bg-pos-surface hover:bg-pos-ground text-pos-text text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                                className="w-full h-11 rounded-xl border border-pos-line bg-pos-surface hover:bg-pos-ground text-pos-text text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                                 <Tag className="h-4 w-4" aria-hidden="true" />Coupon
                             </button>
@@ -904,7 +907,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                         <p className="text-sm font-extrabold uppercase tracking-wider text-pos-muted">
                             {remaining > 0 ? (payments.length > 0 ? 'Still to pay' : 'Amount due') : 'Paid in full'}
                         </p>
-                        <p className={`text-6xl font-extrabold tabular-nums tracking-tight leading-none mt-1.5 ${remaining > 0 && payments.length > 0 ? 'pos-tone-text-warning' : 'text-pos-text'}`}>
+                        <p className={`${activeMethod ? 'text-5xl' : 'text-6xl'} font-extrabold tabular-nums tracking-tight leading-none mt-1.5 ${remaining > 0 && payments.length > 0 ? 'pos-tone-text-warning' : 'text-pos-text'}`}>
                             {money(remaining > 0 ? remaining : amountDue)}
                         </p>
                         {tipAmount > 0 && <p className="mt-2 text-sm font-semibold text-pos-muted">Includes {money(tipAmount)} tip</p>}
@@ -1026,17 +1029,9 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
 
                 {/* Cash: any amount on the keypad */}
                 {activeMethod === 'cash' && (
-                    <div className="mt-5 flex flex-col gap-3">
-                        <PosSectionLabel className="mb-0">Cash received — enter the amount</PosSectionLabel>
-                        <div className="grid grid-cols-4 gap-2">
-                            {quickCash.map(amt => (
-                                <button key={amt} type="button" onClick={() => setRawValue(String(amt * 100))}
-                                    className={`h-14 rounded-xl text-xl font-extrabold tabular-nums border transition-colors ${
-                                        numericInput === amt ? 'bg-accent-500 text-white border-transparent' : 'bg-pos-surface hover:bg-pos-ground text-pos-text border-pos-line'}`}>
-                                    {prefix}{amt}
-                                </button>
-                            ))}
-                        </div>
+                    <div className="mt-4 flex flex-col gap-3">
+                        {/* The note tiles are one screen back; here the keypad
+                            gets the room, so the whole flow fits a 768px-high tablet. */}
                         <NumericKeypad rawValue={rawValue} onRawChange={setRawValue} onComplete={handleCashConfirm} isDark={isDark} />
                         <PosButton variant="soft" size="xl" block onClick={() => { setActiveMethod(null); setRawValue(''); }}>Cancel</PosButton>
                     </div>
@@ -1044,7 +1039,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
 
                 {/* Card: full or part amount */}
                 {activeMethod === 'card' && (
-                    <div className="mt-5 flex flex-col gap-3">
+                    <div className="mt-4 flex flex-col gap-3">
                         <div className="grid grid-cols-2 gap-3">
                             <PosButton variant="primary" size="hero" onClick={() => { setRawValue(String(Math.round(remaining * 100))); setShowCardConfirm(true); }}>
                                 Full {money(remaining)}
