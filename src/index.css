@@ -464,8 +464,8 @@
    text at least 4.5:1 on it in both modes. */
 [data-pos-v2] .pos-tone-neutral { background-color: rgb(var(--pos-ground)); color: rgb(var(--pos-text)); }
 [data-pos-v2] .pos-tone-accent  { background-color: rgb(var(--pos-accent-500, 249 115 22) / 0.15); }
-[data-pos-v2="light"] .pos-tone-accent  { color: rgb(var(--pos-accent-800, 154 52 18)); }
-[data-pos-v2="dark"] .pos-tone-accent   { color: rgb(var(--pos-accent-300, 253 186 116)); }
+[data-pos-v2="light"] .pos-tone-accent, [data-pos-v2="light"] .pos-tone-text-accent { color: rgb(var(--pos-accent-800, 154 52 18)); }
+[data-pos-v2="dark"] .pos-tone-accent, [data-pos-v2="dark"] .pos-tone-text-accent   { color: rgb(var(--pos-accent-300, 253 186 116)); }
 [data-pos-v2] .pos-tone-success { background-color: rgb(22 163 74 / 0.15); }
 [data-pos-v2] .pos-tone-warning { background-color: rgb(217 119 6 / 0.16); }
 [data-pos-v2] .pos-tone-danger  { background-color: rgb(220 38 38 / 0.14); }
