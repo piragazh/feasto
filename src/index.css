@@ -459,7 +459,7 @@
 [data-pos-v2="dark"] .text-gray-900, [data-pos-v2="dark"] .text-black { color: rgb(var(--pos-text)); }
 [data-pos-v2] .text-muted-foreground { color: rgb(var(--pos-muted)); }
 [data-pos-v2] .bg-popover { border-color: rgb(var(--pos-line)); }
-[data-pos-v2] [data-placeholder] { color: rgb(var(--pos-muted)); }
+[data-pos-v2] [data-placeholder], [data-pos-v2] [data-placeholder] > span { color: rgb(var(--pos-muted)) !important; }
 [data-pos-v2="dark"] .text-gray-600, [data-pos-v2="dark"] .text-gray-500 { color: rgb(var(--pos-muted)); }
 [data-pos-v2="dark"] .bg-gray-200, [data-pos-v2="dark"] .bg-gray-300 { background-color: rgb(var(--pos-line)); }
 
