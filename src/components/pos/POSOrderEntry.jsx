@@ -648,10 +648,12 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         if (!viewingTable) {
             return (
                 <div className={`flex flex-col h-full min-h-0 ${t.bg}`}>
-                    <div className="flex items-center justify-between mb-4">
+                    {/* New design: the payment screen carries its own title and
+                        Edit button, so no second header row here. */}
+                    {!newDesign && <div className="flex items-center justify-between mb-4">
                         <h2 className={`${t.text} font-bold text-xl`}>Payment</h2>
                         <button onClick={() => setShowPayment(false)} className={`px-4 py-2 ${t.payBack} border text-sm font-semibold rounded-xl transition-colors`}>← Back</button>
-                    </div>
+                    </div>}
                     <POSPayment cart={optimisticCart} cartTotal={cartTotal} quickSale={quickSaleMode} onPaymentComplete={() => { /* POSPayment shows the sale's one confirmation - no second toast here */ setShowPayment(false); setQuickSaleMode(false); onClearCart(); }} onBackToCart={() => { setShowPayment(false); setQuickSaleMode(false); }} restaurantId={restaurantId} restaurantName={restaurant?.name} orderType={orderType} posTheme={posTheme} discount={discount} onApplyDiscount={onApplyDiscount} onRemoveDiscount={onRemoveDiscount} restaurant={restaurant} phoneDetails={phoneDetails} terminal={terminal} />
                 </div>
             );
@@ -662,7 +664,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         const total = ordersForTable.reduce((s, o) => s + o.total, 0);
         return (
             <div className={`flex flex-col h-full min-h-0 ${t.bg}`}>
-                <div className="flex items-center justify-between mb-4">
+                {!newDesign && <div className="flex items-center justify-between mb-4">
                     <div>
                         <h2 className={`${t.text} font-bold text-xl`}>{viewingTable.table_number}</h2>
                         <p className={`${t.textSub} text-xs`}>Payment · {money(total)}</p>
@@ -673,8 +675,15 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                         </button>
                         <button onClick={() => { setShowPayment(false); setViewMode('tables'); }} className={`px-4 py-2 ${t.payBack} border text-sm font-semibold rounded-xl transition-colors`}>← Back</button>
                     </div>
-                </div>
-                <POSPayment cart={ordersForTable.flatMap(o => o.items)} cartTotal={total} onPaymentComplete={handlePaymentComplete} onBackToCart={() => { setShowPayment(false); setViewMode('tables'); }} posTheme={posTheme} restaurant={restaurant} restaurantId={restaurantId} restaurantName={restaurant?.name} skipOrderCreation={true} existingOrderIds={ordersForTable.map(o => o.id)} />
+                </div>}
+                <POSPayment
+                    ticketTitle={viewingTable.table_number}
+                    ticketActions={newDesign && (
+                        <button onClick={() => setSplitBillOpen(true)} className="h-12 px-4 rounded-xl border border-pos-line bg-pos-surface hover:bg-pos-ground text-pos-text text-sm font-extrabold flex items-center gap-2">
+                            <Scissors className="h-5 w-5" aria-hidden="true" /> Split bill
+                        </button>
+                    )}
+                    cart={ordersForTable.flatMap(o => o.items)} cartTotal={total} onPaymentComplete={handlePaymentComplete} onBackToCart={() => { setShowPayment(false); setViewMode('tables'); }} posTheme={posTheme} restaurant={restaurant} restaurantId={restaurantId} restaurantName={restaurant?.name} skipOrderCreation={true} existingOrderIds={ordersForTable.map(o => o.id)} />
                 {splitBillOpen && <SplitBillDialog open={splitBillOpen} onClose={() => setSplitBillOpen(false)} orders={ordersForTable} table={viewingTable} onSplitCalculated={() => {
                     setSplitBillOpen(false);
                     // Deliberately does NOT complete the payment - the split is a
