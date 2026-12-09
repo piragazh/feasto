@@ -479,6 +479,13 @@
 [data-pos-v2="dark"] .pos-tone-danger,   [data-pos-v2="dark"] .pos-tone-text-danger   { color: #fca5a5; }
 [data-pos-v2="dark"] .pos-tone-info,     [data-pos-v2="dark"] .pos-tone-text-info     { color: #93c5fd; }
 
+/* Touch: the shared Button's size="sm" drops to 32px from the md breakpoint
+   up (md:h-8 md:min-h-0) - exactly the tablet and till widths - so Reports,
+   End of Day and Settings carried rows of 32px buttons. Inside the new design
+   every button is at least 44px tall. Checkboxes, radios and switches keep
+   their own size. */
+[data-pos-v2] button:not([role="switch"]):not([role="checkbox"]):not([role="radio"]):not(.badge):not([data-small-touch-target]) { min-height: 44px; }
+
 /* Type: nothing on the till below 12px, and the small label size steps up to
    13px - read at arm's length on a counter, Tailwind's 12px text-xs is the
    single biggest reason a screen looks like an office app, not a terminal. */
