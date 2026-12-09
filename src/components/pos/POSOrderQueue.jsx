@@ -4,7 +4,12 @@ import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Edit2, Split, Percent, Ban, Globe, Store, Monitor, QrCode, Truck, UtensilsCrossed, Bike, Phone, Printer, Loader2 } from 'lucide-react';
+import { Edit2, Split, Percent, Ban, Globe, Store, Monitor, QrCode, Truck, UtensilsCrossed, Bike, Phone, Printer, Loader2, ReceiptText, Search, MoreHorizontal, X } from 'lucide-react';
+import {
+    DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { usePosV2 } from '@/lib/PosDesignContext';
+import { PosScreenHeader, PosBadge, PosEmpty } from './POSUIKit';
 import { toast } from 'sonner';
 import OrderSearch from './OrderSearch';
 import OrderEditDialog from './OrderEditDialog';
@@ -118,6 +123,10 @@ function SourceBadge({ order }) {
         refetchInterval: 5000,
     });
 
+    // New POS design (per-till switch). Search filters as you type.
+    const v2 = usePosV2();
+    const [query, setQuery] = useState('');
+
     const statusGroups = {
         // Unpaid kiosk orders are NOT pending kitchen work - they wait in their own
         // lane above until paid, so they never look like something to cook.
@@ -228,11 +237,16 @@ function SourceBadge({ order }) {
         }
     };
 
-    const handleSearch = (query) => {
-        const results = orders.filter(order => 
-            order.id.toLowerCase().includes(query.toLowerCase()) ||
-            order.notes?.toLowerCase().includes(query.toLowerCase())
-        );
+    // Matches what the search box promises: order number, customer name and
+    // phone as well as the id and notes (it used to search only id and notes).
+    const matchesSearch = (order, q) => {
+        const s = String(q || '').trim().toLowerCase();
+        if (!s) return true;
+        return [order.id, order.order_number, order.notes, order.guest_name, order.customer_name, order.phone, order.customer_phone, order.table_number]
+            .some(v => v !== null && v !== undefined && String(v).toLowerCase().includes(s));
+    };
+    const handleSearch = (q) => {
+        const results = orders.filter(order => matchesSearch(order, q));
         setSearchResults(results.length > 0 ? results : []);
     };
 
@@ -291,6 +305,194 @@ function SourceBadge({ order }) {
     };
 
     const displayOrders = searchResults !== null ? { search: searchResults } : statusGroups;
+
+    // ── New POS design ────────────────────────────────────────────────────────────────
+    // A service board (Toast standard): five stage columns, each ticket shows
+    // who it is for, how long it has waited, what to make, and ONE next-step
+    // action. Edit / Split / Discount / Void move to a menu so the board isn't
+    // a wall of coloured buttons. Same handlers and permission checks as classic.
+    if (v2) {
+        const STAGES = [
+            { key: 'pending', label: 'New', tone: 'danger', dot: 'bg-red-600' },
+            { key: 'confirmed', label: 'Accepted', tone: 'warning', dot: 'bg-amber-500' },
+            { key: 'preparing', label: 'Preparing', tone: 'info', dot: 'bg-blue-600' },
+            { key: 'ready', label: 'Ready', tone: 'success', dot: 'bg-green-600' },
+            { key: 'out_for_delivery', label: 'Out for delivery', tone: 'accent', dot: 'bg-accent-500' },
+        ];
+        const TYPE_LABEL = { collection: 'Collection', takeaway: 'Takeaway', delivery: 'Delivery', dine_in: 'Dine in', phone: 'Phone' };
+        const stageOf = (o) => (o.status === 'ready_for_collection' ? 'ready' : o.status);
+        const searching = query.trim().length > 0;
+        const results = searching ? orders.filter(o => matchesSearch(o, query)) : [];
+        const activeCount = Object.values(statusGroups).reduce((n, g) => n + g.length, 0);
+
+        const nextAction = (order, stage) => {
+            if (stage === 'pending') return { label: order.order_source === 'pos' ? 'Accept' : 'Accept & print', to: 'confirmed', cls: 'bg-yellow-600 hover:bg-yellow-700' };
+            if (stage === 'confirmed') return { label: 'Start preparing', to: 'preparing', cls: 'bg-blue-600 hover:bg-blue-700' };
+            if (stage === 'preparing') return order.order_type === 'delivery'
+                ? { label: 'Send out', to: 'out_for_delivery', cls: 'bg-green-600 hover:bg-green-700' }
+                : { label: 'Mark ready', to: 'ready_for_collection', cls: 'bg-green-600 hover:bg-green-700' };
+            if (stage === 'ready' || stage === 'out_for_delivery') return order.order_type === 'delivery'
+                ? { label: 'Delivered', to: 'delivered', cls: 'bg-emerald-600 hover:bg-emerald-700' }
+                : { label: 'Collected', to: 'collected', cls: 'bg-emerald-600 hover:bg-emerald-700' };
+            return null;
+        };
+
+        const ticket = (order) => {
+            const stage = stageOf(order);
+            const mins = Math.max(0, Math.floor((Date.now() - new Date(order.created_date).getTime()) / 60000));
+            const waitTone = isFinished(order) ? 'neutral' : mins >= 25 ? 'danger' : mins >= 15 ? 'warning' : 'neutral';
+            const who = order.guest_name || order.customer_name || (order.table_number ? `Table ${order.table_number}` : null);
+            const action = !isFinished(order) && nextAction(order, stage);
+            const num = order.order_number ? `#${order.order_number}` : `#${order.id.slice(0, 6)}`;
+            return (
+                <article key={order.id} aria-label={`Order ${num}`} className="rounded-2xl bg-pos-surface border border-pos-line shadow-sm">
+                    <header className="flex items-start gap-2 px-3 pt-3">
+                        <SourceBadge order={order} />
+                        <div className="min-w-0 flex-1">
+                            <p className="text-lg font-extrabold text-pos-text leading-tight truncate">{num}</p>
+                            <p className="text-sm font-semibold text-pos-muted truncate">
+                                {who || TYPE_LABEL[order.order_type] || 'Order'}
+                            </p>
+                        </div>
+                        <PosBadge tone={waitTone}>{mins < 1 ? 'Now' : `${mins} min`}</PosBadge>
+                    </header>
+                    <ul className="px-3 pt-2 pb-1 space-y-1">
+                        {(order.items || []).map((item, idx) => (
+                            <li key={idx} className="flex gap-2 text-sm leading-snug">
+                                <span className="font-extrabold tabular-nums text-pos-text flex-shrink-0">{item.quantity}×</span>
+                                <span className="font-semibold text-pos-text min-w-0 break-words">{item.name}</span>
+                            </li>
+                        ))}
+                    </ul>
+                    <div className="px-3 pb-2 flex items-baseline justify-between gap-2">
+                        <span className="text-xs font-bold text-pos-muted truncate">{TYPE_LABEL[order.order_type] || ''}{order.payment_status === 'pending_payment' ? ' · Unpaid' : ''}</span>
+                        <span className="text-base font-extrabold tabular-nums text-pos-text">{formatMoney(order.total, restaurant)}</span>
+                    </div>
+                    <div className="px-2"><UberPushWarning order={order} isDark={isDark} onRetried={refetch} /></div>
+                    <footer className="p-2 pt-1 flex gap-2">
+                        {action && (
+                            <button type="button" onClick={() => updateOrderStatus(order.id, action.to)}
+                                className={`pos-action flex-1 min-w-0 px-3 text-white rounded-xl transition-colors truncate ${action.cls}`}>
+                                {action.label}
+                            </button>
+                        )}
+                        <button type="button" onClick={() => printOrder(order)} disabled={printingId === order.id}
+                            className={`h-12 ${action ? 'w-12' : 'flex-1 gap-2 px-3'} rounded-xl bg-pos-ground hover:bg-pos-line text-pos-text flex items-center justify-center font-bold text-sm disabled:opacity-40`}
+                            aria-label="Print ticket" title="Print this order's ticket">
+                            {printingId === order.id ? <Loader2 className="h-5 w-5 animate-spin" /> : <Printer className="h-5 w-5" />}
+                            {!action && 'Print'}
+                        </button>
+                        {!isFinished(order) && (
+                            <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                    <button type="button" aria-label="More actions" className="h-12 w-12 rounded-xl bg-pos-ground hover:bg-pos-line text-pos-text flex items-center justify-center">
+                                        <MoreHorizontal className="h-5 w-5" />
+                                    </button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end" className="w-56">
+                                    <DropdownMenuItem className="h-12 text-base font-semibold" onSelect={() => guard(PERMISSIONS.ORDER_EDIT, () => setEditingOrder(order), {
+                                        label: 'edit an order', orderId: order.id, context: `Edit order ${order.order_number || order.id.slice(-6)}`,
+                                    })}><Edit2 className="h-5 w-5 mr-3" />Edit items</DropdownMenuItem>
+                                    <DropdownMenuItem className="h-12 text-base font-semibold" onSelect={() => setSplittingOrder(order)}>
+                                        <Split className="h-5 w-5 mr-3" />Split bill
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem className="h-12 text-base font-semibold" onSelect={() => guard(PERMISSIONS.DISCOUNT_APPLY, () => setApplyingPromo(order), {
+                                        label: 'apply a discount', orderId: order.id, amount: order.total, context: `Discount on order ${order.order_number || order.id.slice(-6)}`,
+                                    })}><Percent className="h-5 w-5 mr-3" />Discount / coupon</DropdownMenuItem>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem className="h-12 text-base font-semibold text-red-700 focus:text-red-700" onSelect={() => guard(PERMISSIONS.ORDER_VOID, (ovr) => setVoidingOrder({ ...order, __override: ovr }), {
+                                        label: 'void an order', orderId: order.id, amount: order.total,
+                                        context: `Void order ${order.order_number || order.id.slice(-6)} - ${formatMoney(Number(order.total || 0), restaurant)}`,
+                                    })}><Ban className="h-5 w-5 mr-3" />Void order</DropdownMenuItem>
+                                </DropdownMenuContent>
+                            </DropdownMenu>
+                        )}
+                    </footer>
+                </article>
+            );
+        };
+
+        return (
+            <div className="flex flex-col h-full min-h-0 gap-4">
+                <PosScreenHeader
+                    icon={ReceiptText}
+                    title="Orders"
+                    subtitle={isLoading && orders.length === 0 ? 'Loading orders…' : `${activeCount} active · updates every few seconds`}
+                    actions={(
+                        <label className="relative block w-[min(360px,40vw)]">
+                            <span className="sr-only">Search orders</span>
+                            <Search className="h-5 w-5 text-pos-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+                            <input type="search" value={query} onChange={e => setQuery(e.target.value)}
+                                placeholder="Order number, name or phone"
+                                className="w-full h-12 pl-10 pr-11 rounded-xl bg-pos-surface border border-pos-line text-base font-semibold text-pos-text placeholder:text-pos-muted outline-none focus:border-accent-500" />
+                            {query && (
+                                <button type="button" onClick={() => setQuery('')} aria-label="Clear search"
+                                    className="absolute right-0.5 top-1/2 -translate-y-1/2 h-11 w-11 flex items-center justify-center rounded-xl text-pos-muted hover:text-pos-text">
+                                    <X className="h-5 w-5" />
+                                </button>
+                            )}
+                        </label>
+                    )}
+                />
+
+                {!searching && (
+                    <POSKioskPaymentLane orders={orders} restaurantId={restaurantId} terminal={terminal} isDark={isDark}
+                        onPaid={() => { if (typeof refetch === 'function') refetch(); }} />
+                )}
+
+                {searching ? (
+                    <div className="flex-1 min-h-0 overflow-y-auto">
+                        {results.length === 0 ? (
+                            <PosEmpty icon={Search} title="No matching orders" hint="Search covers the active orders on this board." />
+                        ) : (
+                            <div className="grid gap-3 grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">{results.map(ticket)}</div>
+                        )}
+                    </div>
+                ) : (
+                    <div className="flex-1 min-h-0 grid gap-3 grid-cols-5 max-lg:grid-flow-col max-lg:auto-cols-[minmax(240px,1fr)] max-lg:grid-cols-none max-lg:overflow-x-auto">
+                        {STAGES.map(s => {
+                            const list = statusGroups[s.key] || [];
+                            return (
+                                <section key={s.key} aria-label={`${s.label}, ${list.length}`} className="min-h-0 flex flex-col rounded-2xl bg-pos-raised border border-pos-line">
+                                    <div className="flex items-center gap-2 px-3 h-14 border-b border-pos-line flex-shrink-0">
+                                        <span className={`w-2.5 h-2.5 rounded-full ${s.dot}`} aria-hidden="true" />
+                                        <h2 className="text-base font-extrabold text-pos-text truncate">{s.label}</h2>
+                                        <PosBadge tone={list.length ? s.tone : 'neutral'} className="ml-auto">{list.length}</PosBadge>
+                                    </div>
+                                    <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2">
+                                        {isLoading && orders.length === 0
+                                            ? [0, 1].map(j => <div key={j} className="h-32 rounded-2xl bg-pos-surface border border-pos-line animate-pulse" />)
+                                            : list.length === 0
+                                                ? <p className="text-center text-sm font-semibold text-pos-muted py-8">No orders</p>
+                                                : list.map(ticket)}
+                                    </div>
+                                </section>
+                            );
+                        })}
+                    </div>
+                )}
+
+                {editingOrder && <OrderEditDialog order={editingOrder} open={!!editingOrder} onClose={() => setEditingOrder(null)} onUpdate={refetch} restaurantId={restaurantId} />}
+                {splittingOrder && <BillSplitDialog order={splittingOrder} open={!!splittingOrder} onClose={() => setSplittingOrder(null)} onUpdate={refetch} posTheme={posTheme} />}
+                {applyingPromo && (
+                    <ApplyPromotionDialog
+                        open={!!applyingPromo}
+                        onClose={() => setApplyingPromo(null)}
+                        onApplyCoupon={handleApplyCouponToOrder}
+                        restaurantId={restaurantId}
+                        cartSubtotal={applyingPromo?.subtotal || applyingPromo?.total || 0}
+                        customerPhone={applyingPromo?.customer_phone || applyingPromo?.phone || null}
+                        customerEmail={applyingPromo?.customer_email || null}
+                        hasManualDiscount={!!applyingPromo?.discount && !applyingPromo?.coupon_codes?.length && !applyingPromo?.coupon_code}
+                        appliedCouponCount={Array.isArray(applyingPromo?.coupon_codes) ? applyingPromo.coupon_codes.length : (applyingPromo?.coupon_code ? 1 : 0)}
+                        posTheme={posTheme}
+                    />
+                )}
+                {overrideDialog}
+                {voidingOrder && <VoidOrderDialog order={voidingOrder} open={!!voidingOrder} onClose={() => setVoidingOrder(null)} onUpdate={refetch} isDark={isDark} overrideToken={voidingOrder?.__override} />}
+            </div>
+        );
+    }
 
     // Explicit first-load state. Without it the queue renders as five empty
     // columns while data is in flight, which reads as "no orders" during service
