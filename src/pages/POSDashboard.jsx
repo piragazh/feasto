@@ -38,6 +38,8 @@ import POSNewOrderAlert from '@/components/pos/POSNewOrderAlert.jsx';
 import { playItemAdded, playItemRemoved } from '@/lib/posSound';
 import { warmPosBackend } from '@/lib/posWarmup';
 import { PosDesignProvider } from '@/lib/PosDesignContext';
+import { PosScreenHeader } from '@/components/pos/POSUIKit';
+import { BarChart3, Moon as MoonIcon, Users as UsersIcon, Settings as SettingsIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { MoneyProvider } from '@/lib/MoneyContext';
 import { formatMoney } from '@/lib/money';
@@ -655,6 +657,7 @@ export default function POSDashboard() {
                     by side. Scrolls as one page. */}
                 {activeTab === 'reports' && (
                     <div className="h-full min-h-0 overflow-y-auto space-y-6 pb-4">
+                        {newDesign && <PosScreenHeader icon={BarChart3} title="Reports" subtitle="Sales, exceptions, tips and labour for this restaurant" />}
                         <POSReports restaurantId={restaurant.id} posTheme={posTheme} />
                         <POSExceptionsReport restaurantId={restaurant.id} posTheme={posTheme} />
                         <POSTipReport restaurantId={restaurant.id} posTheme={posTheme} />
@@ -666,6 +669,7 @@ export default function POSDashboard() {
                     is reconciled against. */}
                 {activeTab === 'eod' && (
                     <div className="h-full min-h-0 overflow-y-auto space-y-6 pb-4">
+                        {newDesign && <PosScreenHeader icon={MoonIcon} title="End of day" subtitle={`Count and close till ${posNumber || 1}, then print the Z-report`} />}
                         <POSCashDrawer restaurantId={restaurant.id} terminal={posNumber || 1} posTheme={posTheme} />
                         <POSEndOfDay restaurantId={restaurant.id} restaurant={restaurant} posTheme={posTheme} />
                     </div>
@@ -674,6 +678,7 @@ export default function POSDashboard() {
                     the thing staff come here for at the start of a shift. */}
                 {activeTab === 'staff' && (
                     <div className="h-full min-h-0 overflow-y-auto space-y-4 pb-4">
+                        {newDesign && <PosScreenHeader icon={UsersIcon} title="Staff" subtitle="Clock in and out, manage the team and see who is working" />}
                         <POSTimeClock restaurantId={restaurant.id} activeStaffMember={activeStaffMember} posTheme={posTheme} />
                         <POSStaffManager restaurantId={restaurant.id} posTheme={posTheme} currentUser={user} />
                     </div>
@@ -686,6 +691,7 @@ export default function POSDashboard() {
                 {activeTab === 'settings' && (
                     <div className={`h-full min-h-0 overflow-y-auto rounded-2xl p-4 ${newDesign ? 'bg-pos-ground' : 'bg-gray-50 border border-gray-200'}`}>
                         <div className="space-y-6 max-w-5xl mx-auto">
+                            {newDesign && <PosScreenHeader icon={SettingsIcon} title="Settings" subtitle="How this till looks, sounds, prints and who can do what" />}
                             <POSThemeSettings
                                 restaurantId={restaurant.id}
                                 restaurant={restaurant}
