@@ -602,13 +602,13 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
 
                                 <p className={`${t.text} ${v2 ? 'text-lg font-extrabold' : 'font-bold text-sm'} text-center leading-tight px-1`}>{table.table_number}</p>
                                 {table.assigned_server && (
-                                    <div className="flex items-center gap-0.5 text-indigo-300 text-[11px] mt-0.5">
+                                    <div className={`flex items-center gap-0.5 ${v2 ? 'text-pos-muted text-sm font-semibold' : 'text-indigo-300 text-[11px]'} mt-0.5`}>
                                         <Users className="h-3 w-3" /><span className="truncate max-w-[70px]">{table.assigned_server}</span>
                                     </div>
                                 )}
                                 {hasOrders ? (
                                     <>
-                                        <p className="text-accent-300 text-[11px] mt-0.5">{orders.length} order{orders.length !== 1 ? 's' : ''}</p>
+                                        <p className={`${v2 ? 'pos-tone-text-accent text-sm font-bold' : 'text-accent-300 text-[11px]'} mt-0.5`}>{orders.length} order{orders.length !== 1 ? 's' : ''}</p>
                                         <p className={`${t.text} font-bold text-sm`}>{money(total)}</p>
                                     </>
                                 ) : (
