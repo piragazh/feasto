@@ -8,8 +8,10 @@ import { toast } from 'sonner';
 import { Users, Scissors } from 'lucide-react';
 import { Separator } from "@/components/ui/separator";
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 export default function SplitBillDialog({ open, onClose, orders, table, onSplitCalculated }) {
+    const v2 = usePosV2();
     const { money } = useMoney();
     const [splitMethod, setSplitMethod] = useState('equal'); // 'equal' or 'custom'
     const [numberOfPeople, setNumberOfPeople] = useState(2);
@@ -89,7 +91,7 @@ export default function SplitBillDialog({ open, onClose, orders, table, onSplitC
 
     return (
         <Dialog open={open} onOpenChange={onClose}>
-            <DialogContent className="max-w-3xl max-h-[90dvh] overflow-y-auto">
+            <DialogContent className={`${v2 ? 'pos-sheet bg-pos-surface border-pos-line text-pos-text p-6 ' : ''}max-w-3xl max-h-[90dvh] overflow-y-auto`}>
                 <DialogHeader>
                     <DialogTitle className="text-xl font-bold flex items-center gap-2">
                         <Scissors className="h-5 w-5" />
@@ -232,7 +234,7 @@ export default function SplitBillDialog({ open, onClose, orders, table, onSplitC
                         <Button onClick={onClose} variant="outline" className="flex-1">
                             Cancel
                         </Button>
-                        <Button onClick={handleProcessSplit} className="flex-1 bg-green-600 hover:bg-green-700">
+                        <Button onClick={handleProcessSplit} className={v2 ? "flex-1 pos-sheet-cta" : "flex-1 bg-green-600 hover:bg-green-700"}>
                             Process Split Payment
                         </Button>
                     </div>

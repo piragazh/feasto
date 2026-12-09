@@ -27,6 +27,7 @@ import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Tag, Loader2, XCircle, AlertCircle } from 'lucide-react';
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 const MAX_COUPONS = 3;
 
@@ -44,6 +45,7 @@ export default function ApplyPromotionDialog({
 }) {
     const { money, prefix } = useMoney();
     const isDark = posTheme === 'dark';
+    const v2 = usePosV2();
     const [manualCode, setManualCode] = useState('');
     const [validating, setValidating] = useState(null); // coupon code being validated
     const [error, setError] = useState(null);
@@ -105,7 +107,7 @@ export default function ApplyPromotionDialog({
 
     return (
         <Dialog open={open} onOpenChange={onClose}>
-            <DialogContent className={`${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'} max-w-lg`}>
+            <DialogContent className={v2 ? 'pos-sheet bg-pos-surface border-pos-line text-pos-text max-w-lg p-6' : `${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'} max-w-lg`}>
                 <DialogHeader>
                     <DialogTitle className={`${isDark ? 'text-white' : 'text-gray-900'} flex items-center gap-2`}>
                         <Tag className="h-4 w-4 text-accent-400" />
@@ -219,7 +221,7 @@ export default function ApplyPromotionDialog({
                                                 size="sm"
                                                 onClick={() => validateAndApply(coupon.code)}
                                                 disabled={!meetsMinimum || isValidating || couponLimitReached || hasManualDiscount}
-                                                className="h-11 bg-green-600 hover:bg-green-700 disabled:opacity-40 shrink-0"
+                                                className={v2 ? "pos-sheet-cta h-12 px-5 shrink-0 disabled:opacity-40" : "h-11 bg-green-600 hover:bg-green-700 disabled:opacity-40 shrink-0"}
                                             >
                                                 {isValidating
                                                     ? <Loader2 className="h-3.5 w-3.5 animate-spin" />

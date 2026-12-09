@@ -7,10 +7,12 @@ import { base44 } from '@/api/base44Client';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { toast } from 'sonner';
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 export default function BillSplitDialog({ order, open, onClose, onUpdate, posTheme = 'dark' }) {
     const { money } = useMoney();
     const isDark = posTheme === 'dark';
+    const v2 = usePosV2();
     const [splitCount, setSplitCount] = useState(2);
     const [customSplits, setCustomSplits] = useState([]);
     const [selectedItems, setSelectedItems] = useState({});
@@ -82,7 +84,7 @@ export default function BillSplitDialog({ order, open, onClose, onUpdate, posThe
 
     return (
         <Dialog open={open} onOpenChange={onClose}>
-            <DialogContent className={`${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'} max-w-2xl`}>
+            <DialogContent className={v2 ? 'pos-sheet bg-pos-surface border-pos-line text-pos-text max-w-2xl p-6 max-h-[90dvh] overflow-y-auto' : `${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'} max-w-2xl`}>
                 <DialogHeader>
                     <DialogTitle className={isDark ? 'text-white' : 'text-gray-900'}>Split Bill - Order #{order?.id.slice(0, 8)}</DialogTitle>
                 </DialogHeader>
@@ -110,7 +112,7 @@ export default function BillSplitDialog({ order, open, onClose, onUpdate, posThe
                             <div className="flex gap-2">
                                 <Button
                                     onClick={handleSplitEvenly}
-                                    className="flex-1 bg-green-600 hover:bg-green-700"
+                                    className={v2 ? "flex-1 pos-sheet-cta" : "flex-1 bg-green-600 hover:bg-green-700"}
                                 >
                                     Split Evenly
                                 </Button>

@@ -4,8 +4,10 @@ import { toast } from 'sonner';
 import { X, User, MapPin, Star, Plus, Trash2, Edit2, Check, Clock, ShoppingBag } from 'lucide-react';
 import { format } from 'date-fns';
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 export default function CustomerProfileModal({ customer, onClose, onUpdated, isDark, restaurantId }) {
+    const v2 = usePosV2();
     const { money } = useMoney();
     const [editing, setEditing] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -92,17 +94,17 @@ export default function CustomerProfileModal({ customer, onClose, onUpdated, isD
         setShowAddAddress(false);
     };
 
-    const bg = isDark ? 'bg-[#1a1d27]' : 'bg-white';
-    const border = isDark ? 'border-white/[0.08]' : 'border-gray-200';
-    const text = isDark ? 'text-white' : 'text-gray-900';
-    const textSub = isDark ? 'text-gray-400' : 'text-gray-500';
-    const inputCls = `w-full rounded-xl border px-3 py-2.5 text-sm outline-none transition-colors ${isDark ? 'bg-[#0f1117] border-white/[0.08] text-white placeholder-gray-500 focus:border-accent-500/50' : 'bg-gray-50 border-gray-200 text-gray-900 placeholder-gray-400 focus:border-accent-400'}`;
-    const labelCls = `text-xs font-semibold mb-1 block ${textSub}`;
-    const tabCls = (tab) => `flex-1 py-2 text-xs font-semibold transition-colors rounded-xl ${activeTab === tab ? (isDark ? 'bg-white/10 text-white' : 'bg-gray-100 text-gray-800') : textSub}`;
+    const bg = v2 ? 'bg-pos-surface pos-sheet' : isDark ? 'bg-[#1a1d27]' : 'bg-white';
+    const border = v2 ? 'border-pos-line' : isDark ? 'border-white/[0.08]' : 'border-gray-200';
+    const text = v2 ? 'text-pos-text' : isDark ? 'text-white' : 'text-gray-900';
+    const textSub = v2 ? 'text-pos-muted' : isDark ? 'text-gray-400' : 'text-gray-500';
+    const inputCls = v2 ? 'w-full h-12 rounded-xl border px-4 text-base outline-none bg-pos-ground border-pos-line text-pos-text placeholder:text-pos-muted focus:border-accent-500' : `w-full rounded-xl border px-3 py-2.5 text-sm outline-none transition-colors ${isDark ? 'bg-[#0f1117] border-white/[0.08] text-white placeholder-gray-500 focus:border-accent-500/50' : 'bg-gray-50 border-gray-200 text-gray-900 placeholder-gray-400 focus:border-accent-400'}`;
+    const labelCls = v2 ? 'text-sm font-bold mb-1 block text-pos-muted' : `text-xs font-semibold mb-1 block ${textSub}`;
+    const tabCls = (tab) => v2 ? `flex-1 h-12 text-base font-bold transition-colors rounded-xl ${activeTab === tab ? 'bg-pos-surface text-pos-text shadow-sm' : 'text-pos-muted'}` : `flex-1 py-2 text-xs font-semibold transition-colors rounded-xl ${activeTab === tab ? (isDark ? 'bg-white/10 text-white' : 'bg-gray-100 text-gray-800') : textSub}`;
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
-            <div className={`${bg} rounded-2xl shadow-2xl w-full max-w-lg max-h-[90dvh] flex flex-col border ${border}`}>
+            <div className={`${bg} rounded-2xl shadow-2xl w-full ${v2 ? 'max-w-2xl' : 'max-w-lg'} max-h-[90dvh] flex flex-col border ${border}`}>
                 {/* Header */}
                 <div className={`flex items-center justify-between px-5 py-4 border-b ${border}`}>
                     <div className="flex items-center gap-3">

@@ -4,8 +4,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { X, Plus, Minus } from 'lucide-react';
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 export default function HeldOrderEditDialog({ open, onClose, heldOrder, onSave, isDark }) {
+    const v2 = usePosV2();
     const { money } = useMoney();
     const [label, setLabel] = useState(heldOrder?.label || '');
     const [items, setItems] = useState(heldOrder?.items || []);
@@ -35,7 +37,7 @@ export default function HeldOrderEditDialog({ open, onClose, heldOrder, onSave, 
 
     return (
         <Dialog open={open} onOpenChange={onClose}>
-            <DialogContent className={`${isDark ? 'bg-[#1a1d27] border-white/[0.06]' : 'bg-white border-gray-200'} max-w-md p-0 flex flex-col max-h-[85dvh]`}>
+            <DialogContent className={`${v2 ? 'pos-sheet bg-pos-surface border-pos-line text-pos-text max-w-lg' : `${isDark ? 'bg-[#1a1d27] border-white/[0.06]' : 'bg-white border-gray-200'} max-w-md`} p-0 flex flex-col max-h-[85dvh]`}>
                 <DialogHeader className={`px-4 py-3 border-b ${isDark ? 'border-white/[0.06]' : 'border-gray-100'}`}>
                     <DialogTitle className={isDark ? 'text-white' : 'text-gray-900'}>
                         Edit Held Order
