@@ -74,6 +74,7 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
      *   face is genuinely faster, and as a fallback if someone forgets a number.
      */
     const [mode, setMode] = useState('number');
+    const v2 = usePosV2();
     const [staffNumber, setStaffNumber] = useState('');
     const [numberStep, setNumberStep] = useState('number');   // 'number' | 'pin'
     const [selected, setSelected] = useState(null);
@@ -449,7 +450,7 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
                         <p className="text-red-400 text-xs text-center font-medium">{error}</p>
                     )}
 
-                    <button onClick={() => setSelected(null)} className={`text-xs ${t.skip} transition-colors`} data-v2={v2 || undefined}>
+                    <button onClick={() => setSelected(null)} className={`text-xs ${t.skip} transition-colors`}>
                         ← Back
                     </button>
                 </div>
