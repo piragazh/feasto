@@ -460,6 +460,25 @@
 [data-pos-v2="dark"] .text-gray-600, [data-pos-v2="dark"] .text-gray-500 { color: rgb(var(--pos-muted)); }
 [data-pos-v2="dark"] .bg-gray-200, [data-pos-v2="dark"] .bg-gray-300 { background-color: rgb(var(--pos-line)); }
 
+/* Status tones for POSUIKit (PosBadge, PosStat icons, totals). Tinted fill,
+   text at least 4.5:1 on it in both modes. */
+[data-pos-v2] .pos-tone-neutral { background-color: rgb(var(--pos-ground)); color: rgb(var(--pos-text)); }
+[data-pos-v2] .pos-tone-accent  { background-color: rgb(var(--pos-accent-500, 249 115 22) / 0.15); }
+[data-pos-v2="light"] .pos-tone-accent  { color: rgb(var(--pos-accent-800, 154 52 18)); }
+[data-pos-v2="dark"] .pos-tone-accent   { color: rgb(var(--pos-accent-300, 253 186 116)); }
+[data-pos-v2] .pos-tone-success { background-color: rgb(22 163 74 / 0.15); }
+[data-pos-v2] .pos-tone-warning { background-color: rgb(217 119 6 / 0.16); }
+[data-pos-v2] .pos-tone-danger  { background-color: rgb(220 38 38 / 0.14); }
+[data-pos-v2] .pos-tone-info    { background-color: rgb(37 99 235 / 0.14); }
+[data-pos-v2="light"] .pos-tone-success, [data-pos-v2="light"] .pos-tone-text-success { color: #166534; }
+[data-pos-v2="light"] .pos-tone-warning, [data-pos-v2="light"] .pos-tone-text-warning { color: #92400e; }
+[data-pos-v2="light"] .pos-tone-danger,  [data-pos-v2="light"] .pos-tone-text-danger  { color: #991b1b; }
+[data-pos-v2="light"] .pos-tone-info,    [data-pos-v2="light"] .pos-tone-text-info    { color: #1e40af; }
+[data-pos-v2="dark"] .pos-tone-success,  [data-pos-v2="dark"] .pos-tone-text-success  { color: #86efac; }
+[data-pos-v2="dark"] .pos-tone-warning,  [data-pos-v2="dark"] .pos-tone-text-warning  { color: #fcd34d; }
+[data-pos-v2="dark"] .pos-tone-danger,   [data-pos-v2="dark"] .pos-tone-text-danger   { color: #fca5a5; }
+[data-pos-v2="dark"] .pos-tone-info,     [data-pos-v2="dark"] .pos-tone-text-info     { color: #93c5fd; }
+
 /* Type: nothing on the till below 12px, and the small label size steps up to
    13px - read at arm's length on a counter, Tailwind's 12px text-xs is the
    single biggest reason a screen looks like an office app, not a terminal. */
