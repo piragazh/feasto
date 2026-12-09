@@ -217,7 +217,7 @@ export default function POSItemCustomizationV2({ item, open, onClose, onConfirm,
     const subtext = v2 ? 'text-pos-muted' : isDark ? 'text-gray-400' : 'text-gray-500';
     const divider = v2 ? 'border-pos-line' : isDark ? 'border-white/[0.06]' : 'border-gray-200';
     const optionBase = `w-full text-left rounded-2xl border-2 transition-all active:scale-95 flex items-center justify-between px-5 py-4 min-h-[72px]`;
-    const optionUnselected = v2 ? 'bg-pos-surface border-pos-line hover:border-accent-500/60' : isDark ? 'bg-white/[0.04] border-white/[0.08] hover:border-accent-400' : 'bg-gray-50 border-gray-200 hover:border-accent-400';
+    const optionUnselected = v2 ? 'bg-pos-surface border-pos-line hover:border-accent-500/60' : isDark ? 'bg-white/[0.04] border-white/[0.08] hover:border-accent-500/40' : 'bg-gray-50 border-gray-200 hover:border-accent-400';
     const optionSelected = v2 ? 'bg-accent-500/15 border-accent-500 text-pos-text' : 'bg-accent-500 border-accent-500 text-white';
     // Selected price / tick: white on the classic solid fill, accent on the v2 tint.
     const selAccent = v2 ? 'text-accent-500' : 'text-white';
