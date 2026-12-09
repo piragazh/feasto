@@ -190,8 +190,8 @@ export default function ApplyPromotionDialog({
                                     >
                                         <div className="flex justify-between items-start gap-3">
                                             <div className="flex-1 min-w-0">
-                                                <p className="text-white font-bold text-sm">{coupon.code}</p>
-                                                <p className="text-gray-400 text-xs mt-0.5">
+                                                <p className={`${isDark ? 'text-white' : 'text-gray-900'} font-bold text-sm`}>{coupon.code}</p>
+                                                <p className={`${isDark ? 'text-gray-400' : 'text-gray-600'} text-xs mt-0.5`}>
                                                     {coupon.discount_type === 'percentage'
                                                         ? `${coupon.discount_value}% off`
                                                         : coupon.discount_type === 'fixed'
