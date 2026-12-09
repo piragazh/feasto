@@ -143,7 +143,7 @@ export default function POSHeaderV2({
                         <DropdownMenuItem onSelect={onKiosk} className="h-11"><TabletSmartphone className="h-4 w-4 mr-2" />Self-order kiosk</DropdownMenuItem>
                         <DropdownMenuItem onSelect={onClassicDesign} className="h-11"><Undo2 className="h-4 w-4 mr-2" />Back to classic design</DropdownMenuItem>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem onSelect={onSignOut} className="h-11 text-red-700 focus:text-red-700"><LogOut className="h-4 w-4 mr-2" />Sign out</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={onSignOut} className="h-11 pos-tone-text-danger"><LogOut className="h-4 w-4 mr-2" />Sign out</DropdownMenuItem>
                     </DropdownMenuContent>
                 </DropdownMenu>
             </nav>
