@@ -74,6 +74,16 @@ function SourceBadge({ order }) {
         Icon = Phone; label = 'Phone order'; cls = 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
     }
 
+    // New design: a 36px tile on the status tones, readable in both modes.
+    if (v2) {
+        const tone = src === 'pos' ? 'neutral' : src === 'kiosk' ? 'accent' : src === 'third_party' ? 'warning'
+            : (src === 'qr' || type === 'dine_in') ? 'success' : 'info';
+        return (
+            <span title={label} aria-label={label} className={`badge inline-flex items-center justify-center h-9 w-9 rounded-xl flex-shrink-0 pos-tone-${tone}`}>
+                <Icon className="h-5 w-5" />
+            </span>
+        );
+    }
     return (
         <span
             title={label}
