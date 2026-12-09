@@ -16,6 +16,7 @@ import { TIP_PRESETS, tipFromPercent } from '@/lib/pos-money-logic';
 import { POS_RADIUS, POS_TEXT, POS_TOUCH, POS_FOCUS, POS_TRANSITION } from '@/lib/posDesign';
 import { playSuccess, playError, playAlert } from '@/lib/posSound';
 import { staffErrorMessage } from '@/lib/function-errors';
+import { warmPosBackend, notePosBackendUsed } from '@/lib/posWarmup';
 import {
     AlertDialog, AlertDialogAction, AlertDialogCancel,
     AlertDialogContent, AlertDialogDescription,
@@ -181,6 +182,17 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
     // Receipt button can re-trigger printing without re-running createOrder.
     const [completedOrder, setCompletedOrder] = useState(null);
     const [reprinting, setReprinting] = useState(false);
+    // Set the moment a sale starts completing. A second tap on "Process" (easy on
+    // a touchscreen, and the screen stays up while the order saves) must never
+    // ring the same sale twice - two orders, two receipts, two drawer kicks.
+    const completingRef = useRef(false);
+
+    // Wake the order function while the cashier is still taking the money, so the
+    // save is quick (it sleeps between sales on a quiet till).
+    useEffect(() => {
+        if (!skipOrderCreation) warmPosBackend();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     // Terminal payment flow
     const [terminalStep, setTerminalStep] = useState(null); // null | 'waiting' | 'success' | 'failed'
@@ -346,6 +358,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
             // Send the signed staff session so the server can attribute the sale.
             // The server ignores any staff fields in the body and reads identity
             // from this token only.
+            notePosBackendUsed();
             const res = await base44.functions.invoke('posCreateOrder', {
                 ...orderData,
                 // Sent separately from total and validated server-side. Tips are
@@ -391,7 +404,14 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
         }
     };
 
-    const printReceiptAfterPayment = async (orderData, finalPayments) => {
+    /**
+     * Print the receipt and, for cash, kick the drawer in the SAME print job.
+     * Never throws: a printer problem must not fail a sale. If the drawer could
+     * not ride along with the receipt (Bluetooth printer, or nothing printed) it
+     * is opened on its own.
+     */
+    const printReceiptAfterPayment = async (orderData, finalPayments, { openDrawer = false } = {}) => {
+        let result = { printed: [], failed: [], drawerOpened: false };
         try {
             const dominantMethod = finalPayments.length === 1 ? finalPayments[0].method : 'cash';
             const hasCash = finalPayments.find(p => p.method === 'cash');
@@ -411,17 +431,20 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                 change_due: hasCash ? changeAmt : 0,
                 notes: orderData.notes,
             };
-            const result = await printWithCentralizedConfig(printOrder, restaurant, 'pos_order');
+            result = await printWithCentralizedConfig(printOrder, restaurant, 'pos_order', undefined, { openCashDrawer: openDrawer });
             if (result.printed.length === 0) {
                 console.error('[POS-PRINT] Receipt auto-print failed after payment:', result.failed, { restaurantId, orderTotal: effectiveTotal });
                 toast.error('Receipt did not print — use Reprint button to retry', { duration: 6000 });
             }
-            return result;
         } catch (e) {
             console.error('[POS-PRINT] Receipt auto-print failed after payment:', e?.message || e, { restaurantId, orderTotal: effectiveTotal });
             toast.error('Receipt did not print — use Reprint button to retry', { duration: 6000 });
-            return { printed: [], failed: [e?.message || 'error'] };
+            result = { printed: [], failed: [e?.message || 'error'], drawerOpened: false };
         }
+        if (openDrawer && !result.drawerOpened) {
+            try { await openCashDrawer(restaurant); } catch (e) { console.warn('[POS] Cash drawer open failed:', e?.message || e); }
+        }
+        return result;
     };
 
     // Reprint the last completed order's receipt — one-tap retry from the
