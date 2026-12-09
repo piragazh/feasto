@@ -505,6 +505,18 @@
 [data-pos-v2] [role="dialog"] h2.text-lg, [data-pos-v2] [role="alertdialog"] h2.text-lg { font-size: 1.25rem; font-weight: 800; letter-spacing: -0.01em; }
 [data-pos-v2] [role="dialog"] .text-muted-foreground, [data-pos-v2] [role="alertdialog"] .text-muted-foreground { font-size: 0.9375rem; }
 
+/* Form fields on the till - in every dialog and screen: 48px tall, 16px text
+   (also stops a tablet zooming in on focus), the panel radius, the tokens.
+   Checkboxes, radios and range sliders keep their own size. */
+[data-pos-v2] :is([role="dialog"], [role="alertdialog"], main, aside) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]), select) {
+    min-height: 48px; font-size: 1rem; border-radius: 12px;
+}
+[data-pos-v2] :is([role="dialog"], [role="alertdialog"], main, aside) textarea { font-size: 1rem; border-radius: 12px; }
+[data-pos-v2] :is([role="dialog"], [role="alertdialog"]) label { font-weight: 700; }
+[data-pos-v2] :is([role="dialog"], [role="alertdialog"]) :is(input, select, textarea):focus { border-color: rgb(var(--pos-accent-500, 249 115 22)); }
+/* Dialog action rows (shared kit footers): 56px, the size that ends a flow. */
+[data-pos-v2] :is([role="dialog"], [role="alertdialog"]) .sm\:justify-end > button { min-height: 56px; font-size: 1rem; font-weight: 800; border-radius: 14px; padding-left: 1.5rem; padding-right: 1.5rem; }
+
 /* Touch: the shared Button's size="sm" drops to 32px from the md breakpoint
    up (md:h-8 md:min-h-0) - exactly the tablet and till widths - so Reports,
    End of Day and Settings carried rows of 32px buttons. Inside the new design
