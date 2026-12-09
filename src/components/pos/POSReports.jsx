@@ -6,7 +6,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { BarChart, Bar, LineChart, Line, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { Download, TrendingUp, Clock, DollarSign, Printer, FileText } from 'lucide-react';
+import { Download, TrendingUp, Clock, DollarSign, Printer, FileText, Banknote, ReceiptText } from 'lucide-react';
+import { usePosV2 } from '@/lib/PosDesignContext';
+import { PosSegmented, PosButton, PosStat } from './POSUIKit';
 import { generateReportPDF } from '@/lib/generatePDF';
 import { toast } from 'sonner';
 import moment from 'moment';
@@ -28,7 +30,20 @@ const PRESETS = [
 export default function POSReports({ restaurantId, posTheme = 'dark' }) {
     const { money } = useMoney();
     const isDark = posTheme === 'dark';
-    const t = {
+    const v2 = usePosV2();
+    // New POS design: POS tokens; chart colours are the same tokens as hex,
+    // because chart libraries draw with SVG attributes that can't read CSS variables.
+    const tV2 = {
+        panel: 'bg-pos-surface border-pos-line', label: 'text-pos-muted', text: 'text-pos-text', subtext: 'text-pos-muted',
+        inactivBtn: 'bg-pos-surface hover:bg-pos-ground text-pos-text border border-pos-line',
+        input: 'bg-pos-surface border-pos-line text-pos-text',
+        tabActive: 'text-pos-text border-accent-500', tabInactive: 'text-pos-muted hover:text-pos-text', tabBorder: 'border-pos-line',
+        chartGrid: isDark ? '#2e323a' : '#e3e1dc', chartAxis: isDark ? '#a9adb6' : '#5c5953',
+        chartTip: isDark ? { backgroundColor: '#1a1d22', border: '1px solid #2e323a', borderRadius: 12 } : { backgroundColor: '#fff', border: '1px solid #e3e1dc', borderRadius: 12 },
+        chartTipLabel: isDark ? { color: '#f1f1ef' } : { color: '#1b1a18' },
+        row: 'border-pos-line hover:bg-pos-raised', badge: 'bg-pos-ground text-pos-text text-xs',
+    };
+    const t = v2 ? tV2 : {
         panel:      isDark ? 'bg-gray-800 border-gray-700'   : 'bg-white border-gray-200',
         label:      isDark ? 'text-gray-400'                  : 'text-gray-500',
         text:       isDark ? 'text-white'                     : 'text-gray-900',
@@ -261,6 +276,34 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
         <div className="space-y-4 max-h-[calc(100vh-200px)] overflow-y-auto pb-6">
 
             {/* ── Filter Bar ── */}
+            {v2 ? (
+                <div className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <PosSegmented ariaLabel="Report period" value={preset} onChange={setPreset}
+                            options={PRESETS.map(p => ({ value: p.key, label: p.label }))} />
+                        <div className="ml-auto flex items-center gap-2">
+                            <PosButton variant="secondary" size="lg" icon={Download} onClick={exportCSV}>CSV</PosButton>
+                            <PosButton variant="secondary" size="lg" icon={FileText} onClick={exportPDF}>PDF</PosButton>
+                            <PosButton variant="primary" size="lg" icon={Printer} onClick={printReport} disabled={isPrinting}>{isPrinting ? 'Printing…' : 'Print report'}</PosButton>
+                        </div>
+                    </div>
+                    {preset === 'custom' && (
+                        <div className="flex flex-wrap gap-3">
+                            <label className="text-sm font-bold text-pos-muted">From
+                                <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
+                                    className="block mt-1 h-12 px-3 rounded-xl bg-pos-surface border border-pos-line text-base font-semibold text-pos-text" />
+                            </label>
+                            <label className="text-sm font-bold text-pos-muted">To
+                                <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)}
+                                    className="block mt-1 h-12 px-3 rounded-xl bg-pos-surface border border-pos-line text-base font-semibold text-pos-text" />
+                            </label>
+                        </div>
+                    )}
+                    <p className="text-sm font-semibold text-pos-muted">
+                        {filteredOrders.length} orders · {effectiveStart.format('DD MMM YYYY')} → {effectiveEnd.format('DD MMM YYYY')}
+                    </p>
+                </div>
+            ) : (
             <div className={`${t.panel} rounded-xl border p-4`}>
                 <div className="flex flex-wrap gap-2 mb-3">
                     {PRESETS.map(p => (
@@ -311,8 +354,18 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
                     </Button>
                 </div>
             </div>
+            )}
 
             {/* ── KPI Cards ── */}
+            {v2 ? (
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                    <PosStat icon={Banknote} tone="success" label="Revenue" value={money(totalRevenue)} />
+                    <PosStat icon={ReceiptText} tone="info" label="Orders" value={filteredOrders.length} />
+                    <PosStat icon={TrendingUp} tone="accent" label="Avg order" value={money(averageOrder)} />
+                    <PosStat icon={DollarSign} tone="warning" label="Cash" value={money(cashRevenue)} />
+                    <PosStat icon={Clock} label="Peak hour" value={peakHour} />
+                </div>
+            ) : (
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
                 {[
                     { label: 'Revenue', value: `${money(totalRevenue)}`, icon: DollarSign, color: 'text-green-400' },
