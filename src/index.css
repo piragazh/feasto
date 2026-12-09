@@ -451,7 +451,9 @@
 }
 /* Hard-coded white panels in shared-kit screens (bg-white cards in Reports,
    Staff, Settings) follow the dark surface too. */
-[data-pos-v2="dark"] .bg-white:not(.text-red-700):not(.text-accent-800):not([data-keep-white]) { background-color: rgb(var(--pos-surface)); }
+[data-pos-v2="dark"] .bg-white:not(.text-red-700):not(.text-accent-800):not(.rounded-full):not([data-keep-white]) { background-color: rgb(var(--pos-surface)); }
+/* Switch thumbs stay white so on/off reads at a glance on the dark track. */
+[data-pos-v2] button[role="switch"] > span { background-color: #fff; }
 [data-pos-v2="dark"] .bg-gray-50, [data-pos-v2="dark"] .bg-gray-100 { background-color: rgb(var(--pos-raised)); }
 [data-pos-v2="dark"] .border-gray-100, [data-pos-v2="dark"] .border-gray-200, [data-pos-v2="dark"] .border-gray-300 { border-color: rgb(var(--pos-line)); }
 [data-pos-v2="dark"] .text-gray-900, [data-pos-v2="dark"] .text-black { color: rgb(var(--pos-text)); }
