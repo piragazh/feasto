@@ -379,24 +379,28 @@ function SourceBadge({ order }) {
                         <span className="text-base font-extrabold tabular-nums text-pos-text">{formatMoney(order.total, restaurant)}</span>
                     </div>
                     <div className="px-2"><UberPushWarning order={order} isDark={isDark} onRetried={refetch} /></div>
-                    <footer className="p-2 pt-1 flex gap-2">
+                    {/* The next step gets the full card width - a column is
+                        only ~200px on a landscape tablet. Print and the menu
+                        sit beneath it, quieter. */}
+                    <footer className="p-2 pt-1 space-y-2">
                         {action && (
                             <button type="button" onClick={() => updateOrderStatus(order.id, action.to)}
-                                className={`pos-action flex-1 min-w-0 px-3 text-white rounded-xl transition-colors truncate ${action.cls}`}>
+                                className={`pos-action w-full px-3 text-white rounded-xl transition-colors ${action.cls}`}>
                                 {action.label}
                             </button>
                         )}
+                        <div className="flex gap-2">
                         <button type="button" onClick={() => printOrder(order)} disabled={printingId === order.id}
-                            className={`h-12 ${action ? 'w-12' : 'flex-1 gap-2 px-3'} rounded-xl bg-pos-ground hover:bg-pos-line text-pos-text flex items-center justify-center font-bold text-sm disabled:opacity-40`}
-                            aria-label="Print ticket" title="Print this order's ticket">
+                            className="h-11 flex-1 gap-2 px-3 rounded-xl bg-pos-ground hover:bg-pos-line text-pos-text flex items-center justify-center font-bold text-sm disabled:opacity-40"
+                            title="Print this order's ticket">
                             {printingId === order.id ? <Loader2 className="h-5 w-5 animate-spin" /> : <Printer className="h-5 w-5" />}
-                            {!action && 'Print'}
+                            Print
                         </button>
                         {!isFinished(order) && (
                             <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
-                                    <button type="button" aria-label="More actions" className="h-12 w-12 rounded-xl bg-pos-ground hover:bg-pos-line text-pos-text flex items-center justify-center">
-                                        <MoreHorizontal className="h-5 w-5" />
+                                    <button type="button" aria-label="More actions" className="h-11 flex-1 gap-2 px-3 rounded-xl bg-pos-ground hover:bg-pos-line text-pos-text flex items-center justify-center font-bold text-sm">
+                                        <MoreHorizontal className="h-5 w-5" />More
                                     </button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end" className="w-56">
@@ -417,6 +421,7 @@ function SourceBadge({ order }) {
                                 </DropdownMenuContent>
                             </DropdownMenu>
                         )}
+                        </div>
                     </footer>
                 </article>
             );
