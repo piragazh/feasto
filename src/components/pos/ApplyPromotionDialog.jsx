@@ -155,7 +155,7 @@ export default function ApplyPromotionDialog({
                         <Button
                             onClick={handleManualApply}
                             disabled={!manualCode.trim() || validating === manualCode.trim().toUpperCase() || couponLimitReached || hasManualDiscount}
-                            className="bg-accent-500 hover:bg-accent-600 shrink-0"
+                            className={v2 ? "pos-sheet-cta h-12 px-5 shrink-0" : "bg-accent-500 hover:bg-accent-600 shrink-0"}
                         >
                             {validating === manualCode.trim().toUpperCase()
                                 ? <Loader2 className="h-4 w-4 animate-spin" />

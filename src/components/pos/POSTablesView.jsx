@@ -339,7 +339,9 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                             key={g.course}
                                             disabled={g.fired || firing === order.id + g.course}
                                             onClick={() => fireCourseNow(order, g.course)}
-                                            className={`h-11 px-3 rounded-xl text-xs font-bold ${
+                                            className={v2
+                                                ? `h-12 px-4 rounded-xl text-sm font-bold ${g.fired ? 'pos-tone-success' : 'bg-amber-500 text-amber-950 hover:bg-amber-400'}`
+                                                : `h-11 px-3 rounded-xl text-xs font-bold ${
                                                 g.fired
                                                     ? 'bg-green-600/20 text-green-400 border border-green-600/30'
                                                     : 'bg-amber-500 text-black hover:bg-amber-400'
@@ -362,7 +364,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                 <div className="grid grid-cols-3 gap-2">
                                     <PosButton variant="secondary" size="lg" icon={Edit2} onClick={() => setEditingOrder(order)}>Edit items</PosButton>
                                     <PosButton variant="secondary" size="lg" icon={ArrowRightLeft} onClick={() => setMovingOrder(order)}>Move table</PosButton>
-                                    <PosButton variant="secondary" size="lg" icon={Ban} onClick={() => setVoidingOrder(order)} className="!text-red-700 hover:!bg-red-600/10">Void</PosButton>
+                                    <PosButton variant="secondary" size="lg" icon={Ban} onClick={() => setVoidingOrder(order)} className="pos-tone-text-danger hover:!bg-red-600/10">Void</PosButton>
                                 </div>
                             ) : (
                             <div className="grid grid-cols-3 gap-2">
