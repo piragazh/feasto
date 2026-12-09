@@ -7,6 +7,7 @@ import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { countTotal } from '@/lib/pos-cash-logic';
 import { getCashDenominations } from '@/lib/region';
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 /**
  * Cash drawer for one till.
@@ -51,7 +52,8 @@ function DenominationCounter({ counts, onChange, t }) {
 export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = 'dark' }) {
     const { money, prefix, country } = useMoney();
     const isDark = posTheme === 'dark';
-    const t = {
+    const v2 = usePosV2();
+    const tClassic = {
         panel: isDark ? 'bg-[#151720] border-white/[0.06]' : 'bg-white border-gray-200',
         box:   isDark ? 'border-white/10 bg-black/20' : 'border-gray-200 bg-gray-50',
         input: isDark ? 'bg-[#0f1117] border border-white/10 text-white' : 'bg-white border border-gray-300 text-gray-900',
@@ -59,6 +61,7 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
         sub:   isDark ? 'text-gray-400' : 'text-gray-500',
         btn:   isDark ? 'bg-white/5 hover:bg-white/10 text-gray-200 border border-white/10' : 'bg-gray-100 hover:bg-gray-200 text-gray-800 border border-gray-200',
     };
+    const t = v2 ? { ...tClassic, panel: 'bg-pos-surface border-pos-line', box: 'border-pos-line bg-pos-ground', input: 'border bg-pos-ground border-pos-line text-pos-text placeholder:text-pos-muted', text: 'text-pos-text', sub: 'text-pos-muted', btn: 'bg-pos-raised hover:bg-pos-line text-pos-text border border-pos-line font-bold' } : tClassic;
     const qc = useQueryClient();
     const [busy, setBusy] = useState(false);
     const [counts, setCounts] = useState({});

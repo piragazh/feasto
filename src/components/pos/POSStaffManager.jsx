@@ -15,6 +15,7 @@ import {
     Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter
 } from '@/components/ui/dialog';
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 const ROLES = [
     { value: 'waiter',        label: 'Waiter',        color: 'bg-blue-500/10 text-blue-400 border-blue-500/30' },
@@ -41,13 +42,15 @@ function StaffFormDialog({ open, onClose, staff, restaurantId, onSaved, isDark }
     const qc = useQueryClient();
     const [form, setForm] = useState(staff ? { ...staff } : { full_name: '', email: '', role: 'waiter', staff_number: '', pin: '', notes: '' });
     const [saving, setSaving] = useState(false);
-    const t = {
+    const v2 = usePosV2();
+    const tClassic = {
         bg:    isDark ? 'bg-[#151720]' : 'bg-white',
         text:  isDark ? 'text-white' : 'text-gray-900',
         label: isDark ? 'text-gray-400' : 'text-gray-600',
         input: isDark ? 'bg-[#0f1117] border-white/[0.08] text-white placeholder-gray-500' : 'bg-gray-50 border-gray-200 text-gray-900',
         select:isDark ? 'bg-[#0f1117] border-white/[0.08] text-white' : 'bg-gray-50 border-gray-200 text-gray-900',
     };
+    const t = v2 ? { ...tClassic, bg: 'bg-pos-surface', text: 'text-pos-text', label: 'text-pos-muted font-bold', input: 'bg-pos-ground border-pos-line text-pos-text placeholder:text-pos-muted', select: 'bg-pos-ground border-pos-line text-pos-text placeholder:text-pos-muted' } : tClassic;
 
     const save = async () => {
         if (!form.full_name.trim() || !form.role) {
@@ -157,7 +160,8 @@ export default function POSStaffManager({ restaurantId, posTheme = 'dark', curre
     const isDark = posTheme === 'dark';
     const isAdmin = currentUser?.role === 'admin';
     const qc = useQueryClient();
-    const t = {
+    const v2 = usePosV2();
+    const tClassic = {
         bg:      isDark ? 'bg-[#0c0e16]' : 'bg-gray-50',
         panel:   isDark ? 'bg-[#151720] border-white/[0.06]' : 'bg-white border-gray-200',
         card:    isDark ? 'bg-[#1a1d27] border-white/[0.06]' : 'bg-white border-gray-200',
@@ -168,6 +172,7 @@ export default function POSStaffManager({ restaurantId, posTheme = 'dark', curre
         pill:    isDark ? 'bg-white/5 hover:bg-white/10 border-white/[0.08] text-gray-300' : 'bg-gray-100 hover:bg-gray-200 border-gray-200 text-gray-600',
         pillActive: 'bg-accent-500 text-white border-accent-500',
     };
+    const t = v2 ? { ...tClassic, bg: 'bg-pos-surface', panel: 'bg-pos-surface border-pos-line', card: 'bg-pos-surface border-pos-line', text: 'text-pos-text', textMuted: 'text-pos-muted', textSub: 'text-pos-muted', input: 'bg-pos-ground border-pos-line text-pos-text placeholder:text-pos-muted', pill: 'bg-pos-raised hover:bg-pos-line border-pos-line text-pos-text', pillActive: 'bg-accent-500 text-white border-accent-500' } : tClassic;
 
     const [search, setSearch] = useState('');
     const [roleFilter, setRoleFilter] = useState('all');

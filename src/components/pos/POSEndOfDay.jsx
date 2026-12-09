@@ -6,6 +6,7 @@ import { Printer, RefreshCw, TrendingUp, DollarSign, CreditCard, Banknote, XCirc
 import { toast } from 'sonner';
 import { format, startOfDay, endOfDay } from 'date-fns';
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
     const { money } = useMoney();
@@ -13,7 +14,8 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
     const [reportDate, setReportDate] = useState(format(new Date(), 'yyyy-MM-dd'));
     const [isPrinting, setIsPrinting] = useState(false);
 
-    const t = {
+    const v2 = usePosV2();
+    const tClassic = {
         bg:        isDark ? 'bg-[#151720]'    : 'bg-white',
         outerBg:   isDark ? 'bg-[#0f1117]'    : 'bg-gray-50',
         border:    isDark ? 'border-white/[0.07]' : 'border-gray-200',
@@ -23,6 +25,7 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
         divider:   isDark ? 'border-white/[0.07]' : 'border-gray-100',
         input:     isDark ? 'bg-[#0f1117] border-white/[0.07] text-white' : 'bg-white border-gray-200 text-gray-900',
     };
+    const t = v2 ? { ...tClassic, bg: 'bg-pos-surface', outerBg: 'bg-pos-ground', border: 'border-pos-line', text: 'text-pos-text', textMuted: 'text-pos-muted', card: 'bg-pos-surface border border-pos-line', divider: 'border-pos-line', input: 'bg-pos-ground border-pos-line text-pos-text placeholder:text-pos-muted' } : tClassic;
 
     const selectedStart = startOfDay(new Date(reportDate + 'T00:00:00'));
     const selectedEnd = endOfDay(new Date(reportDate + 'T23:59:59'));
@@ -133,7 +136,7 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                             className={`pl-9 pr-3 py-2 rounded-xl border text-sm font-medium ${t.input} focus:outline-none focus:ring-2 focus:ring-accent-500/50`}
                         />
                     </div>
-                    <Button className="h-11" size="sm" variant="ghost" onClick={() => refetch()} className={t.textMuted}>
+                    <Button size="sm" variant="ghost" onClick={() => refetch()} className={`h-11 ${t.textMuted}`}>
                         <RefreshCw className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
                     </Button>
                     <Button

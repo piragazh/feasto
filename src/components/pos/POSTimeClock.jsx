@@ -4,6 +4,7 @@ import { base44 } from '@/api/base44Client';
 import { toast } from 'sonner';
 import { Clock, Coffee, LogIn, LogOut, Loader2 } from 'lucide-react';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 /**
  * Time clock for the staff member currently signed in to the till.
@@ -14,12 +15,14 @@ import { getStaffSessionToken } from '@/lib/posStaffSession';
  */
 export default function POSTimeClock({ restaurantId, activeStaffMember, posTheme = 'dark' }) {
     const isDark = posTheme === 'dark';
-    const t = {
+    const v2 = usePosV2();
+    const tClassic = {
         panel: isDark ? 'bg-[#151720] border-white/[0.06]' : 'bg-white border-gray-200',
         text:  isDark ? 'text-white' : 'text-gray-900',
         sub:   isDark ? 'text-gray-400' : 'text-gray-500',
         btn:   isDark ? 'bg-white/5 hover:bg-white/10 text-gray-200 border border-white/10' : 'bg-gray-100 hover:bg-gray-200 text-gray-800 border border-gray-200',
     };
+    const t = v2 ? { ...tClassic, panel: 'bg-pos-surface border-pos-line', text: 'text-pos-text', sub: 'text-pos-muted', btn: 'bg-pos-raised hover:bg-pos-line text-pos-text border border-pos-line font-bold' } : tClassic;
     const qc = useQueryClient();
     const [busy, setBusy] = useState(false);
     const [, forceTick] = useState(0);
