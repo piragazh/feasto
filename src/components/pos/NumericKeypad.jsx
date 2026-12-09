@@ -83,7 +83,7 @@ export default function NumericKeypad({ rawValue = '', onRawChange, onComplete, 
                     </Button>
                 ))}
                 <Button onClick={onComplete}
-                    className={`row-span-2 h-full rounded-xl ${okCls}`}>
+                    className={`row-span-2 !h-auto self-stretch rounded-xl ${okCls}`}>
                     {v2 ? 'Done' : 'OK'}
                 </Button>
 
