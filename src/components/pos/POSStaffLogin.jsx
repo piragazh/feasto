@@ -3,6 +3,7 @@ import { UtensilsCrossed, Delete } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { cacheStaffPin, getCachedStaffPin } from './POSOfflineDB';
 import { saveStaffSession } from '@/lib/posStaffSession';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 async function computePinHash(staffId, pin, restaurantId) {
     const data = new TextEncoder().encode(`${staffId}:${pin}:${restaurantId}`);
@@ -18,14 +19,15 @@ const ROLES = {
 };
 
 function PinPad({ onDigit, onBackspace, onSubmit, pin, isDark }) {
+    const v2 = usePosV2();
     const t = {
-        btn:    isDark ? 'bg-white/5 hover:bg-white/10 border border-white/[0.08] text-white' : 'bg-gray-100 hover:bg-gray-200 border border-gray-200 text-gray-900',
+        btn:    v2 ? 'bg-pos-surface hover:bg-pos-raised border border-pos-line text-pos-text shadow-sm' : isDark ? 'bg-white/5 hover:bg-white/10 border border-white/[0.08] text-white' : 'bg-gray-100 hover:bg-gray-200 border border-gray-200 text-gray-900',
         submit: 'bg-accent-500 hover:bg-accent-600 text-white border border-accent-500',
         del:    isDark ? 'bg-white/5 hover:bg-red-500/20 border border-white/[0.08] text-gray-400 hover:text-red-400' : 'bg-gray-100 hover:bg-red-50 border border-gray-200 text-gray-500 hover:text-red-500',
     };
     const digits = ['1','2','3','4','5','6','7','8','9'];
     return (
-        <div className="space-y-2 w-full max-w-[200px]">
+        <div className={`space-y-2 w-full ${v2 ? 'max-w-[280px]' : 'max-w-[200px]'}`}>
             {/* PIN dots */}
             <div className="flex justify-center gap-3 mb-4">
                 {[0,1,2,3].map(i => (
@@ -40,20 +42,20 @@ function PinPad({ onDigit, onBackspace, onSubmit, pin, isDark }) {
             <div className="grid grid-cols-3 gap-2">
                 {digits.map(d => (
                     <button key={d} onClick={() => onDigit(d)} disabled={pin.length >= 4}
-                        className={`h-14 rounded-xl text-xl font-bold transition-all active:scale-95 ${t.btn}`}>
+                        className={`${v2 ? 'h-16 text-2xl' : 'h-14 text-xl'} rounded-xl font-bold transition-all active:scale-95 ${t.btn}`}>
                         {d}
                     </button>
                 ))}
                 <button onClick={onBackspace}
-                    className={`h-14 rounded-xl flex items-center justify-center transition-all active:scale-95 ${t.del}`} aria-label="Delete last digit">
+                    className={`${v2 ? 'h-16' : 'h-14'} rounded-xl flex items-center justify-center transition-all active:scale-95 ${t.del}`} aria-label="Delete last digit">
                     <Delete className="h-5 w-5" />
                 </button>
                 <button onClick={() => onDigit('0')} disabled={pin.length >= 4}
-                    className={`h-14 rounded-xl text-xl font-bold transition-all active:scale-95 ${t.btn}`}>
+                    className={`${v2 ? 'h-16 text-2xl' : 'h-14 text-xl'} rounded-xl font-bold transition-all active:scale-95 ${t.btn}`}>
                     0
                 </button>
                 <button onClick={onSubmit} disabled={pin.length < 4}
-                    className={`h-14 rounded-xl text-base font-bold transition-all active:scale-95 disabled:opacity-30 ${t.submit}`}>
+                    className={`${v2 ? 'h-16 text-xl' : 'h-14 text-base'} rounded-xl font-bold transition-all active:scale-95 disabled:opacity-30 ${t.submit}`}>
                     ✓
                 </button>
             </div>
@@ -242,7 +244,16 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
         }
     };
 
-    const t = {
+    // New POS design: the till's tokens, the keypad on a card with 72px keys,
+    // and the secondary choices as real buttons rather than 13px links.
+    const tV2 = {
+        bg: 'bg-pos-ground', card: 'bg-pos-surface border-pos-line', text: 'text-pos-text', sub: 'text-pos-muted',
+        staffCard: 'bg-pos-surface border-pos-line hover:border-accent-500/60 text-pos-text shadow-sm',
+        staffCardSelected: 'border-accent-500 bg-accent-500/10',
+        skip: 'h-12 px-4 rounded-xl border border-pos-line bg-pos-surface hover:bg-pos-raised text-pos-text !text-sm font-bold !no-underline',
+        key: 'bg-pos-surface hover:bg-pos-raised active:bg-pos-line border border-pos-line text-pos-text shadow-sm',
+    };
+    const t = v2 ? tV2 : {
         bg:      isDark ? 'bg-[#0c0e16]' : 'bg-gray-50',
         card:    isDark ? 'bg-[#151720] border-white/[0.08]' : 'bg-white border-gray-200',
         text:    isDark ? 'text-white' : 'text-gray-900',
@@ -270,8 +281,8 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
                         <UtensilsCrossed className="h-8 w-8 text-white" />
                     </div>
                 )}
-                <h1 className={`${t.text} text-2xl font-bold`}>{restaurant?.name || 'POS'}</h1>
-                <p className={`${t.sub} text-sm mt-1`}>
+                <h1 className={`${t.text} ${v2 ? 'text-3xl font-extrabold tracking-tight' : 'text-2xl font-bold'}`}>{restaurant?.name || 'POS'}</h1>
+                <p className={`${t.sub} ${v2 ? 'text-base font-semibold' : 'text-sm'} mt-1`}>
                     {selected ? `Enter PIN for ${selected.full_name}` : 'Who\'s working today?'}
                 </p>
             </div>
@@ -280,8 +291,8 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
                 /* ── Staff number + PIN ────────────────────────────────────────
                    Default because it reveals nothing before authentication and
                    works with any number of staff. */
-                <div className="w-full max-w-xs">
-                    <div className={`mb-4 h-16 rounded-2xl border flex items-center justify-center ${isDark ? 'bg-black/30 border-white/10' : 'bg-gray-50 border-gray-200'}`}>
+                <div className={v2 ? 'w-full max-w-sm bg-pos-surface border border-pos-line rounded-2xl p-5 shadow-sm' : 'w-full max-w-xs'}>
+                    <div className={`mb-4 h-16 rounded-2xl border flex items-center justify-center ${v2 ? 'bg-pos-ground border-pos-line' : isDark ? 'bg-black/30 border-white/10' : 'bg-gray-50 border-gray-200'}`}>
                         {numberStep === 'number' ? (
                             <span className={`${t.text} text-3xl font-mono font-bold tracking-widest`}>
                                 {staffNumber || <span className={`${t.sub} text-base font-sans font-normal tracking-normal`}>Staff number</span>}
@@ -293,7 +304,7 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
                         )}
                     </div>
 
-                    {error && <p className="text-red-400 text-sm text-center mb-3" role="alert">{error}</p>}
+                    {error && <p className={v2 ? 'pos-tone-danger rounded-xl px-3 py-2 text-sm font-bold text-center mb-3' : 'text-red-400 text-sm text-center mb-3'} role="alert">{error}</p>}
 
                     <div className="grid grid-cols-3 gap-2">
                         {[1,2,3,4,5,6,7,8,9].map(d => (
@@ -313,7 +324,7 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
                                         }
                                     }
                                 }}
-                                className={`h-16 rounded-2xl text-2xl font-bold ${t.key} disabled:opacity-40`}
+                                className={`${v2 ? 'h-[72px] text-3xl' : 'h-16 text-2xl'} rounded-2xl font-bold ${t.key} disabled:opacity-40`}
                             >
                                 {d}
                             </button>
@@ -326,7 +337,8 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
                                 else if (pin.length > 0) setPin(pin.slice(0, -1));
                                 else { setNumberStep('number'); }
                             }}
-                            className={`h-16 rounded-2xl flex items-center justify-center ${t.key} disabled:opacity-40`}
+                            className={`${v2 ? 'h-[72px]' : 'h-16'} rounded-2xl flex items-center justify-center ${t.key} disabled:opacity-40`}
+                            aria-label="Delete last digit"
                         >
                             <Delete className="h-6 w-6" />
                         </button>
@@ -337,7 +349,7 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
                                 if (numberStep === 'number') { if (staffNumber.length < 6) setStaffNumber(staffNumber + '0'); }
                                 else if (pin.length < 6) setPin(pin + '0');
                             }}
-                            className={`h-16 rounded-2xl text-2xl font-bold ${t.key} disabled:opacity-40`}
+                            className={`${v2 ? 'h-[72px] text-3xl' : 'h-16 text-2xl'} rounded-2xl font-bold ${t.key} disabled:opacity-40`}
                         >
                             0
                         </button>
@@ -347,13 +359,13 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
                                 if (numberStep === 'number') { setNumberStep('pin'); setError(''); }
                                 else verifyByNumber(pin);
                             }}
-                            className="h-16 rounded-2xl text-base font-bold bg-accent-500 hover:bg-accent-600 active:bg-accent-700 text-white disabled:opacity-40"
+                            className={`${v2 ? 'h-[72px] text-xl font-extrabold' : 'h-16 text-base font-bold'} rounded-2xl bg-accent-500 hover:bg-accent-600 active:bg-accent-700 text-white disabled:opacity-40`}
                         >
                             {verifying ? '…' : numberStep === 'number' ? 'Next' : 'Enter'}
                         </button>
                     </div>
 
-                    <div className="flex items-center justify-center gap-4 mt-5">
+                    <div className={`flex items-center justify-center mt-5 ${v2 ? 'gap-2 flex-wrap' : 'gap-4'}`}>
                         <button
                             onClick={() => { setMode('list'); setError(''); setPin(''); setStaffNumber(''); setNumberStep('number'); }}
                             className={`text-xs underline ${t.skip}`}
@@ -389,7 +401,7 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
                                             {initials}
                                         </div>
                                         <div className="text-center">
-                                            <p className="font-semibold text-sm leading-tight">{s.full_name.split(' ')[0]}</p>
+                                            <p className={`${v2 ? 'font-extrabold text-base' : 'font-semibold text-sm'} leading-tight`}>{s.full_name.split(' ')[0]}</p>
                                             {s.staff_number && (
                                                 <p className={`${t.sub} text-[11px] font-mono mt-0.5`}>{s.staff_number}</p>
                                             )}
@@ -408,7 +420,7 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
                 </div>
             ) : (
                 /* PIN entry */
-                <div className={`${t.card} border rounded-2xl p-6 flex flex-col items-center gap-4 w-full max-w-xs`}>
+                <div className={`${t.card} border rounded-2xl p-6 flex flex-col items-center gap-4 w-full ${v2 ? 'max-w-sm shadow-sm' : 'max-w-xs'}`}>
                     {/* Selected staff avatar */}
                     <div className="flex flex-col items-center gap-2">
                         <div className={`w-16 h-16 ${ROLES[selected.role]?.color || 'bg-gray-500'} rounded-2xl flex items-center justify-center text-white text-2xl font-bold shadow-lg`}>
@@ -437,7 +449,7 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
                         <p className="text-red-400 text-xs text-center font-medium">{error}</p>
                     )}
 
-                    <button onClick={() => setSelected(null)} className={`text-xs ${t.skip} transition-colors`}>
+                    <button onClick={() => setSelected(null)} className={`text-xs ${t.skip} transition-colors`} data-v2={v2 || undefined}>
                         ← Back
                     </button>
                 </div>
