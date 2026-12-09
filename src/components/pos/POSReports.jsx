@@ -273,7 +273,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
     };
 
     return (
-        <div className="space-y-4 max-h-[calc(100vh-200px)] overflow-y-auto pb-6">
+        <div className={v2 ? 'space-y-4' : 'space-y-4 max-h-[calc(100vh-200px)] overflow-y-auto pb-6'}>
 
             {/* ── Filter Bar ── */}
             {v2 ? (
@@ -385,6 +385,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
                     </Card>
                 ))}
             </div>
+            )}
 
             {/* Empty state. Without it the page shows a full set of £0.00 KPI cards
                 and blank charts, which reads as broken rather than "no trade in
