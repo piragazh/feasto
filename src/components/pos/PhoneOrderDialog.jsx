@@ -4,6 +4,7 @@ import { base44 } from '@/api/base44Client';
 import { toast } from 'sonner';
 import CustomerProfileModal from './CustomerProfileModal';
 import { useRegionCountry } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 const COLLECTION_TIMES = ['ASAP', '10 min', '15 min', '20 min', '25 min', '30 min', '45 min', '1 hour'];
 
@@ -33,6 +34,7 @@ async function autocompletePostcode(partial, signal) {
 }
 
 export default function PhoneOrderDialog({ open, onClose, orderType, onOrderTypeChange, isDark, restaurantId, onDetailsChange }) {
+    const v2 = usePosV2();
     // postcodes.io only knows UK postcodes. Elsewhere the address is typed by
     // hand (and customers can still be searched by what was typed).
     const ukPostcodes = useRegionCountry() === 'GB';
@@ -247,12 +249,24 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
         onClose();
     };
 
-    const bg = isDark ? 'bg-[#151720]' : 'bg-white';
-    const text = isDark ? 'text-white' : 'text-gray-900';
-    const textMuted = isDark ? 'text-gray-400' : 'text-gray-500';
-    const borderCls = isDark ? 'border-white/[0.08]' : 'border-gray-200';
-    const inputCls = `w-full rounded-xl border px-3 py-2.5 text-sm outline-none transition-colors ${isDark ? 'bg-[#0f1117] border-white/[0.08] text-white placeholder-gray-500 focus:border-accent-500/50' : 'bg-gray-50 border-gray-200 text-gray-900 placeholder-gray-400 focus:border-accent-400'}`;
-    const labelCls = `text-xs font-semibold mb-1 block ${textMuted}`;
+    // New POS design (per-till switch): POS tokens, 48px fields and 16px type
+    // (a phone number read back to a caller must be legible at a glance),
+    // 48px toggles and 56px footer actions. Classic below is unchanged.
+    const bg = v2 ? 'bg-pos-surface pos-sheet' : isDark ? 'bg-[#151720]' : 'bg-white';
+    const text = v2 ? 'text-pos-text' : isDark ? 'text-white' : 'text-gray-900';
+    const textMuted = v2 ? 'text-pos-muted' : isDark ? 'text-gray-400' : 'text-gray-500';
+    const borderCls = v2 ? 'border-pos-line' : isDark ? 'border-white/[0.08]' : 'border-gray-200';
+    const inputCls = v2
+        ? 'w-full min-h-[48px] rounded-xl border px-3 py-3 text-base font-semibold outline-none transition-colors bg-pos-ground border-pos-line text-pos-text placeholder:text-pos-muted focus:border-accent-500'
+        : `w-full rounded-xl border px-3 py-2.5 text-sm outline-none transition-colors ${isDark ? 'bg-[#0f1117] border-white/[0.08] text-white placeholder-gray-500 focus:border-accent-500/50' : 'bg-gray-50 border-gray-200 text-gray-900 placeholder-gray-400 focus:border-accent-400'}`;
+    const labelCls = v2 ? 'text-sm font-bold mb-1.5 block text-pos-muted' : `text-xs font-semibold mb-1 block ${textMuted}`;
+    // Segmented toggles (order type, search mode) and their segments.
+    const segWrap = v2 ? 'flex gap-1 p-1 rounded-2xl bg-pos-ground border border-pos-line text-sm font-bold' : `flex rounded-xl overflow-hidden border ${borderCls} text-xs font-semibold`;
+    const segOn = v2 ? 'h-12 rounded-xl bg-pos-surface text-pos-text shadow-sm' : null;
+    const segOff = v2 ? 'h-12 rounded-xl text-pos-muted hover:text-pos-text' : null;
+    const chipOn = 'bg-accent-500 text-white border-accent-500';
+    const chipOff = v2 ? 'border-pos-line text-pos-text hover:border-accent-500/60' : null;
+    const findBtn = v2 ? 'min-h-[48px] px-5 rounded-xl text-sm font-extrabold flex items-center gap-2 bg-accent-500 hover:bg-accent-600 text-white' : null;
 
     return (
         <>
@@ -261,23 +275,23 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                 <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
 
                 {/* Dialog */}
-                <div className={`relative z-10 w-full max-w-xl max-h-[90dvh] flex flex-col rounded-2xl border ${borderCls} ${bg} shadow-2xl overflow-hidden`}>
+                <div className={`relative z-10 w-full ${v2 ? 'max-w-2xl' : 'max-w-xl'} max-h-[90dvh] flex flex-col rounded-2xl border ${borderCls} ${bg} shadow-2xl overflow-hidden`}>
 
                     {/* Header */}
                     <div className={`flex items-center justify-between px-5 py-4 border-b ${borderCls} flex-shrink-0`}>
                         <div className="flex items-center gap-2.5">
-                            <div className="w-8 h-8 rounded-xl bg-accent-500/15 flex items-center justify-center">
-                                <Phone className="h-4 w-4 text-accent-400" />
+                            <div className={`${v2 ? 'w-12 h-12 rounded-2xl' : 'w-8 h-8 rounded-xl'} bg-accent-500/15 flex items-center justify-center`}>
+                                <Phone className={`${v2 ? 'h-6 w-6 text-accent-500' : 'h-4 w-4 text-accent-400'}`} />
                             </div>
                             <div>
-                                <h2 className={`font-bold text-base ${text}`}>Phone Order</h2>
-                                <p className={`text-xs ${textMuted}`}>Enter customer details to proceed</p>
+                                <h2 className={`${v2 ? 'font-extrabold text-xl' : 'font-bold text-base'} ${text}`}>Phone Order</h2>
+                                <p className={`${v2 ? 'text-sm font-medium' : 'text-xs'} ${textMuted}`}>Enter customer details to proceed</p>
                             </div>
                             {incomingCall && (
                                 <span className="text-xs bg-green-500 text-white px-2 py-0.5 rounded-full animate-pulse ml-2">📞 Incoming</span>
                             )}
                         </div>
-                        <button onClick={onClose} className={`w-11 h-11 flex items-center justify-center rounded-xl transition-colors ${isDark ? 'hover:bg-white/10 text-gray-400' : 'hover:bg-gray-100 text-gray-500'}`} aria-label="Close">
+                        <button onClick={onClose} className={`${v2 ? 'w-12 h-12 rounded-full bg-pos-ground hover:bg-pos-line text-pos-text' : `w-11 h-11 rounded-xl ${isDark ? 'hover:bg-white/10 text-gray-400' : 'hover:bg-gray-100 text-gray-500'}`} flex items-center justify-center transition-colors`} aria-label="Close">
                             <X className="h-4 w-4" />
                         </button>
                     </div>
@@ -286,26 +300,26 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                     <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
 
                         {/* Order type toggle */}
-                        <div className={`flex rounded-xl overflow-hidden border ${borderCls} text-xs font-semibold`}>
+                        <div className={segWrap}>
                             {[
                                 { id: 'phone_collection', label: '🏪 Collection' },
                                 { id: 'phone_delivery', label: '🚚 Delivery' },
                             ].map(opt => (
                                 <button key={opt.id} onClick={() => onOrderTypeChange(opt.id)}
-                                    className={`flex-1 py-2.5 transition-colors ${orderType === opt.id ? 'bg-accent-500 text-white' : `${textMuted} ${isDark ? 'hover:bg-white/5' : 'hover:bg-gray-50'}`}`}>
+                                    className={v2 ? `flex-1 transition-colors ${orderType === opt.id ? 'h-12 rounded-xl bg-accent-500 text-white shadow-sm' : segOff}` : `flex-1 py-2.5 transition-colors ${orderType === opt.id ? 'bg-accent-500 text-white' : `${textMuted} ${isDark ? 'hover:bg-white/5' : 'hover:bg-gray-50'}`}`}>
                                     {opt.label}
                                 </button>
                             ))}
                         </div>
 
                         {/* Search mode tabs */}
-                        <div className={`flex rounded-xl overflow-hidden border ${borderCls} text-xs font-semibold`}>
+                        <div className={segWrap}>
                             <button onClick={() => setSearchMode('phone')}
-                                className={`flex-1 py-2 transition-colors ${searchMode === 'phone' ? (isDark ? 'bg-white/10 text-white' : 'bg-gray-100 text-gray-800') : textMuted}`}>
+                                className={v2 ? `flex-1 transition-colors ${searchMode === 'phone' ? segOn : segOff}` : `flex-1 py-2 transition-colors ${searchMode === 'phone' ? (isDark ? 'bg-white/10 text-white' : 'bg-gray-100 text-gray-800') : textMuted}`}>
                                 📞 Search by Phone
                             </button>
                             <button onClick={() => setSearchMode('postcode')}
-                                className={`flex-1 py-2 transition-colors ${searchMode === 'postcode' ? (isDark ? 'bg-white/10 text-white' : 'bg-gray-100 text-gray-800') : textMuted}`}>
+                                className={v2 ? `flex-1 transition-colors ${searchMode === 'postcode' ? segOn : segOff}` : `flex-1 py-2 transition-colors ${searchMode === 'postcode' ? (isDark ? 'bg-white/10 text-white' : 'bg-gray-100 text-gray-800') : textMuted}`}>
                                 📮 Search by Postcode
                             </button>
                         </div>
@@ -324,7 +338,7 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                                         autoFocus
                                     />
                                     <button onClick={() => doPhoneSearch(customerPhone)} disabled={searching}
-                                        className={`px-4 rounded-xl border text-xs font-semibold transition-colors flex items-center gap-1.5 ${isDark ? 'bg-accent-500/10 border-accent-500/30 text-accent-400 hover:bg-accent-500/20' : 'bg-accent-50 border-accent-200 text-accent-600 hover:bg-accent-100'}`}>
+                                        className={findBtn || `px-4 rounded-xl border text-xs font-semibold transition-colors flex items-center gap-1.5 ${isDark ? 'bg-accent-500/10 border-accent-500/30 text-accent-400 hover:bg-accent-500/20' : 'bg-accent-50 border-accent-200 text-accent-600 hover:bg-accent-100'}`}>
                                         {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
                                         {searching ? 'Searching…' : 'Find'}
                                     </button>
@@ -355,7 +369,7 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                                         value={postcode} onChange={e => setPostcode(e.target.value.toUpperCase())}
                                         onKeyDown={e => e.key === 'Enter' && doPostcodeSearch()} />
                                     <button onClick={doPostcodeSearch} disabled={postcodeSearching}
-                                        className={`px-4 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${isDark ? 'bg-accent-500/10 border-accent-500/30 text-accent-400 hover:bg-accent-500/20' : 'bg-accent-50 border-accent-200 text-accent-600 hover:bg-accent-100'}`}>
+                                        className={findBtn || `px-4 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${isDark ? 'bg-accent-500/10 border-accent-500/30 text-accent-400 hover:bg-accent-500/20' : 'bg-accent-50 border-accent-200 text-accent-600 hover:bg-accent-100'}`}>
                                         {postcodeSearching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
                                         Find
                                     </button>
@@ -414,7 +428,7 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                                     </>
                                 )}
                                 <button onClick={saveNewCustomer} disabled={!customerName}
-                                    className="w-full py-2.5 rounded-xl bg-accent-500 text-white text-sm font-bold hover:bg-accent-600 disabled:opacity-50 transition-colors">
+                                    className={`w-full ${v2 ? 'h-12 text-base font-extrabold' : 'py-2.5 text-sm font-bold'} rounded-xl bg-accent-500 text-white hover:bg-accent-600 disabled:opacity-50 transition-colors`}>
                                     Save Customer & Continue
                                 </button>
                             </div>
@@ -440,7 +454,7 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                                     <div className="flex gap-1.5 flex-wrap mb-2">
                                         {foundCustomer.savedAddresses.map((addr, i) => (
                                             <button key={i} onClick={() => setDeliveryAddress(addr.address)}
-                                                className={`flex items-center gap-1 text-xs px-2.5 py-1 rounded-xl border transition-colors ${deliveryAddress === addr.address ? 'bg-accent-500 text-white border-accent-500' : isDark ? 'border-white/[0.08] text-gray-400 hover:border-accent-500/30 hover:text-accent-400' : 'border-gray-200 text-gray-500 hover:border-accent-300 hover:text-accent-500'}`}>
+                                                className={v2 ? `flex items-center gap-1.5 text-sm font-bold h-11 px-3 rounded-xl border transition-colors ${deliveryAddress === addr.address ? chipOn : chipOff}` : `flex items-center gap-1 text-xs px-2.5 py-1 rounded-xl border transition-colors ${deliveryAddress === addr.address ? 'bg-accent-500 text-white border-accent-500' : isDark ? 'border-white/[0.08] text-gray-400 hover:border-accent-500/30 hover:text-accent-400' : 'border-gray-200 text-gray-500 hover:border-accent-300 hover:text-accent-500'}`}>
                                                 {addr.is_default && <Star className="h-2.5 w-2.5" />}
                                                 {addr.label || `Address ${i + 1}`}
                                             </button>
@@ -480,7 +494,7 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                                 <div className="flex gap-2 flex-wrap">
                                     {COLLECTION_TIMES.map(t2 => (
                                         <button key={t2} onClick={() => setCollectionTime(t2)}
-                                            className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${collectionTime === t2 ? 'bg-accent-500 text-white border-accent-500' : `${isDark ? 'border-white/[0.08] text-gray-400 hover:border-accent-500/30 hover:text-accent-400' : 'border-gray-200 text-gray-500 hover:border-accent-300 hover:text-accent-500'}`}`}>
+                                            className={v2 ? `h-12 px-4 rounded-xl text-sm font-bold border transition-colors ${collectionTime === t2 ? chipOn : chipOff}` : `px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${collectionTime === t2 ? 'bg-accent-500 text-white border-accent-500' : `${isDark ? 'border-white/[0.08] text-gray-400 hover:border-accent-500/30 hover:text-accent-400' : 'border-gray-200 text-gray-500 hover:border-accent-300 hover:text-accent-500'}`}`}>
                                             {t2}
                                         </button>
                                     ))}
@@ -507,8 +521,8 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                                     { label: 'Yes — offers by SMS', value: marketingSms, set: setMarketingSms },
                                     { label: 'Yes — offers on WhatsApp', value: marketingWhatsapp, set: setMarketingWhatsapp },
                                 ].map(opt => (
-                                    <label key={opt.label} className={`flex items-center gap-2 text-sm cursor-pointer ${text}`}>
-                                        <input type="checkbox" className="h-4 w-4" checked={opt.value} onChange={e => opt.set(e.target.checked)} />
+                                    <label key={opt.label} className={`flex items-center ${v2 ? 'gap-3 min-h-[44px] text-base font-semibold' : 'gap-2 text-sm'} cursor-pointer ${text}`}>
+                                        <input type="checkbox" className={v2 ? 'h-6 w-6 accent-current' : 'h-4 w-4'} checked={opt.value} onChange={e => opt.set(e.target.checked)} />
                                         {opt.label}
                                     </label>
                                 ))}
@@ -535,12 +549,12 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                     {/* Footer actions */}
                     <div className={`flex gap-3 px-5 py-4 border-t ${borderCls} flex-shrink-0`}>
                         <button onClick={onClose}
-                            className={`flex-1 py-3 rounded-xl border text-sm font-semibold transition-colors ${isDark ? 'border-white/[0.08] text-gray-400 hover:bg-white/5' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
+                            className={v2 ? 'flex-1 h-14 rounded-xl border border-pos-line bg-pos-ground hover:bg-pos-line text-pos-text text-base font-bold transition-colors' : `flex-1 py-3 rounded-xl border text-sm font-semibold transition-colors ${isDark ? 'border-white/[0.08] text-gray-400 hover:bg-white/5' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}>
                             Cancel
                         </button>
                         <button onClick={confirmAndClose} disabled={!customerName}
-                            className="flex-2 flex-grow-[2] py-3 rounded-xl bg-accent-500 hover:bg-accent-600 disabled:opacity-40 text-white text-sm font-bold transition-colors flex items-center justify-center gap-2">
-                            <Phone className="h-4 w-4" />
+                            className={`flex-2 flex-grow-[2] ${v2 ? 'h-14 text-lg font-extrabold' : 'py-3 text-sm font-bold'} rounded-xl bg-accent-500 hover:bg-accent-600 disabled:opacity-40 text-white transition-colors flex items-center justify-center gap-2`}>
+                            <Phone className={v2 ? 'h-5 w-5' : 'h-4 w-4'} />
                             Confirm & Add Items
                         </button>
                     </div>
