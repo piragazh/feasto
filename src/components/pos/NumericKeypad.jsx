@@ -2,6 +2,7 @@ import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Delete } from 'lucide-react';
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 /**
  * String-based numeric keypad — avoids the "typing 0 resets to 0" bug.
@@ -9,6 +10,7 @@ import { useMoney } from '@/lib/MoneyContext';
  */
 export default function NumericKeypad({ rawValue = '', onRawChange, onComplete, isDark = true }) {
     const { money } = useMoney();
+    const v2 = usePosV2();
     const numericValue = rawValue === '' ? 0 : parseInt(rawValue, 10) / 100;
 
     const append = (digit) => {
@@ -24,15 +26,23 @@ export default function NumericKeypad({ rawValue = '', onRawChange, onComplete, 
 
     const clear = () => onRawChange('');
 
-    const displayCls = isDark ? 'bg-gray-700' : 'bg-gray-100';
-    const labelCls = isDark ? 'text-gray-400' : 'text-gray-500';
-    const valueCls = isDark ? 'text-white' : 'text-gray-900';
-    const keyCls = isDark
-        ? 'bg-gray-700 hover:bg-gray-600 text-white border-gray-600'
-        : 'bg-gray-100 hover:bg-gray-200 text-gray-900 border-gray-300';
-    const backspaceCls = isDark
-        ? 'bg-gray-600 hover:bg-gray-500 text-white border-gray-600'
-        : 'bg-gray-200 hover:bg-gray-300 text-gray-900 border-gray-300';
+    // New POS design: keys on the till's own tokens, OK as the accent action.
+    // Sizes come from the pos-key / pos-keypad hooks in index.css (64px keys).
+    const displayCls = v2 ? 'bg-pos-ground border border-pos-line' : isDark ? 'bg-gray-700' : 'bg-gray-100';
+    const labelCls = v2 ? 'text-pos-muted font-extrabold uppercase tracking-wider' : isDark ? 'text-gray-400' : 'text-gray-500';
+    const valueCls = v2 ? 'text-pos-text font-extrabold tabular-nums' : isDark ? 'text-white' : 'text-gray-900';
+    const keyCls = v2
+        ? 'bg-pos-surface hover:bg-pos-ground active:bg-pos-line text-pos-text border-pos-line shadow-sm'
+        : isDark
+            ? 'bg-gray-700 hover:bg-gray-600 text-white border-gray-600'
+            : 'bg-gray-100 hover:bg-gray-200 text-gray-900 border-gray-300';
+    const backspaceCls = v2
+        ? 'bg-pos-ground hover:bg-pos-line text-pos-text border-pos-line'
+        : isDark
+            ? 'bg-gray-600 hover:bg-gray-500 text-white border-gray-600'
+            : 'bg-gray-200 hover:bg-gray-300 text-gray-900 border-gray-300';
+    const clearCls = v2 ? 'pos-tone-danger border border-red-600/30' : 'bg-red-800 hover:bg-red-700 text-white border border-gray-600';
+    const okCls = v2 ? 'bg-accent-500 hover:bg-accent-600 text-white text-xl font-extrabold' : 'bg-green-600 hover:bg-green-700 text-white text-base font-bold';
 
     return (
         <div className="space-y-2">
@@ -62,8 +72,8 @@ export default function NumericKeypad({ rawValue = '', onRawChange, onComplete, 
                     </Button>
                 ))}
                 <Button onClick={clear}
-                    className="pos-key h-12 text-sm font-bold bg-red-800 hover:bg-red-700 text-white border border-gray-600">
-                    CLR
+                    className={`pos-key h-12 text-sm font-bold ${clearCls}`}>
+                    {v2 ? 'Clear' : 'CLR'}
                 </Button>
 
                 {[7, 8, 9].map(k => (
@@ -73,8 +83,8 @@ export default function NumericKeypad({ rawValue = '', onRawChange, onComplete, 
                     </Button>
                 ))}
                 <Button onClick={onComplete}
-                    className="row-span-2 h-full text-base font-bold bg-green-600 hover:bg-green-700 text-white">
-                    OK
+                    className={`row-span-2 h-full rounded-xl ${okCls}`}>
+                    {v2 ? 'Done' : 'OK'}
                 </Button>
 
                 <Button onClick={() => append('0')}
