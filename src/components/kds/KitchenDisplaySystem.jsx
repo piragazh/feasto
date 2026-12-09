@@ -512,7 +512,8 @@ export default function KitchenDisplaySystem({ restaurant }) {
     const lateCount = cooking.filter(o => now - ticketStart(o, lead) >= settings.lateMins * 60000).length;
 
     return (
-        <div className="min-h-screen h-full bg-gray-950 flex flex-col select-none" style={{ fontFamily: "'Inter', sans-serif" }}>
+        {/* data-pos-dark-surface: the kitchen board is always dark; the POS light-mode colour remaps (index.css) must not reach inside it. */}
+        <div data-pos-dark-surface="" className="min-h-screen h-full bg-gray-950 flex flex-col select-none" style={{ fontFamily: "'Inter', sans-serif" }}>
             {/* Top Bar */}
             <div className="bg-gray-900 border-b border-gray-800 px-4 py-2 flex items-center justify-between gap-3 shrink-0 flex-wrap">
                 <div className="flex items-center gap-3 min-w-0">
