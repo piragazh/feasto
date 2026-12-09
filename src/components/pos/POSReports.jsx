@@ -425,8 +425,8 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
                         <ResponsiveContainer width="100%" height={260}>
                             <LineChart data={salesData}>
                                 <CartesianGrid strokeDasharray="3 3" stroke={t.chartGrid} />
-                                <XAxis dataKey="date" stroke={t.chartAxis} tick={{ fontSize: 11 }} />
-                                <YAxis stroke={t.chartAxis} tick={{ fontSize: 11 }} />
+                                <XAxis dataKey="date" stroke={t.chartAxis} tick={{ fontSize: 12 }} />
+                                <YAxis stroke={t.chartAxis} tick={{ fontSize: 12 }} />
                                 <Tooltip contentStyle={t.chartTip} labelStyle={t.chartTipLabel} formatter={v => [`${money(v)}`, 'Revenue']} />
                                 <Line type="monotone" dataKey="total" stroke="#f97316" strokeWidth={2} dot={{ r: 4 }} />
                             </LineChart>
@@ -436,8 +436,8 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
                         <ResponsiveContainer width="100%" height={260}>
                             <BarChart data={menuItemsData}>
                                 <CartesianGrid strokeDasharray="3 3" stroke={t.chartGrid} />
-                                <XAxis dataKey="name" stroke={t.chartAxis} angle={-30} textAnchor="end" height={70} tick={{ fontSize: 10 }} />
-                                <YAxis stroke={t.chartAxis} tick={{ fontSize: 11 }} />
+                                <XAxis dataKey="name" stroke={t.chartAxis} angle={-30} textAnchor="end" height={70} tick={{ fontSize: 12 }} />
+                                <YAxis stroke={t.chartAxis} tick={{ fontSize: 12 }} />
                                 <Tooltip contentStyle={t.chartTip} labelStyle={t.chartTipLabel} />
                                 <Bar dataKey="count" fill="#f97316" name="Qty" />
                             </BarChart>
@@ -447,8 +447,8 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
                         <ResponsiveContainer width="100%" height={260}>
                             <BarChart data={peakHoursData}>
                                 <CartesianGrid strokeDasharray="3 3" stroke={t.chartGrid} />
-                                <XAxis dataKey="hour" stroke={t.chartAxis} tick={{ fontSize: 11 }} />
-                                <YAxis stroke={t.chartAxis} tick={{ fontSize: 11 }} />
+                                <XAxis dataKey="hour" stroke={t.chartAxis} tick={{ fontSize: 12 }} />
+                                <YAxis stroke={t.chartAxis} tick={{ fontSize: 12 }} />
                                 <Tooltip contentStyle={t.chartTip} labelStyle={t.chartTipLabel} />
                                 <Bar dataKey="orders" fill="#3b82f6" name="Orders" />
                             </BarChart>
