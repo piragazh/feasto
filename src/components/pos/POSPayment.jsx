@@ -921,11 +921,11 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                 {payments.length > 0 && (
                     <div className="mt-4 flex flex-wrap gap-2">
                         {payments.map((p, i) => (
-                            <span key={i} className="inline-flex items-center gap-2 h-11 pl-3 pr-1 rounded-xl bg-pos-ground border border-pos-line text-sm font-bold text-pos-text">
+                            <span key={i} className="inline-flex items-center gap-2 h-12 pl-3 pr-0.5 rounded-xl bg-pos-ground border border-pos-line text-sm font-bold text-pos-text">
                                 {p.method === 'card' ? <CreditCard className="h-4 w-4 text-pos-muted" /> : <Banknote className="h-4 w-4 text-pos-muted" />}
                                 <span className="capitalize">{p.method}</span>
                                 <span className="tabular-nums">{money(p.amount)}</span>
-                                <button onClick={() => removePayment(i)} disabled={isProcessing} className="h-9 w-9 rounded-lg flex items-center justify-center text-red-600 hover:bg-red-600/10 disabled:opacity-40" aria-label={`Remove ${p.method} payment of ${money(p.amount)}`}>
+                                <button onClick={() => removePayment(i)} disabled={isProcessing} className="h-11 w-11 rounded-xl flex items-center justify-center text-red-600 hover:bg-red-600/10 disabled:opacity-40" aria-label={`Remove ${p.method} payment of ${money(p.amount)}`}>
                                     <Trash2 className="h-4 w-4" />
                                 </button>
                             </span>
