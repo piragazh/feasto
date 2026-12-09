@@ -499,6 +499,12 @@
 [data-pos-v2] [data-pos-dark-surface] .border-gray-300 { border-color: #d1d5db; }
 [data-pos-v2] [data-pos-dark-surface] .border-gray-400 { border-color: #9ca3af; }
 
+/* Dialogs from the shared UI kit: panel radius, heavier titles, roomier
+   padding - the same sheet language as the payment and option sheets. */
+[data-pos-v2] [role="dialog"].sm\:rounded-lg, [data-pos-v2] [role="alertdialog"].sm\:rounded-lg { border-radius: 20px; }
+[data-pos-v2] [role="dialog"] h2.text-lg, [data-pos-v2] [role="alertdialog"] h2.text-lg { font-size: 1.25rem; font-weight: 800; letter-spacing: -0.01em; }
+[data-pos-v2] [role="dialog"] .text-muted-foreground, [data-pos-v2] [role="alertdialog"] .text-muted-foreground { font-size: 0.9375rem; }
+
 /* Touch: the shared Button's size="sm" drops to 32px from the md breakpoint
    up (md:h-8 md:min-h-0) - exactly the tablet and till widths - so Reports,
    End of Day and Settings carried rows of 32px buttons. Inside the new design
