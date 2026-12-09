@@ -37,6 +37,7 @@ import POSThemeSettings from '@/components/pos/POSThemeSettings.jsx';
 import POSNewOrderAlert from '@/components/pos/POSNewOrderAlert.jsx';
 import { playItemAdded, playItemRemoved } from '@/lib/posSound';
 import { warmPosBackend } from '@/lib/posWarmup';
+import { PosDesignProvider } from '@/lib/PosDesignContext';
 import { toast } from 'sonner';
 import { MoneyProvider } from '@/lib/MoneyContext';
 import { formatMoney } from '@/lib/money';
@@ -379,6 +380,7 @@ export default function POSDashboard() {
     // Staff login screen
     if (showStaffLogin) {
         return (
+            <PosDesignProvider v2={newDesign}>
             <POSStaffLogin
                 staffList={staffList}
                 restaurant={restaurant}
@@ -389,6 +391,7 @@ export default function POSDashboard() {
                 }}
                 onSkip={() => setShowStaffLogin(false)}
             />
+            </PosDesignProvider>
         );
     }
 
@@ -396,6 +399,7 @@ export default function POSDashboard() {
     const money = (amount) => formatMoney(amount, restaurant);
     return (
         <MoneyProvider restaurant={restaurant}>
+        <PosDesignProvider v2={newDesign}>
 <div
             data-pos-root
             data-pos-v2={newDesign ? (isDark ? 'dark' : 'light') : undefined}
@@ -680,7 +684,7 @@ export default function POSDashboard() {
                     it reads as a deliberate settings sheet rather than a clash.
                     Scrolls independently since it is much taller than a POS tab. */}
                 {activeTab === 'settings' && (
-                    <div className="h-full min-h-0 overflow-y-auto rounded-2xl bg-gray-50 border border-gray-200 p-4">
+                    <div className={`h-full min-h-0 overflow-y-auto rounded-2xl p-4 ${newDesign ? 'bg-pos-ground' : 'bg-gray-50 border border-gray-200'}`}>
                         <div className="space-y-6 max-w-5xl mx-auto">
                             <POSThemeSettings
                                 restaurantId={restaurant.id}
@@ -698,6 +702,7 @@ export default function POSDashboard() {
                 )}
             </main>
         </div>
+        </PosDesignProvider>
         </MoneyProvider>
     );
 }
