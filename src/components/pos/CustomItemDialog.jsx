@@ -7,10 +7,12 @@ import { base44 } from '@/api/base44Client';
 import { useQuery } from '@tanstack/react-query';
 import OnScreenKeyboard from './OnScreenKeyboard';
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 export default function CustomItemDialog({ open, onClose, onAdd, restaurantId, posTheme = 'dark' }) {
     const { prefix, symbol } = useMoney();
     const isDark = posTheme === 'dark';
+    const v2 = usePosV2();
     const [itemName, setItemName] = useState('');
     const [itemPrice, setItemPrice] = useState('');
     const [showKeyboard, setShowKeyboard] = useState(false);
@@ -61,16 +63,17 @@ export default function CustomItemDialog({ open, onClose, onAdd, restaurantId, p
         onClose();
     };
 
-    const dlg = isDark ? 'bg-gray-800 border-gray-700 text-white' : 'bg-white border-gray-200 text-gray-900';
-    const labelCls = isDark ? 'text-white' : 'text-gray-900';
-    const inputCls = isDark ? 'bg-gray-700 border-gray-600 text-white' : 'bg-gray-50 border-gray-300 text-gray-900';
-    const inactTabCls = isDark ? 'bg-gray-700 text-gray-300 hover:bg-gray-600' : 'bg-gray-100 text-gray-600 hover:bg-gray-200';
-    const quickBtnCls = isDark ? 'bg-gray-700 hover:bg-gray-600 text-white border border-gray-600' : 'bg-gray-100 hover:bg-gray-200 text-gray-900 border border-gray-200';
-    const cancelCls = isDark ? 'bg-gray-700 hover:bg-gray-600 text-white border-gray-600' : 'bg-gray-100 hover:bg-gray-200 text-gray-900 border-gray-300';
+    // New POS design: the till's tokens; quick items as tiles, 56px fields and actions.
+    const dlg = v2 ? 'pos-sheet bg-pos-surface border-pos-line text-pos-text p-6' : isDark ? 'bg-gray-800 border-gray-700 text-white' : 'bg-white border-gray-200 text-gray-900';
+    const labelCls = v2 ? 'text-pos-muted text-sm font-bold' : isDark ? 'text-white' : 'text-gray-900';
+    const inputCls = v2 ? 'bg-pos-ground border-pos-line text-pos-text !h-14 !text-xl font-bold rounded-xl' : isDark ? 'bg-gray-700 border-gray-600 text-white' : 'bg-gray-50 border-gray-300 text-gray-900';
+    const inactTabCls = v2 ? 'bg-pos-ground text-pos-text hover:bg-pos-line' : isDark ? 'bg-gray-700 text-gray-300 hover:bg-gray-600' : 'bg-gray-100 text-gray-600 hover:bg-gray-200';
+    const quickBtnCls = v2 ? 'bg-pos-surface hover:bg-pos-ground text-pos-text border border-pos-line !h-16 rounded-xl' : isDark ? 'bg-gray-700 hover:bg-gray-600 text-white border border-gray-600' : 'bg-gray-100 hover:bg-gray-200 text-gray-900 border border-gray-200';
+    const cancelCls = v2 ? 'pos-sheet-cta bg-pos-ground hover:bg-pos-line text-pos-text border-pos-line' : isDark ? 'bg-gray-700 hover:bg-gray-600 text-white border-gray-600' : 'bg-gray-100 hover:bg-gray-200 text-gray-900 border-gray-300';
 
     return (
         <Dialog open={open} onOpenChange={onClose}>
-            <DialogContent className={`${dlg} max-w-md max-h-[85dvh] overflow-y-auto ${showKeyboard ? 'pb-80' : ''}`}>
+            <DialogContent className={`${dlg} ${v2 ? 'max-w-lg' : 'max-w-md'} max-h-[85dvh] overflow-y-auto ${showKeyboard ? 'pb-80' : ''}`}>
                 <DialogHeader>
                     <DialogTitle className={`${labelCls} text-xl`}>Add Custom Item</DialogTitle>
                     <DialogDescription>Enter the item name and price to add to the cart</DialogDescription>
@@ -87,7 +90,7 @@ export default function CustomItemDialog({ open, onClose, onAdd, restaurantId, p
                                     <button
                                         key={cat}
                                         onClick={() => setActiveTab(cat)}
-                                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+                                        className={`${v2 ? 'h-11 px-4 text-sm font-bold' : 'px-3 py-1.5 text-xs font-semibold'} rounded-xl transition-all ${
                                             currentTab === cat ? 'bg-accent-500 text-white' : inactTabCls
                                         }`}
                                     >
@@ -108,8 +111,8 @@ export default function CustomItemDialog({ open, onClose, onAdd, restaurantId, p
                                     className={`${quickBtnCls} h-auto py-3`}
                                 >
                                     <div className="text-left w-full">
-                                        <div className="text-sm font-medium">{item.name}</div>
-                                        <div className="text-xs text-accent-400">
+                                        <div className={v2 ? 'text-base font-bold truncate' : 'text-sm font-medium'}>{item.name}</div>
+                                        <div className={v2 ? 'text-sm font-extrabold text-accent-500 tabular-nums' : 'text-xs text-accent-400'}>
                                             {prefix}{typeof item.price === 'number' ? item.price.toFixed(2) : item.price}
                                         </div>
                                     </div>
@@ -160,7 +163,7 @@ export default function CustomItemDialog({ open, onClose, onAdd, restaurantId, p
                     <Button
                         onClick={handleAdd}
                         disabled={!itemName.trim() || !itemPrice || isNaN(parseFloat(itemPrice)) || parseFloat(itemPrice) <= 0}
-                        className="flex-1 bg-accent-500 hover:bg-accent-600 text-white disabled:opacity-50"
+                        className={`flex-1 bg-accent-500 hover:bg-accent-600 text-white disabled:opacity-50 ${v2 ? 'pos-sheet-cta' : ''}`}
                     >
                         Add to Cart
                     </Button>
