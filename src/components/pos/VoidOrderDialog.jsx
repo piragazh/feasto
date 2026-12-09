@@ -11,6 +11,7 @@ import {
     AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 const REASON_CODES = [
     { value: 'customer_changed_mind', label: 'Customer changed mind' },
@@ -25,6 +26,7 @@ const REASON_CODES = [
 
 export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark = true, overrideToken }) {
     const { money } = useMoney();
+    const v2 = usePosV2();
     const [reasonCode, setReasonCode] = useState('');
     const [reasonNote, setReasonNote] = useState('');
     const [isVoiding, setIsVoiding] = useState(false);
@@ -72,14 +74,14 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
 
     return (
         <AlertDialog open={open} onOpenChange={(v) => { if (!v) { setReasonCode(''); setReasonNote(''); onClose(); } }}>
-            <AlertDialogContent className={isDark ? 'bg-[#151720] border-white/[0.08] text-white' : 'bg-white border-gray-200 text-gray-900'}>
+            <AlertDialogContent className={v2 ? 'pos-sheet bg-pos-surface border-pos-line text-pos-text p-6 sm:max-w-lg' : isDark ? 'bg-[#151720] border-white/[0.08] text-white' : 'bg-white border-gray-200 text-gray-900'}>
                 <AlertDialogHeader>
                     <AlertDialogTitle className="flex items-center gap-2">
                         <Ban className="h-5 w-5 text-red-500" />
                         Void Order
                     </AlertDialogTitle>
                     <AlertDialogDescription>
-                        Voiding order <strong>#{order?.id?.slice(0, 8)}</strong> ({money((order?.total || 0))}).
+                        Voiding order <strong>#{order?.order_number || order?.id?.slice(0, 8)}</strong> ({money((order?.total || 0))}).
                         {order?.payment_method === 'card' && (
                             <span className="block mt-2 text-accent-400 font-medium">
                                 Card payment detected — refund will be flagged for admin review.
@@ -89,6 +91,21 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
                 </AlertDialogHeader>
 
                 <div className="space-y-3 py-2">
+                    {v2 ? (
+                        <div role="radiogroup" aria-label="Reason">
+                            <p className="text-sm font-bold text-pos-muted mb-2">Reason *</p>
+                            <div className="grid grid-cols-2 gap-2">
+                                {REASON_CODES.map(r => (
+                                    <button key={r.value} type="button" role="radio" aria-checked={reasonCode === r.value}
+                                        onClick={() => setReasonCode(r.value)}
+                                        className={`h-12 px-3 rounded-xl border-2 text-sm font-bold text-left transition-colors ${
+                                            reasonCode === r.value ? 'border-red-600 bg-red-600/10 text-pos-text' : 'border-pos-line bg-pos-surface text-pos-text hover:border-red-600/50'}`}>
+                                        {r.label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    ) : (
                     <div>
                         <Label className={`${labelCls} mb-1.5`}>Reason *</Label>
                         <select
@@ -100,26 +117,27 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
                             {REASON_CODES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
                         </select>
                     </div>
+                    )}
                     <div>
                         <Label className={`${labelCls} mb-1.5`}>Note (optional)</Label>
                         <Textarea
                             value={reasonNote}
                             onChange={(e) => setReasonNote(e.target.value)}
                             placeholder="Additional details..."
-                            className={isDark ? 'bg-[#1a1d27] border-white/[0.08] text-white' : 'bg-white border-gray-200 text-gray-900'}
+                            className={v2 ? 'bg-pos-ground border-pos-line text-pos-text text-base' : isDark ? 'bg-[#1a1d27] border-white/[0.08] text-white' : 'bg-white border-gray-200 text-gray-900'}
                             rows={2}
                         />
                     </div>
                 </div>
 
                 <AlertDialogFooter>
-                    <AlertDialogCancel className={isDark ? 'bg-white/5 text-white border-white/[0.08]' : ''}>
+                    <AlertDialogCancel className={v2 ? 'pos-sheet-cta px-6 bg-pos-ground hover:bg-pos-line text-pos-text border-pos-line' : isDark ? 'bg-white/5 text-white border-white/[0.08]' : ''}>
                         Cancel
                     </AlertDialogCancel>
                     <AlertDialogAction
                         onClick={(e) => { e.preventDefault(); handleVoid(); }}
                         disabled={!reasonCode || isVoiding}
-                        className="bg-red-600 hover:bg-red-700 text-white disabled:opacity-50"
+                        className={`bg-red-600 hover:bg-red-700 text-white disabled:opacity-50 ${v2 ? 'pos-sheet-cta px-6' : ''}`}
                     >
                         {isVoiding ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <Ban className="h-4 w-4 mr-1" />}
                         Void Order
