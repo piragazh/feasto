@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { base44 } from '@/api/base44Client';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from "@/components/ui/button";
-import { Users, Settings, Grid3x3, LayoutGrid } from 'lucide-react';
+import { Users, Settings, Grid3x3, LayoutGrid, ArrowLeft, UtensilsCrossed, ArrowRightLeft, Ban, Edit2, CreditCard } from 'lucide-react';
+import { usePosV2 } from '@/lib/PosDesignContext';
+import { PosScreenHeader, PosSegmented, PosButton, PosBadge } from './POSUIKit';
 import { toast } from 'sonner';
 import TableActionsDialog from './TableActionsDialog';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
@@ -20,7 +22,19 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     // This view was hardcoded dark (text-white / bg-gray-800), so the whole
     // Tables tab stayed dark when the operator switched the POS to light mode.
     const isDark = posTheme === 'dark';
-    const t = {
+    // New POS design (per-till switch): same keys, POS tokens.
+    const v2 = usePosV2();
+    const tV2 = {
+        text: 'text-pos-text', textSub: 'text-pos-muted', textMuted: 'text-pos-muted',
+        panel: 'bg-pos-surface border-pos-line',
+        toggle: 'bg-pos-ground text-pos-text hover:bg-pos-line',
+        tableIdle: 'bg-pos-surface border-pos-line',
+        iconBtn: 'text-pos-muted hover:text-pos-text',
+        grid: 'rgb(var(--pos-line))',
+        backBtn: 'bg-pos-surface text-pos-text border-pos-line hover:bg-pos-ground',
+        tileAction: 'bg-pos-surface border border-pos-line text-pos-muted hover:text-pos-text shadow-md',
+    };
+    const tClassic = {
         text:     isDark ? 'text-white'        : 'text-gray-900',
         textSub:  isDark ? 'text-gray-400'     : 'text-gray-500',
         textMuted:isDark ? 'text-gray-500'     : 'text-gray-400',
@@ -34,6 +48,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
             ? 'bg-gray-900/90 border border-white/20 text-gray-300 hover:text-white hover:bg-gray-800 shadow-lg'
             : 'bg-white border border-gray-300 text-gray-500 hover:text-gray-900 shadow-lg',
     };
+    const t = v2 ? tV2 : tClassic;
 
     const [showPayment, setShowPayment] = useState(false);
     const [viewingTable, setViewingTable] = useState(null);
@@ -215,10 +230,11 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
         const allItems = ordersForTable.flatMap(o => o.items);
         return (
             <div className="flex flex-col h-full min-h-0">
-                <div className="flex items-center justify-between mb-4">
+                {/* New design: the payment screen has its own title and Edit button. */}
+                {!v2 && <div className="flex items-center justify-between mb-4">
                     <h2 className={`${t.text} font-bold text-2xl`}>{viewingTable.table_number} – Payment</h2>
                     <Button onClick={() => { setShowPayment(false); setViewingTable(null); }} variant="outline" className={t.backBtn}>Back</Button>
-                </div>
+                </div>}
                 {/* skipOrderCreation is ESSENTIAL here.
                     The orders already exist - they were created when the cart was
                     sent to the table. Without this flag POSPayment created a
@@ -228,6 +244,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     existingOrderIds lets the receipt and cash-drawer path
                     reference the real orders. */}
                 <POSPayment
+                    ticketTitle={viewingTable.table_number}
                     cart={allItems}
                     cartTotal={total}
                     skipOrderCreation
@@ -253,6 +270,14 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
 
         return (
             <div className="flex flex-col h-full min-h-0 gap-3">
+                {v2 ? (
+                    <PosScreenHeader
+                        icon={UtensilsCrossed}
+                        title={viewingTable.table_number}
+                        subtitle={`${ordersForTable.length} order${ordersForTable.length !== 1 ? 's' : ''} · ${viewingTable.capacity} seats`}
+                        actions={<PosButton variant="secondary" size="lg" icon={ArrowLeft} onClick={() => setViewingTable(null)}>All tables</PosButton>}
+                    />
+                ) : (
                 <div className="flex items-center justify-between flex-shrink-0">
                     <div>
                         <h2 className={`${t.text} font-bold text-2xl`}>{viewingTable.table_number}</h2>
@@ -262,19 +287,20 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     </div>
                     <Button onClick={() => setViewingTable(null)} variant="outline" className={`${t.backBtn} h-11 px-4`}>Back</Button>
                 </div>
+                )}
 
                 <div className={`flex-1 min-h-0 overflow-y-auto ${t.panel} border rounded-2xl p-3 space-y-3`}>
                     {ordersForTable.map(order => (
-                        <div key={order.id} className={`border ${isDark ? 'border-white/10' : 'border-gray-200'} rounded-xl p-3`}>
+                        <div key={order.id} className={v2 ? 'border border-pos-line bg-pos-raised rounded-2xl p-4' : `border ${isDark ? 'border-white/10' : 'border-gray-200'} rounded-xl p-3`}>
                             <div className="flex items-center justify-between mb-2">
-                                <span className={`${t.text} font-semibold text-sm`}>
+                                <span className={`${t.text} ${v2 ? 'font-extrabold text-base' : 'font-semibold text-sm'}`}>
                                     {order.order_number ? `#${order.order_number}` : `#${order.id.slice(-6)}`}
                                 </span>
                                 <span className={`${t.text} font-bold tabular-nums`}>{money(Number(order.total || 0))}</span>
                             </div>
                             <div className="space-y-1 mb-3">
                                 {(order.items || []).map((it, i) => (
-                                    <div key={i} className={`flex items-center justify-between gap-2 ${t.textSub} text-xs`}>
+                                    <div key={i} className={`flex items-center justify-between gap-2 ${v2 ? 'text-pos-text text-sm font-semibold py-0.5' : `${t.textSub} text-xs`}`}>
                                         <span className="truncate pr-1 flex-1 min-w-0">
                                             {it.quantity}x {it.name}
                                             {it.fired && <span className="ml-1 text-green-500">✓</span>}
@@ -286,7 +312,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                             value={courseOf(it)}
                                             onChange={(e) => assignLine(order, i, { course: e.target.value })}
                                             aria-label={`Course for ${it.name}`}
-                                            className={`h-9 rounded-xl px-1 text-[11px] ${isDark ? 'bg-black/30 border border-white/10 text-white' : 'bg-white border border-gray-300'}`}
+                                            className={v2 ? 'h-11 rounded-xl px-2 text-sm font-semibold bg-pos-surface border border-pos-line text-pos-text' : `h-9 rounded-xl px-1 text-[11px] ${isDark ? 'bg-black/30 border border-white/10 text-white' : 'bg-white border border-gray-300'}`}
                                         >
                                             {COURSES.map(c => <option key={c} value={c}>{COURSE_LABELS[c]}</option>)}
                                         </select>
@@ -294,7 +320,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                             value={seatOf(it) || ''}
                                             onChange={(e) => assignLine(order, i, { seat: e.target.value === '' ? 0 : Number(e.target.value) })}
                                             aria-label={`Seat for ${it.name}`}
-                                            className={`h-9 rounded-xl px-1 text-[11px] ${isDark ? 'bg-black/30 border border-white/10 text-white' : 'bg-white border border-gray-300'}`}
+                                            className={v2 ? 'h-11 rounded-xl px-2 text-sm font-semibold bg-pos-surface border border-pos-line text-pos-text' : `h-9 rounded-xl px-1 text-[11px] ${isDark ? 'bg-black/30 border border-white/10 text-white' : 'bg-white border border-gray-300'}`}
                                         >
                                             <option value="">Table</option>
                                             {Array.from({ length: Math.max(Number(viewingTable.capacity) || 0, 8) }, (_, n) => n + 1)
@@ -332,6 +358,13 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                 posUpdateOrder re-prices from the live menu, and
                                 posVoidOrder requires a reason code and refuses a
                                 double void. */}
+                            {v2 ? (
+                                <div className="grid grid-cols-3 gap-2">
+                                    <PosButton variant="secondary" size="lg" icon={Edit2} onClick={() => setEditingOrder(order)}>Edit items</PosButton>
+                                    <PosButton variant="secondary" size="lg" icon={ArrowRightLeft} onClick={() => setMovingOrder(order)}>Move table</PosButton>
+                                    <PosButton variant="secondary" size="lg" icon={Ban} onClick={() => setVoidingOrder(order)} className="!text-red-700 hover:!bg-red-600/10">Void</PosButton>
+                                </div>
+                            ) : (
                             <div className="grid grid-cols-3 gap-2">
                                 <Button
                                     onClick={() => setEditingOrder(order)}
@@ -355,15 +388,21 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                     Void
                                 </Button>
                             </div>
+                            )}
                         </div>
                     ))}
                 </div>
 
                 <div className={`flex items-center justify-between gap-3 flex-shrink-0 ${t.panel} border rounded-2xl p-3`}>
                     <div>
-                        <p className={`${t.textSub} text-xs font-semibold uppercase tracking-wide`}>Table total</p>
-                        <p className={`${t.text} text-3xl font-bold tabular-nums leading-none`}>{money(total)}</p>
+                        <p className={`${t.textSub} text-xs ${v2 ? 'font-extrabold uppercase tracking-wider' : 'font-semibold uppercase tracking-wide'}`}>Table total</p>
+                        <p className={`${t.text} ${v2 ? 'text-4xl font-extrabold tracking-tight' : 'text-3xl font-bold'} tabular-nums leading-none mt-1`}>{money(total)}</p>
                     </div>
+                    {v2 ? (
+                        <PosButton variant="primary" size="hero" icon={CreditCard} onClick={() => setShowPayment(true)} disabled={ordersForTable.length === 0}>
+                            Take payment
+                        </PosButton>
+                    ) : (
                     <Button
                         onClick={() => setShowPayment(true)}
                         disabled={ordersForTable.length === 0}
@@ -371,6 +410,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     >
                         Take Payment
                     </Button>
+                    )}
                 </div>
 
                 {editingOrder && (
@@ -447,6 +487,32 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     return (
         <div className="flex flex-col h-full w-full gap-4">
             {/* Toolbar */}
+            {v2 ? (
+                <PosScreenHeader
+                    icon={LayoutGrid}
+                    title="Tables"
+                    subtitle={`${tables.length} tables · ${tableOrders.length} active orders`}
+                    actions={(
+                        <>
+                            <div className="hidden lg:flex items-center gap-1.5">
+                                <PosBadge tone="success">Available</PosBadge>
+                                <PosBadge tone="accent">Occupied</PosBadge>
+                                <PosBadge tone="info">Reserved</PosBadge>
+                                <PosBadge tone="warning">Needs cleaning</PosBadge>
+                            </div>
+                            <PosSegmented
+                                ariaLabel="Table view"
+                                value={viewMode}
+                                onChange={setViewMode}
+                                options={[
+                                    { value: 'floorplan', label: 'Floor plan', icon: LayoutGrid },
+                                    { value: 'grid', label: 'Grid', icon: Grid3x3 },
+                                ]}
+                            />
+                        </>
+                    )}
+                />
+            ) : (<>
             <div className="flex items-center justify-between">
                 <div>
                     <h2 className={`${t.text} font-bold text-xl`}>Tables</h2>
@@ -484,6 +550,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     </span>
                 ))}
             </div>
+            </>)}
 
             {/* ── Floor Plan View ── */}
             {viewMode === 'floorplan' && (
