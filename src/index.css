@@ -479,6 +479,26 @@
 [data-pos-v2="dark"] .pos-tone-danger,   [data-pos-v2="dark"] .pos-tone-text-danger   { color: #fca5a5; }
 [data-pos-v2="dark"] .pos-tone-info,     [data-pos-v2="dark"] .pos-tone-text-info     { color: #93c5fd; }
 
+/* The kitchen board is a deliberately dark surface in either mode. The light
+   remaps above would turn its pale-on-dark text dark-on-dark, so inside it the
+   grey utilities keep their own values. */
+[data-pos-v2] [data-pos-dark-surface] .text-gray-900 { color: #111827; }
+[data-pos-v2] [data-pos-dark-surface] .text-gray-800 { color: #1f2937; }
+[data-pos-v2] [data-pos-dark-surface] .text-gray-700 { color: #374151; }
+[data-pos-v2] [data-pos-dark-surface] .text-gray-600 { color: #4b5563; }
+[data-pos-v2] [data-pos-dark-surface] .text-gray-500 { color: #6b7280; }
+[data-pos-v2] [data-pos-dark-surface] .text-gray-400 { color: #9ca3af; }
+[data-pos-v2] [data-pos-dark-surface] .text-gray-300 { color: #d1d5db; }
+[data-pos-v2] [data-pos-dark-surface] .text-gray-200 { color: #e5e7eb; }
+[data-pos-v2] [data-pos-dark-surface] .bg-gray-50 { background-color: #f9fafb; }
+[data-pos-v2] [data-pos-dark-surface] .bg-gray-100 { background-color: #f3f4f6; }
+[data-pos-v2] [data-pos-dark-surface] .bg-gray-200 { background-color: #e5e7eb; }
+[data-pos-v2] [data-pos-dark-surface] .bg-gray-300 { background-color: #d1d5db; }
+[data-pos-v2] [data-pos-dark-surface] .border-gray-100 { border-color: #f3f4f6; }
+[data-pos-v2] [data-pos-dark-surface] .border-gray-200 { border-color: #e5e7eb; }
+[data-pos-v2] [data-pos-dark-surface] .border-gray-300 { border-color: #d1d5db; }
+[data-pos-v2] [data-pos-dark-surface] .border-gray-400 { border-color: #9ca3af; }
+
 /* Touch: the shared Button's size="sm" drops to 32px from the md breakpoint
    up (md:h-8 md:min-h-0) - exactly the tablet and till widths - so Reports,
    End of Day and Settings carried rows of 32px buttons. Inside the new design
