@@ -390,6 +390,80 @@
 [data-pos-v2] .hover\:bg-green-700:hover, [data-pos-v2] .hover\:bg-green-500:hover { background-color: #166534; }
 [data-pos-v2] .hover\:bg-emerald-700:hover { background-color: #065f46; }
 
+/* ── New POS design (stage 6): every remaining classic colour ────────────────
+   Stage 2b mapped the four hard-coded darks. The POS's other screens and
+   dialogs still painted with Tailwind's cool greys and white overlays
+   (bg-white/5, border-white/[0.08], text-gray-300 on dark; text-gray-900,
+   bg-gray-200, border-gray-300 on light), which is what made Payment, Orders,
+   History, Reports, End of Day, Staff and every dialog read as the old POS
+   beside the new sales screen. Inside the new design they all take the warm
+   neutral tokens. Semantic colours (red, amber, green, blue) are left alone:
+   they carry meaning. Classic POS unchanged. */
+[data-pos-v2="dark"] .bg-white\/5, [data-pos-v2="dark"] .bg-white\/\[0\.03\], [data-pos-v2="dark"] .bg-white\/\[0\.04\],
+[data-pos-v2="dark"] .bg-white\/\[0\.05\], [data-pos-v2="dark"] .bg-black\/20, [data-pos-v2="dark"] .bg-black\/30 { background-color: rgb(var(--pos-raised)); }
+[data-pos-v2="dark"] .bg-white\/10, [data-pos-v2="dark"] .bg-white\/\[0\.06\], [data-pos-v2="dark"] .bg-white\/\[0\.07\],
+[data-pos-v2="dark"] .bg-white\/\[0\.08\], [data-pos-v2="dark"] .bg-gray-600, [data-pos-v2="dark"] .bg-gray-500 { background-color: rgb(var(--pos-line)); }
+[data-pos-v2="dark"] .hover\:bg-white\/5:hover, [data-pos-v2="dark"] .hover\:bg-white\/10:hover, [data-pos-v2="dark"] .hover\:bg-white\/\[0\.08\]:hover,
+[data-pos-v2="dark"] .hover\:bg-gray-600:hover, [data-pos-v2="dark"] .hover\:bg-gray-500:hover, [data-pos-v2="dark"] .hover\:bg-gray-700:hover { background-color: rgb(var(--pos-line)); }
+[data-pos-v2="dark"] .bg-gray-900, [data-pos-v2="dark"] .bg-gray-950 { background-color: rgb(var(--pos-ground)); }
+[data-pos-v2="dark"] .border-white\/5, [data-pos-v2="dark"] .border-white\/10, [data-pos-v2="dark"] .border-white\/\[0\.04\], [data-pos-v2="dark"] .border-white\/\[0\.05\],
+[data-pos-v2="dark"] .border-white\/\[0\.06\], [data-pos-v2="dark"] .border-white\/\[0\.08\], [data-pos-v2="dark"] .border-white\/\[0\.1\], [data-pos-v2="dark"] .border-white\/\[0\.12\],
+[data-pos-v2="dark"] .border-gray-800, [data-pos-v2="dark"] .border-gray-500 { border-color: rgb(var(--pos-line)); }
+[data-pos-v2="dark"] .text-gray-200, [data-pos-v2="dark"] .text-gray-300 { color: rgb(var(--pos-text)); }
+[data-pos-v2="dark"] .text-gray-400 { color: rgb(var(--pos-muted)); }
+[data-pos-v2="dark"] .text-gray-700, [data-pos-v2="dark"] .text-gray-800 { color: rgb(var(--pos-muted)); }
+[data-pos-v2="dark"] .hover\:text-white:hover, [data-pos-v2="dark"] .hover\:text-gray-200:hover, [data-pos-v2="dark"] .hover\:text-gray-300:hover { color: rgb(var(--pos-text)); }
+[data-pos-v2="dark"] .placeholder-gray-500::placeholder, [data-pos-v2="dark"] .placeholder-gray-600::placeholder,
+[data-pos-v2="dark"] .placeholder\:text-gray-500::placeholder { color: rgb(var(--pos-muted)); }
+[data-pos-v2="light"] .text-gray-900, [data-pos-v2="light"] .text-gray-800, [data-pos-v2="light"] .text-gray-700 { color: rgb(var(--pos-text)); }
+[data-pos-v2="light"] .text-gray-600, [data-pos-v2="light"] .text-gray-300 { color: rgb(var(--pos-muted)); }
+[data-pos-v2="light"] .hover\:text-gray-900:hover, [data-pos-v2="light"] .hover\:text-gray-700:hover, [data-pos-v2="light"] .hover\:text-gray-600:hover { color: rgb(var(--pos-text)); }
+[data-pos-v2="light"] .bg-gray-200, [data-pos-v2="light"] .bg-gray-300 { background-color: rgb(var(--pos-kbd)); }
+[data-pos-v2="light"] .hover\:bg-gray-100:hover, [data-pos-v2="light"] .hover\:bg-gray-50:hover { background-color: rgb(var(--pos-ground)); }
+[data-pos-v2="light"] .hover\:bg-gray-200:hover, [data-pos-v2="light"] .hover\:bg-gray-300:hover { background-color: rgb(var(--pos-line)); }
+[data-pos-v2="light"] .border-gray-300, [data-pos-v2="light"] .border-gray-400 { border-color: rgb(var(--pos-line)); }
+[data-pos-v2="light"] .placeholder-gray-400::placeholder, [data-pos-v2="light"] .placeholder\:text-gray-400::placeholder { color: rgb(var(--pos-muted)); }
+
+/* Components built on the shared UI kit (dialogs, cards, inputs, selects,
+   tabs, menus) read these variables; inside the new design they become the
+   POS tokens, so Reports, Staff, Settings and every dialog match the till in
+   both modes. HSL triplets of the RGB tokens above. */
+[data-pos-v2="light"] {
+    --background: 45 13% 94%; --foreground: 40 6% 10%;
+    --card: 0 0% 100%; --card-foreground: 40 6% 10%;
+    --popover: 0 0% 100%; --popover-foreground: 40 6% 10%;
+    --muted: 45 13% 94%; --muted-foreground: 40 5% 34%;
+    --accent: 45 13% 94%; --accent-foreground: 40 6% 10%;
+    --secondary: 40 12% 91%; --secondary-foreground: 40 6% 10%;
+    --primary: 40 6% 10%; --primary-foreground: 0 0% 100%;
+    --border: 43 11% 88%; --input: 43 11% 88%;
+}
+[data-pos-v2="dark"] {
+    --background: 220 15% 8%; --foreground: 60 7% 94%;
+    --card: 218 13% 12%; --card-foreground: 60 7% 94%;
+    --popover: 218 13% 12%; --popover-foreground: 60 7% 94%;
+    --muted: 218 14% 16%; --muted-foreground: 222 7% 69%;
+    --accent: 218 14% 16%; --accent-foreground: 60 7% 94%;
+    --secondary: 218 14% 16%; --secondary-foreground: 60 7% 94%;
+    --primary: 60 7% 94%; --primary-foreground: 220 15% 8%;
+    --border: 220 12% 20%; --input: 220 12% 20%;
+    color-scheme: dark;
+}
+/* Hard-coded white panels in shared-kit screens (bg-white cards in Reports,
+   Staff, Settings) follow the dark surface too. */
+[data-pos-v2="dark"] .bg-white:not(.text-red-700):not(.text-accent-800):not([data-keep-white]) { background-color: rgb(var(--pos-surface)); }
+[data-pos-v2="dark"] .bg-gray-50, [data-pos-v2="dark"] .bg-gray-100 { background-color: rgb(var(--pos-raised)); }
+[data-pos-v2="dark"] .border-gray-100, [data-pos-v2="dark"] .border-gray-200, [data-pos-v2="dark"] .border-gray-300 { border-color: rgb(var(--pos-line)); }
+[data-pos-v2="dark"] .text-gray-900, [data-pos-v2="dark"] .text-black { color: rgb(var(--pos-text)); }
+[data-pos-v2="dark"] .text-gray-600, [data-pos-v2="dark"] .text-gray-500 { color: rgb(var(--pos-muted)); }
+[data-pos-v2="dark"] .bg-gray-200, [data-pos-v2="dark"] .bg-gray-300 { background-color: rgb(var(--pos-line)); }
+
+/* Type: nothing on the till below 12px, and the small label size steps up to
+   13px - read at arm's length on a counter, Tailwind's 12px text-xs is the
+   single biggest reason a screen looks like an office app, not a terminal. */
+[data-pos-v2] .text-xs { font-size: 0.8125rem; line-height: 1.15rem; }
+[data-pos-v2] .text-\[10px\], [data-pos-v2] .text-\[11px\] { font-size: 12px; }
+
 /* ── Brand colours on customer pages ─────────────────────────────────────────
  * Active while useBrandAccent (src/lib/useBrandAccent.js) has set the
  * restaurant's brand on <html>: Checkout, TrackOrder, TableOrder, Kiosk and the
