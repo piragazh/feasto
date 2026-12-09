@@ -414,7 +414,7 @@ function SourceBadge({ order }) {
                                         label: 'apply a discount', orderId: order.id, amount: order.total, context: `Discount on order ${order.order_number || order.id.slice(-6)}`,
                                     })}><Percent className="h-5 w-5 mr-3" />Discount / coupon</DropdownMenuItem>
                                     <DropdownMenuSeparator />
-                                    <DropdownMenuItem className="h-12 text-base font-semibold pos-tone-text-danger focus:pos-tone-text-danger" onSelect={() => guard(PERMISSIONS.ORDER_VOID, (ovr) => setVoidingOrder({ ...order, __override: ovr }), {
+                                    <DropdownMenuItem className="h-12 text-base font-semibold pos-tone-text-danger" onSelect={() => guard(PERMISSIONS.ORDER_VOID, (ovr) => setVoidingOrder({ ...order, __override: ovr }), {
                                         label: 'void an order', orderId: order.id, amount: order.total,
                                         context: `Void order ${order.order_number || order.id.slice(-6)} - ${formatMoney(Number(order.total || 0), restaurant)}`,
                                     })}><Ban className="h-5 w-5 mr-3" />Void order</DropdownMenuItem>
