@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
-import { Search, ChevronDown, ChevronUp, Calendar, Filter, Printer, Loader2 } from 'lucide-react';
+import { Search, ChevronDown, ChevronUp, Calendar, Filter, Printer, Loader2, History, ReceiptText, PoundSterling, TrendingUp } from 'lucide-react';
+import { usePosV2 } from '@/lib/PosDesignContext';
+import { PosScreenHeader, PosSegmented, PosStat, PosBadge, PosEmpty } from './POSUIKit';
 import { toast } from 'sonner';
 import { printOrderTicket } from '@/lib/printUtils';
 import { Input } from '@/components/ui/input';
@@ -36,6 +38,90 @@ const DATE_PRESETS = [
     { label: 'Last 30 days',getDates: () => ({ from: startOfDay(subDays(new Date(), 29)), to: endOfDay(new Date()) }) },
     { label: 'All time',   getDates: () => ({ from: null, to: null }) },
 ];
+
+const STATUS_TONE = {
+    pending: 'warning', confirmed: 'info', preparing: 'accent', out_for_delivery: 'info',
+    ready_for_collection: 'success', delivered: 'success', collected: 'success',
+    cancelled: 'danger', refunded: 'neutral', refund_requested: 'warning', refund_rejected_by_restaurant: 'danger',
+};
+
+/** History row in the new POS design: 64px row, status chip, large total; tap to expand. */
+function OrderRowV2({ order, restaurant }) {
+    const { money } = useMoney();
+    const [expanded, setExpanded] = useState(false);
+    const [printing, setPrinting] = useState(false);
+    const reprint = async () => {
+        setPrinting(true);
+        try {
+            const result = await printOrderTicket(order, restaurant);
+            if (result.printed.length > 0) toast.success(`Printed via ${result.printed.map(p => p.name).join(', ')}`);
+            else toast.error(`Print failed: ${result.failed[0]?.error || 'no printer set up - see Settings > Printing'}`, { duration: 6000 });
+        } catch (e) {
+            toast.error('Print failed: ' + (e?.message || 'unknown error'));
+        } finally {
+            setPrinting(false);
+        }
+    };
+    return (
+        <div className="bg-pos-surface border border-pos-line rounded-2xl overflow-hidden">
+            <button onClick={() => setExpanded(p => !p)} aria-expanded={expanded}
+                className="w-full min-h-[64px] flex items-center gap-4 px-4 py-3 text-left hover:bg-pos-raised transition-colors">
+                <div className="min-w-0 w-40 flex-shrink-0">
+                    <p className="text-base font-extrabold text-pos-text truncate">{order.order_number || `#${order.id.slice(-6).toUpperCase()}`}</p>
+                    <p className="text-sm font-semibold text-pos-muted tabular-nums">{format(new Date(order.created_date), 'dd MMM, HH:mm')}</p>
+                </div>
+                <PosBadge tone={STATUS_TONE[order.status] || 'neutral'}>{STATUS_LABELS[order.status] || order.status}</PosBadge>
+                <span className="hidden md:block text-sm font-semibold text-pos-muted truncate">
+                    {ORDER_TYPE_LABELS[order.order_type] || order.order_type}{order.guest_name ? ` · ${order.guest_name}` : ''}
+                </span>
+                <span className="ml-auto text-lg font-extrabold tabular-nums text-pos-text">{money(order.total)}</span>
+                {expanded ? <ChevronUp className="h-5 w-5 text-pos-muted" /> : <ChevronDown className="h-5 w-5 text-pos-muted" />}
+            </button>
+            {expanded && (
+                <div className="border-t border-pos-line px-4 py-4 grid gap-4 md:grid-cols-[minmax(0,1fr)_280px]">
+                    <div className="space-y-2">
+                        {(order.items || []).map((item, i) => (
+                            <div key={i} className="flex items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                    <p className="text-sm font-bold text-pos-text">{item.quantity}× {item.name}</p>
+                                    {item.customizations && Object.keys(item.customizations).length > 0 && (
+                                        <p className="text-sm text-pos-muted">
+                                            {Object.entries(item.customizations).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`).join(' · ')}
+                                        </p>
+                                    )}
+                                </div>
+                                <p className="text-sm font-bold tabular-nums text-pos-text flex-shrink-0">{money(item.price * item.quantity)}</p>
+                            </div>
+                        ))}
+                        {order.notes && <p className="mt-2 rounded-xl pos-tone-warning px-3 py-2 text-sm font-semibold">{order.notes}</p>}
+                    </div>
+                    <div className="space-y-3">
+                        {(order.guest_name || order.delivery_address || order.phone || order.table_number) && (
+                            <div className="rounded-xl bg-pos-ground p-3 text-sm">
+                                <p className="text-xs font-extrabold uppercase tracking-wider text-pos-muted mb-1">Customer</p>
+                                {order.guest_name && <p className="font-bold text-pos-text">{order.guest_name}</p>}
+                                {order.phone && <p className="text-pos-muted">{order.phone}</p>}
+                                {order.delivery_address && <p className="text-pos-muted">{order.delivery_address}</p>}
+                                {order.table_number && <p className="text-pos-muted">Table {order.table_number}</p>}
+                            </div>
+                        )}
+                        <div className="space-y-1 text-sm">
+                            {order.discount > 0 && <div className="flex justify-between"><span className="text-pos-muted font-semibold">Discount</span><span className="pos-tone-text-success font-bold">−{money(order.discount)}</span></div>}
+                            {order.delivery_fee > 0 && <div className="flex justify-between"><span className="text-pos-muted font-semibold">Delivery</span><span className="text-pos-text font-bold">{money(order.delivery_fee)}</span></div>}
+                            <div className="flex justify-between items-baseline"><span className="text-pos-text font-extrabold">Total</span><span className="text-xl font-extrabold tabular-nums text-pos-text">{money(order.total)}</span></div>
+                            {order.payment_method && <p className="text-pos-muted font-semibold text-right capitalize">Paid by {order.payment_method.replace('_', ' ')}</p>}
+                        </div>
+                        <button type="button" onClick={reprint} disabled={printing}
+                            className="w-full h-12 rounded-xl border border-pos-line bg-pos-surface hover:bg-pos-ground text-pos-text text-sm font-extrabold flex items-center justify-center gap-2 disabled:opacity-50">
+                            {printing ? <Loader2 className="h-5 w-5 animate-spin" /> : <Printer className="h-5 w-5" />}
+                            Reprint receipt
+                        </button>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
 
 function OrderRow({ order, t, isDark, restaurant }) {
     const { money } = useMoney();
@@ -170,6 +256,7 @@ function OrderRow({ order, t, isDark, restaurant }) {
 export default function POSOrderHistory({ restaurantId, posTheme = 'dark', restaurant }) {
     const { money, prefix } = useMoney();
     const isDark = posTheme === 'dark';
+    const v2 = usePosV2();
     const t = {
         text:     isDark ? 'text-white'     : 'text-gray-900',
         textMuted:isDark ? 'text-gray-400'  : 'text-gray-500',
@@ -224,6 +311,57 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
     });
 
     const totalRevenue = filtered.filter(o => !['cancelled', 'refunded'].includes(o.status)).reduce((s, o) => s + (o.total || 0), 0);
+    const paidCount = filtered.filter(o => !['cancelled', 'refunded'].includes(o.status)).length;
+
+    // ── New POS design ───────────────────────────────────────────────────────────────────
+    if (v2) {
+        const selectCls = 'h-12 px-3 rounded-xl bg-pos-surface border border-pos-line text-sm font-bold text-pos-text outline-none focus:border-accent-500';
+        return (
+            <div className="flex flex-col h-full min-h-0 gap-4">
+                <PosScreenHeader
+                    icon={History}
+                    title="Order history"
+                    subtitle={`${datePreset} · ${filtered.length} order${filtered.length === 1 ? '' : 's'}`}
+                    actions={(
+                        <label className="relative block w-[min(320px,32vw)]">
+                            <span className="sr-only">Search orders</span>
+                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-pos-muted pointer-events-none" aria-hidden="true" />
+                            <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Number, name or address"
+                                className="w-full h-12 pl-10 pr-3 rounded-xl bg-pos-surface border border-pos-line text-base font-semibold text-pos-text placeholder:text-pos-muted outline-none focus:border-accent-500" />
+                        </label>
+                    )}
+                />
+                <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+                    <PosSegmented ariaLabel="Date range" value={datePreset} onChange={setDatePreset}
+                        options={DATE_PRESETS.map(p => ({ value: p.label, label: p.label }))} />
+                    <div className="ml-auto flex items-center gap-2">
+                        <select aria-label="Status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className={selectCls}>
+                            <option value="all">All statuses</option>
+                            {Object.entries(STATUS_LABELS).map(([val, label]) => <option key={val} value={val}>{label}</option>)}
+                        </select>
+                        <select aria-label="Order type" value={typeFilter} onChange={e => setTypeFilter(e.target.value)} className={selectCls}>
+                            <option value="all">All types</option>
+                            {Object.entries(ORDER_TYPE_LABELS).map(([val, label]) => <option key={val} value={val}>{label}</option>)}
+                        </select>
+                    </div>
+                </div>
+                <div className="grid grid-cols-3 gap-3 flex-shrink-0">
+                    <PosStat icon={ReceiptText} label="Orders" value={filtered.length} />
+                    <PosStat icon={PoundSterling} tone="accent" label="Revenue" value={money(totalRevenue)} hint="Excludes cancelled and refunded" />
+                    <PosStat icon={TrendingUp} label="Average order" value={money(paidCount ? totalRevenue / paidCount : 0)} />
+                </div>
+                <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
+                    {isLoading ? (
+                        [0, 1, 2, 3].map(i => <div key={i} className="h-16 rounded-2xl bg-pos-surface border border-pos-line animate-pulse" />)
+                    ) : filtered.length === 0 ? (
+                        <PosEmpty icon={Filter} title="No orders found" hint="Try another date range or clear the filters." />
+                    ) : (
+                        filtered.map(order => <OrderRowV2 key={order.id} order={order} restaurant={restaurant} />)
+                    )}
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className="flex flex-col h-full min-h-0 gap-3">
