@@ -127,16 +127,18 @@ export default function QuickItemLookupDialog({ open, onClose, menuItems, onItem
                                     <Button
                                         key={btn}
                                         onClick={() => handleNumpadInput(btn)}
-                                        className={`h-12 text-lg font-bold ${isDark ? 'bg-gray-700 hover:bg-gray-600 text-white' : 'bg-gray-100 hover:bg-gray-200 text-gray-900'}`}
+                                        className={v2 ? 'pos-key h-14 text-xl font-extrabold bg-pos-raised hover:bg-pos-line text-pos-text border border-pos-line' : `h-12 text-lg font-bold ${isDark ? 'bg-gray-700 hover:bg-gray-600 text-white' : 'bg-gray-100 hover:bg-gray-200 text-gray-900'}`}
                                     >
                                         {btn}
                                     </Button>
                                 ))}
                                 <Button
                                     onClick={() => handleNumpadInput('backspace')}
-                                    className={`col-span-3 h-12 ${isDark ? 'bg-red-600 hover:bg-red-700' : 'bg-red-500 hover:bg-red-600'} text-white font-semibold`}
+                                    aria-label="Delete last digit"
+                                    className={v2 ? 'col-span-3 h-14 pos-tone-danger font-bold text-base hover:opacity-90' : `col-span-3 h-12 ${isDark ? 'bg-red-600 hover:bg-red-700' : 'bg-red-500 hover:bg-red-600'} text-white font-semibold`}
                                 >
-                                    Clear
+                                    {/* It removes one digit, so it is labelled Delete, not Clear. */}
+                                    Delete
                                 </Button>
                             </div>
 
