@@ -112,7 +112,7 @@ export default function BillSplitDialog({ order, open, onClose, onUpdate, posThe
                             <div className="flex gap-2">
                                 <Button
                                     onClick={handleSplitEvenly}
-                                    className={v2 ? "flex-1 pos-sheet-cta" : "flex-1 bg-green-600 hover:bg-green-700"}
+                                    className={v2 ? "flex-1 pos-sheet-cta bg-accent-600 hover:bg-accent-700 text-white" : "flex-1 bg-green-600 hover:bg-green-700"}
                                 >
                                     Split Evenly
                                 </Button>

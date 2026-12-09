@@ -234,7 +234,7 @@ export default function SplitBillDialog({ open, onClose, orders, table, onSplitC
                         <Button onClick={onClose} variant="outline" className="flex-1">
                             Cancel
                         </Button>
-                        <Button onClick={handleProcessSplit} className={v2 ? "flex-1 pos-sheet-cta" : "flex-1 bg-green-600 hover:bg-green-700"}>
+                        <Button onClick={handleProcessSplit} className={v2 ? "flex-1 pos-sheet-cta bg-accent-600 hover:bg-accent-700 text-white" : "flex-1 bg-green-600 hover:bg-green-700"}>
                             Process Split Payment
                         </Button>
                     </div>

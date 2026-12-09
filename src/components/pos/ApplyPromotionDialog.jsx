@@ -155,7 +155,7 @@ export default function ApplyPromotionDialog({
                         <Button
                             onClick={handleManualApply}
                             disabled={!manualCode.trim() || validating === manualCode.trim().toUpperCase() || couponLimitReached || hasManualDiscount}
-                            className={v2 ? "pos-sheet-cta h-12 px-5 shrink-0" : "bg-accent-500 hover:bg-accent-600 shrink-0"}
+                            className={v2 ? "pos-sheet-cta h-12 px-5 shrink-0 bg-accent-600 hover:bg-accent-700 text-white" : "bg-accent-500 hover:bg-accent-600 shrink-0"}
                         >
                             {validating === manualCode.trim().toUpperCase()
                                 ? <Loader2 className="h-4 w-4 animate-spin" />
@@ -221,7 +221,7 @@ export default function ApplyPromotionDialog({
                                                 size="sm"
                                                 onClick={() => validateAndApply(coupon.code)}
                                                 disabled={!meetsMinimum || isValidating || couponLimitReached || hasManualDiscount}
-                                                className={v2 ? "pos-sheet-cta h-12 px-5 shrink-0 disabled:opacity-40" : "h-11 bg-green-600 hover:bg-green-700 disabled:opacity-40 shrink-0"}
+                                                className={v2 ? "pos-sheet-cta h-12 px-5 shrink-0 bg-accent-600 hover:bg-accent-700 text-white disabled:opacity-40" : "h-11 bg-green-600 hover:bg-green-700 disabled:opacity-40 shrink-0"}
                                             >
                                                 {isValidating
                                                     ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
