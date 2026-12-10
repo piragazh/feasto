@@ -1,0 +1,67 @@
+{
+  "name": "WaitlistEntry",
+  "type": "object",
+  "properties": {
+    "restaurant_id": {
+      "type": "string",
+      "description": "Restaurant this guest is waiting at"
+    },
+    "guest_name": {
+      "type": "string",
+      "description": "Name the party is waiting under"
+    },
+    "phone": {
+      "type": "string",
+      "description": "Mobile number to text when the table is ready (optional)"
+    },
+    "party_size": {
+      "type": "number",
+      "minimum": 1,
+      "description": "Number of guests"
+    },
+    "quoted_minutes": {
+      "type": "number",
+      "description": "Wait time quoted to the guest, in minutes"
+    },
+    "notes": {
+      "type": "string",
+      "description": "Seating preference or other notes (e.g. high chair, window)"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "waiting",
+        "notified",
+        "seated",
+        "left"
+      ],
+      "default": "waiting",
+      "description": "waiting -> notified (texted / called) -> seated, or left without being seated"
+    },
+    "added_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the guest joined the list"
+    },
+    "notified_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "seated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "table_id": {
+      "type": "string",
+      "description": "Table the party was seated at"
+    },
+    "table_number": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "restaurant_id",
+    "guest_name",
+    "party_size"
+  ]
+}
