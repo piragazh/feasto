@@ -72,6 +72,23 @@
       },
       "description": "IDs of other tables merged with this one"
     },
+    "seated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the current party sat down (drives the table timer)"
+    },
+    "party_size": {
+      "type": "number",
+      "description": "Covers seated at the table now"
+    },
+    "guest_name": {
+      "type": "string",
+      "description": "Name of the party seated now (e.g. from the waitlist)"
+    },
+    "waitlist_entry_id": {
+      "type": "string",
+      "description": "Waitlist entry the current party came from"
+    },
     "is_active": {
       "type": "boolean",
       "default": true,
