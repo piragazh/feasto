@@ -472,7 +472,7 @@ function SourceBadge({ order }) {
                     )}
                 />
 
-                {sourceOptions.length > 2 || sourceFilter !== 'all' ? (
+                {sourceOptions.length > 1 ? (
                     <div role="group" aria-label="Filter by order source" className="flex flex-wrap gap-2 flex-shrink-0">
                         {sourceOptions.map(o => {
                             const on = sourceFilter === o.value;
@@ -571,7 +571,7 @@ function SourceBadge({ order }) {
         <div>
             <OrderSearch onSearch={handleSearch} />
 
-            {(sourceOptions.length > 2 || sourceFilter !== 'all') && (
+            {(sourceOptions.length > 1) && (
                 <div role="group" aria-label="Filter by order source" className="flex flex-wrap gap-2 mb-4">
                     {sourceOptions.map(o => (
                         <button key={o.value} type="button" aria-pressed={sourceFilter === o.value} onClick={() => setSourceFilter(o.value)}
