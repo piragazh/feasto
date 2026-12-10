@@ -63,5 +63,11 @@
     "restaurant_id",
     "guest_name",
     "party_size"
-  ]
+  ],
+  "rls": {
+    "read": { "$or": [ { "user_condition": { "role": "user" } }, { "user_condition": { "role": "admin" } } ] },
+    "create": { "$or": [ { "user_condition": { "role": "user" } }, { "user_condition": { "role": "admin" } } ] },
+    "update": { "$or": [ { "user_condition": { "role": "user" } }, { "user_condition": { "role": "admin" } } ] },
+    "delete": { "user_condition": { "role": "admin" } }
+  }
 }
