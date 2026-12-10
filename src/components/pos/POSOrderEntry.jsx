@@ -260,7 +260,8 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     const dineInActive = orderType === 'dine_in';
     const { data: tableOrders = [], refetch: refetchTableOrders } = useQuery({
         queryKey: ['pos-table-orders', restaurantId],
-        queryFn: () => base44.entities.Order.filter({ restaurant_id: restaurantId, order_type: 'dine_in', status: { $in: ['preparing', 'confirmed', 'pending'] } }),
+        // Ready orders stay on their table until paid - see pos-table-logic.js.
+        queryFn: async () => (await base44.entities.Order.filter({ restaurant_id: restaurantId, order_type: 'dine_in', status: { $in: OPEN_TABLE_STATUSES } }) || []).filter(isOpenTableOrder),
         enabled: !!restaurantId && dineInActive,
         refetchInterval: dineInActive ? 3000 : false,
         // Don't burn a request re-fetching data we just received when the
@@ -534,7 +535,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     };
 
     const handlePaymentComplete = async () => {
-        const ordersForTable = tableOrders.filter(o => o.table_id === viewingTable?.id);
+        const ordersForTable = tableOrders.filter(o => o.table_id === viewingTable?.id && isUnpaid(o));
         try {
             if (!navigator.onLine) {
                 // Queue status updates for later sync
@@ -660,8 +661,9 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         }
 
         // Dine-in
-        const ordersForTable = tableOrders.filter(o => o.table_id === viewingTable.id);
-        const total = ordersForTable.reduce((s, o) => s + o.total, 0);
+        // Charge only what is still unpaid on the table.
+        const ordersForTable = tableOrders.filter(o => o.table_id === viewingTable.id && isUnpaid(o));
+        const total = tableAmountDue(ordersForTable);
         return (
             <div className={`flex flex-col h-full min-h-0 ${t.bg}`}>
                 {!newDesign && <div className="flex items-center justify-between mb-4">
@@ -683,7 +685,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                             <Scissors className="h-5 w-5" aria-hidden="true" /> Split bill
                         </button>
                     )}
-                    cart={ordersForTable.flatMap(o => o.items)} cartTotal={total} onPaymentComplete={handlePaymentComplete} onBackToCart={() => { setShowPayment(false); setViewMode('tables'); }} posTheme={posTheme} restaurant={restaurant} restaurantId={restaurantId} restaurantName={restaurant?.name} skipOrderCreation={true} existingOrderIds={ordersForTable.map(o => o.id)} />
+                    cart={ordersForTable.flatMap(o => o.items || [])} cartTotal={total} onPaymentComplete={handlePaymentComplete} onBackToCart={() => { setShowPayment(false); setViewMode('tables'); }} posTheme={posTheme} restaurant={restaurant} restaurantId={restaurantId} restaurantName={restaurant?.name} skipOrderCreation={true} existingOrderIds={ordersForTable.map(o => o.id)} />
                 {splitBillOpen && <SplitBillDialog open={splitBillOpen} onClose={() => setSplitBillOpen(false)} orders={ordersForTable} table={viewingTable} onSplitCalculated={() => {
                     setSplitBillOpen(false);
                     // Deliberately does NOT complete the payment - the split is a
