@@ -569,3 +569,11 @@ html.brand-font body { font-family: var(--brand-font); }
 @media (prefers-reduced-motion: reduce) {
   .credit-dot { animation: none; opacity: 1; transform: none; }
 }
+
+/* Visible, touch-friendly scrollbar for POS rails (category list etc.).
+   A list that can scroll must look like it can - staff on a till have no
+   scroll wheel hint otherwise. */
+.pos-scroll { scrollbar-width: thin; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.pos-scroll::-webkit-scrollbar { width: 8px; }
+.pos-scroll::-webkit-scrollbar-track { background: transparent; }
+.pos-scroll::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.45); border-radius: 9999px; }

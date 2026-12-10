@@ -21,11 +21,11 @@ export default function POSCategoryPanel({ categories, selectedCategory, onSelec
     ];
 
     return (
-        <div className={`col-span-1 md:col-span-2 ${t.panel} border ${POS_RADIUS.panel} overflow-hidden flex flex-col`}>
+        <div className={`h-full min-h-0 ${t.panel} border ${POS_RADIUS.panel} overflow-hidden flex flex-col`}>
             <div className={`px-4 py-3 border-b ${t.panelHead} flex-shrink-0`}>
                 <h2 className={`${t.textMuted} text-xs font-semibold uppercase tracking-wider`}>Categories</h2>
             </div>
-            <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1 scrollbar-hide">
+            <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1 pos-scroll">
                 {entries.map(({ id, label, count }) => {
                     const active = selectedCategory === id;
                     return (
