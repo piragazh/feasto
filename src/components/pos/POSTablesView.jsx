@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
+import useTableDrag from './useTableDrag';
 import { base44 } from '@/api/base44Client';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from "@/components/ui/button";
-import { Users, Settings, Grid3x3, LayoutGrid, ArrowLeft, UtensilsCrossed, ArrowRightLeft, Ban, Edit2, CreditCard } from 'lucide-react';
+import { Users, Settings, Grid3x3, LayoutGrid, ArrowLeft, UtensilsCrossed, ArrowRightLeft, Ban, Edit2, CreditCard, Move, Check } from 'lucide-react';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { PosScreenHeader, PosSegmented, PosButton, PosBadge } from './POSUIKit';
 import { toast } from 'sonner';
@@ -56,6 +57,10 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     const [tableActionsOpen, setTableActionsOpen] = useState(false);
     const [selectedTableForActions, setSelectedTableForActions] = useState(null);
     const [viewMode, setViewMode] = useState('floorplan'); // 'floorplan' | 'grid'
+    // Arrange the floor right here on the till: tap "Edit layout", drag the
+    // tables, tap Done. Positions save as each table is dropped.
+    const [editLayout, setEditLayout] = useState(false);
+    const floorRef = useRef(null);
 
     const { data: tables = [], refetch: refetchTables } = useQuery({
         queryKey: ['pos-tables', restaurantId],
@@ -80,6 +85,19 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
         enabled: !!restaurantId,
         refetchInterval: 3000,
         staleTime: 0,
+    });
+
+    const { bind: dragBind, positionOf, draggingId, dragStyle } = useTableDrag({
+        containerRef: floorRef,
+        enabled: editLayout,
+        onDrop: async (id, position) => {
+            try {
+                await base44.entities.RestaurantTable.update(id, { position });
+                await refetchTables();
+            } catch (e) {
+                toast.error('Could not save the table position: ' + (e?.message || 'unknown error'));
+            }
+        },
     });
 
     const [movingOrder, setMovingOrder] = useState(null);   // order being moved to another table
@@ -523,10 +541,15 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                 <PosBadge tone="info">Reserved</PosBadge>
                                 <PosBadge tone="warning">Needs cleaning</PosBadge>
                             </div>
+                            {viewMode === 'floorplan' && (
+                                <PosButton variant={editLayout ? 'primary' : 'secondary'} size="lg" icon={editLayout ? Check : Move} onClick={() => setEditLayout(v => !v)}>
+                                    {editLayout ? 'Done' : 'Edit layout'}
+                                </PosButton>
+                            )}
                             <PosSegmented
                                 ariaLabel="Table view"
                                 value={viewMode}
-                                onChange={setViewMode}
+                                onChange={(v) => { setViewMode(v); setEditLayout(false); }}
                                 options={[
                                     { value: 'floorplan', label: 'Floor plan', icon: LayoutGrid },
                                     { value: 'grid', label: 'Grid', icon: Grid3x3 },
@@ -542,6 +565,12 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     <p className={`${t.textSub} text-xs`}>{tables.length} tables · {tableOrders.length} active orders</p>
                 </div>
                 <div className="flex gap-2">
+                    {viewMode === 'floorplan' && (
+                        <Button size="sm" onClick={() => setEditLayout(v => !v)}
+                            className={`h-11 px-3 ${editLayout ? 'bg-accent-500 hover:bg-accent-600 text-white' : t.toggle}`}>
+                            {editLayout ? <><Check className="h-4 w-4 mr-1.5" /> Done</> : <><Move className="h-4 w-4 mr-1.5" /> Edit layout</>}
+                        </Button>
+                    )}
                     <Button
                         size="sm"
                         onClick={() => setViewMode('floorplan')}
@@ -551,7 +580,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     </Button>
                     <Button
                         size="sm"
-                        onClick={() => setViewMode('grid')}
+                        onClick={() => { setViewMode('grid'); setEditLayout(false); }}
                         className={`h-11 px-3 ${viewMode === 'grid' ? 'bg-accent-500 hover:bg-accent-600 text-white' : t.toggle}`}
                     >
                         <Grid3x3 className="h-4 w-4 mr-1.5" /> Grid
@@ -576,8 +605,14 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
             </>)}
 
             {/* ── Floor Plan View ── */}
+            {viewMode === 'floorplan' && editLayout && (
+                <div role="status" className={`${v2 ? 'pos-tone-info' : 'bg-blue-500/15 text-blue-300 border border-blue-500/30'} rounded-xl px-4 py-3 text-sm font-bold`}>
+                    Drag tables to arrange your floor. Each table saves when you let go. Tap Done when finished.
+                </div>
+            )}
             {viewMode === 'floorplan' && (
                 <div
+                    ref={floorRef}
                     className={`flex-1 ${t.panel} ${v2 ? 'rounded-2xl' : 'rounded-xl'} border relative overflow-auto`}
                     style={{
                         minHeight: '500px',
@@ -592,7 +627,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                         </div>
                     )}
                     {tables.map((table, idx) => {
-                        const pos = table.position || { x: (idx % 6) * 110 + 20, y: Math.floor(idx / 6) * 110 + 20 };
+                        const pos = positionOf(table, { x: (idx % 6) * 110 + 20, y: Math.floor(idx / 6) * 110 + 20 });
                         const orders = getTableOrders(table.id);
                         const total = getTableTotal(table.id);
                         const hasOrders = orders.length > 0;
@@ -601,9 +636,10 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                         return (
                             <div
                                 key={table.id}
-                                className={`absolute flex flex-col items-center justify-center border-2 select-none transition-all ${shapeClass(table.shape || 'square')} ${floorPlanStatusColor(table.status, hasOrders)} ${hasOrders ? 'cursor-pointer hover:scale-105' : 'cursor-default'}`}
-                                style={{ left: `${pos.x}px`, top: `${pos.y}px`, width: `${w}px`, height: `${TABLE_H}px` }}
-                                onClick={() => { if (hasOrders) { setViewingTable(table); setShowPayment(false); } }}
+                                className={`absolute flex flex-col items-center justify-center border-2 select-none transition-all ${shapeClass(table.shape || 'square')} ${floorPlanStatusColor(table.status, hasOrders)} ${editLayout ? (draggingId === table.id ? 'shadow-2xl z-20 scale-105 ring-2 ring-accent-500' : 'ring-1 ring-dashed ring-accent-500/50') : hasOrders ? 'cursor-pointer hover:scale-105' : 'cursor-default'}`}
+                                style={{ left: `${pos.x}px`, top: `${pos.y}px`, width: `${w}px`, height: `${TABLE_H}px`, ...(dragStyle || {}), transition: draggingId === table.id ? 'none' : undefined }}
+                                {...dragBind(table, { w, h: TABLE_H })}
+                                onClick={() => { if (editLayout) return; openTable(table, hasOrders); }}
                             >
                                 {/* Status dot */}
                                 <div className={`absolute top-2 right-2 w-2.5 h-2.5 rounded-full ${statusBadgeColor(table.status)}`} />
