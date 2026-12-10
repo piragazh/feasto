@@ -410,7 +410,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
 
                 <div className={`flex items-center justify-between gap-3 flex-shrink-0 ${t.panel} border rounded-2xl p-3`}>
                     <div>
-                        <p className={`${t.textSub} text-xs ${v2 ? 'font-extrabold uppercase tracking-wider' : 'font-semibold uppercase tracking-wide'}`}>Table total</p>
+                        <p className={`${t.textSub} text-xs ${v2 ? 'font-extrabold uppercase tracking-wider' : 'font-semibold uppercase tracking-wide'}`}>Amount due</p>
                         <p className={`${t.text} ${v2 ? 'text-4xl font-extrabold tracking-tight' : 'text-3xl font-bold'} tabular-nums leading-none mt-1`}>{money(total)}</p>
                     </div>
                     {/* Everything on the table already paid (e.g. paid at the
@@ -633,6 +633,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                     <>
                                         <p className={`${v2 ? 'pos-tone-text-accent text-sm font-bold' : 'text-accent-300 text-[11px]'} mt-0.5`}>{orders.length} order{orders.length !== 1 ? 's' : ''}</p>
                                         <p className={`${t.text} font-bold text-sm`}>{money(total)}</p>
+                                        {hasReadyFood(table.id) && <p className="text-[11px] font-bold pos-tone-text-success text-green-500">Food ready</p>}
                                     </>
                                 ) : (
                                     <p className={`${t.textSub} text-[11px] capitalize mt-0.5`}>{table.status?.replace('_', ' ')}</p>
@@ -687,6 +688,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                             <>
                                                 <p className="text-accent-400 text-[11px]">{orders.length} order{orders.length !== 1 ? 's' : ''}</p>
                                                 <p className={`${t.text} font-bold text-sm`}>{money(total)}</p>
+                                                {hasReadyFood(table.id) && <p className="text-[11px] font-bold pos-tone-text-success text-green-500">Food ready</p>}
                                             </>
                                         ) : (
                                             <p className={`${t.textSub} text-[11px] capitalize`}>{table.status?.replace('_', ' ')}</p>
@@ -705,6 +707,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     onClose={() => { setTableActionsOpen(false); setSelectedTableForActions(null); }}
                     table={selectedTableForActions}
                     tables={tables}
+                    tableOrders={getTableOrders(selectedTableForActions.id)}
                     onRefresh={() => { refetchTables(); refetchTableOrders(); }}
                 />
             )}
