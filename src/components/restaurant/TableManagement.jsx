@@ -426,8 +426,11 @@ function TableForm({ restaurantId, initialData, tableCount, onSubmit, isLoading 
 
 // ─── Table QR Code ─────────────────────────────────────────────────────────────
 function TableQRCode({ table, restaurantId }) {
-    const base = window.location.origin + window.location.pathname;
-    const qrUrl = `${base}#/TableOrder?restaurant_id=${restaurantId}&table_id=${table.id}`;
+    // A real path, not a #hash. The app uses path routing, so the old
+    // `<this page>#/TableOrder?...` link opened the page the QR was made on
+    // (the restaurant dashboard) and asked the customer to log in.
+    // Codes already printed in the old form are redirected in main.jsx.
+    const qrUrl = `${window.location.origin}/TableOrder?restaurant_id=${encodeURIComponent(restaurantId)}&table_id=${encodeURIComponent(table.id)}`;
     // Use a free QR API to generate the code
     const qrApiUrl = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(qrUrl)}`;
 

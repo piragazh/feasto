@@ -12,7 +12,8 @@
         "online",
         "pos",
         "kiosk",
-        "third_party"
+        "third_party",
+        "qr"
       ],
       "default": "online",
       "description": "Channel through which the order was placed."
