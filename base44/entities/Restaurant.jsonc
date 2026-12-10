@@ -569,6 +569,20 @@
       "description": "POS accent colour palette key (see src/lib/posThemes.js). Applies to every till at this restaurant.",
       "default": "orange"
     },
+    "kds_stations": {
+      "type": "array",
+      "description": "Kitchen display stations (Kitchen, Parcel counter, Cocktail bar...). Each kitchen screen picks one. Lines are routed by menu category and optionally order type; lines no station claims go to the default station. See src/lib/kds-stations.js.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "categories": { "type": "array", "items": { "type": "string" }, "description": "Menu categories this station makes. Empty = takes everything not claimed elsewhere (or, with order_types set, every line of those order types)." },
+          "order_types": { "type": "array", "items": { "type": "string" }, "description": "Only orders of these types (dine_in, takeaway, collection, delivery). Empty = all." },
+          "is_default": { "type": "boolean", "description": "Receives lines no other station claims." }
+        }
+      }
+    },
     "pos_layout": {
       "type": "string",
       "enum": [

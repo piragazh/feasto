@@ -302,6 +302,11 @@
       ],
       "default": "pending"
     },
+    "kitchen_stations": {
+      "type": "object",
+      "description": "Per kitchen-station progress when the restaurant runs several kitchen displays (Kitchen, Parcel counter, Bar...). Keyed by station id (Restaurant.kds_stations[].id); each value is { stage: started|ready|bumped, cycle, started_at, ready_at, bumped_at, bumped_by } like `kitchen`. The order-level `kitchen`/`status` move on only when every station with lines on the order has. See src/lib/kds-stations.js.",
+      "additionalProperties": true
+    },
     "kitchen": {
       "type": "object",
       "description": "Where the KITCHEN is with this order, kept apart from status. status is the customer's and the driver's lifecycle (a delivery order must stay 'preparing' until a driver accepts it; a table order stays open until the bill is paid), so the kitchen display records its own progress here instead of pushing status to states it does not own. cycle is the newest items[].fired_at when the stage was set: when a waiter fires another course the cycle no longer matches and the ticket comes back to the board as new.",

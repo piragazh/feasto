@@ -105,6 +105,7 @@ const ALLOWED_FIELDS = new Set([
     'pos_customization_layout',
     'quick_sale_items',
     'qr_ordering_enabled',
+    'kds_stations',
 ]);
 
 // ── Brand Studio validation ──────────────────────────────────────────────────
@@ -415,6 +416,36 @@ Deno.serve(async (req) => {
                     ...history,
                 ].slice(0, BRANDING_HISTORY_LIMIT);
             }
+        }
+
+        // Kitchen stations: a short, clean list (mirrors normaliseStations in
+        // src/lib/kds-stations.js; the screens normalise again on read).
+        if ('kds_stations' in safeUpdates) {
+            const raw = safeUpdates.kds_stations;
+            if (!Array.isArray(raw)) {
+                return Response.json({ error: 'kds_stations must be a list' }, { status: 400 });
+            }
+            const TYPES = ['dine_in', 'takeaway', 'collection', 'delivery'];
+            const slug = (v: unknown) => String(v ?? '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+            const ids = new Set<string>();
+            const out: Record<string, unknown>[] = [];
+            for (const st of raw.slice(0, 12)) {
+                const name = String((st as Record<string, unknown>)?.name ?? '').trim().slice(0, 40);
+                if (!name) continue;
+                let id = slug((st as Record<string, unknown>)?.id) || slug(name) || `station-${out.length + 1}`;
+                while (ids.has(id)) id = `${id}-2`;
+                ids.add(id);
+                const cats = (st as Record<string, unknown>)?.categories;
+                const types = (st as Record<string, unknown>)?.order_types;
+                out.push({
+                    id,
+                    name,
+                    categories: Array.isArray(cats) ? [...new Set(cats.map((c) => String(c).trim().slice(0, 80)).filter(Boolean))].slice(0, 100) : [],
+                    order_types: Array.isArray(types) ? [...new Set(types.filter((t) => TYPES.includes(String(t))).map(String))] : [],
+                    is_default: (st as Record<string, unknown>)?.is_default === true,
+                });
+            }
+            safeUpdates.kds_stations = out;
         }
 
         if (strippedFields.length > 0) {
