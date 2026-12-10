@@ -210,7 +210,7 @@ export default function TableManagement({ restaurantId }) {
                                     >✎</button>
                                     <button
                                         className="w-5 h-5 bg-red-500 rounded-full text-white text-[10px] flex items-center justify-center hover:bg-red-600"
-                                        onClick={(e) => { e.stopPropagation(); deleteMutation.mutate(table.id); }}
+                                        onClick={(e) => { e.stopPropagation(); if (window.confirm(`Delete ${table.table_number}? This can't be undone.`)) deleteMutation.mutate(table.id); }}
                                         title="Delete"
                                     >×</button>
                                 </div>
@@ -246,7 +246,7 @@ export default function TableManagement({ restaurantId }) {
                                 }`}>{table.status?.replace('_', ' ')}</Badge>
                                 <Button size="sm" variant="outline" className="text-purple-600 hover:text-purple-800" onClick={() => setQrTable(table)} title="QR Code"><QrCode className="h-4 w-4" /></Button>
                                 <Button size="sm" variant="outline" onClick={() => setEditTable(table)}><ChevronRight className="h-4 w-4" /></Button>
-                                <Button size="sm" variant="outline" className="text-red-500 hover:text-red-700" onClick={() => deleteMutation.mutate(table.id)}><Trash2 className="h-4 w-4" /></Button>
+                                <Button size="sm" variant="outline" className="text-red-500 hover:text-red-700" onClick={() => { if (window.confirm(`Delete ${table.table_number}? This can't be undone.`)) deleteMutation.mutate(table.id); }}><Trash2 className="h-4 w-4" /></Button>
                             </div>
                         </div>
                     ))}
