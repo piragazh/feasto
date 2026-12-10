@@ -11,7 +11,7 @@ import { toast } from 'sonner';
 import { Combine, StickyNote, Sparkles, X, UserPlus, Split } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useQuery } from '@tanstack/react-query';
-import { OPEN_TABLE_STATUSES, isOpenTableOrder, canClearTable, RELEASING_TABLE_STATUSES } from '@/lib/pos-table-logic';
+import { OPEN_TABLE_STATUSES, isOpenTableOrder, canClearTable, RELEASING_TABLE_STATUSES, SEATING_RESET } from '@/lib/pos-table-logic';
 import { useMoney } from '@/lib/MoneyContext';
 
 export default function TableActionsDialog({ open, onClose, table, tables, onRefresh, tableOrders: passedOrders }) {
@@ -66,7 +66,9 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
         if (RELEASING_TABLE_STATUSES.includes(newStatus) && blockIfUnpaid()) return;
         setLoading(true);
         try {
-            await base44.entities.RestaurantTable.update(table.id, { status: newStatus });
+            // Freeing a table ends the party sat at it (stops the table timer).
+            const patch = newStatus === 'available' ? { status: newStatus, ...SEATING_RESET } : { status: newStatus };
+            await base44.entities.RestaurantTable.update(table.id, patch);
             toast.success(`Table status updated to ${newStatus}!`);
             onRefresh();
         } catch (error) {
@@ -213,7 +215,9 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                 status: 'available',
                 notes: '',
                 merged_with: [],
-                assigned_server: ''
+                assigned_server: '',
+                current_order_id: null,
+                ...SEATING_RESET,
             });
             toast.success('Table cleaned and reset!');
             onRefresh();
