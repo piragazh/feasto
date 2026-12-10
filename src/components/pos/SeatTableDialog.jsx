@@ -54,17 +54,16 @@ export default function SeatTableDialog({ open, onClose, table, onSeated, onStar
     };
 
     const over = size > (Number(table.capacity) || 0);
-    const surface = v2 ? 'pos-sheet bg-pos-surface border-pos-line text-pos-text'
-        : isDark ? 'bg-gray-900 border-gray-700 text-white' : 'bg-white text-gray-900';
-    const field = v2 ? 'bg-pos-ground border-pos-line text-pos-text'
-        : isDark ? 'bg-gray-800 border-gray-700 text-white' : 'bg-gray-50 border-gray-300 text-gray-900';
-    const stepBtn = v2 ? 'bg-pos-ground hover:bg-pos-line text-pos-text'
-        : isDark ? 'bg-gray-800 hover:bg-gray-700 text-white' : 'bg-gray-100 hover:bg-gray-200 text-gray-900';
-    const muted = v2 ? 'text-pos-muted' : isDark ? 'text-gray-400' : 'text-gray-500';
+    // Drawn with the POS tokens in both designs. On the classic till the
+    // tokens are switched on for this sheet only (data-pos-v2 on the sheet).
+    const surface = 'bg-pos-surface border-pos-line text-pos-text rounded-[20px]';
+    const field = 'bg-pos-ground border-pos-line text-pos-text';
+    const stepBtn = 'bg-pos-ground hover:bg-pos-line text-pos-text';
+    const muted = 'text-pos-muted';
 
     return (
         <Dialog open={open} onOpenChange={onClose}>
-            <DialogContent className={`${surface} max-w-md p-6`}>
+            <DialogContent data-pos-v2={v2 ? undefined : (isDark ? 'dark' : 'light')} className={`pos-sheet ${surface} max-w-md p-6`}>
                 <DialogHeader>
                     <DialogTitle className="text-2xl font-extrabold">{table.table_number}</DialogTitle>
                     <p className={`text-sm font-semibold ${muted}`}>
@@ -83,13 +82,13 @@ export default function SeatTableDialog({ open, onClose, table, onSeated, onStar
                 ) : (
                     <div className="space-y-5">
                         {table.status === 'needs_cleaning' && (
-                            <div role="status" className={`rounded-xl p-3 text-sm font-bold ${v2 ? 'pos-tone-warning' : 'bg-amber-100 text-amber-900'}`}>
+                            <div role="status" className={`rounded-xl p-3 text-sm font-bold pos-tone-warning`}>
                                 <Sparkles className="inline h-4 w-4 mr-1" aria-hidden="true" />
                                 Marked for cleaning - seating here marks it clean.
                             </div>
                         )}
                         {table.status === 'reserved' && (
-                            <div role="status" className={`rounded-xl p-3 text-sm font-bold ${v2 ? 'pos-tone-info' : 'bg-blue-100 text-blue-900'}`}>
+                            <div role="status" className={`rounded-xl p-3 text-sm font-bold pos-tone-info`}>
                                 This table is reserved. Seat only the party it is held for.
                             </div>
                         )}
@@ -104,7 +103,7 @@ export default function SeatTableDialog({ open, onClose, table, onSeated, onStar
                                 <button type="button" aria-label="One more guest" onClick={() => setSize(s => Math.min(50, s + 1))}
                                     className={`h-14 w-14 rounded-xl flex items-center justify-center ${stepBtn}`}><Plus className="h-5 w-5" /></button>
                             </div>
-                            {over && <p className="mt-2 text-sm font-bold text-amber-500">More guests than seats - push a table over or merge tables.</p>}
+                            {over && <p className="mt-2 text-sm font-bold pos-tone-text-warning">More guests than seats - push a table over or merge tables.</p>}
                         </section>
                         <label className="block">
                             <PosSectionLabel>Name (optional)</PosSectionLabel>
