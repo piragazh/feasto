@@ -10,9 +10,37 @@ import { base44 } from '@/api/base44Client';
 import { toast } from 'sonner';
 import { Combine, StickyNote, Sparkles, X, UserPlus, Split } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useQuery } from '@tanstack/react-query';
+import { OPEN_TABLE_STATUSES, isOpenTableOrder, canClearTable, RELEASING_TABLE_STATUSES } from '@/lib/pos-table-logic';
+import { useMoney } from '@/lib/MoneyContext';
 
-export default function TableActionsDialog({ open, onClose, table, tables, onRefresh }) {
+export default function TableActionsDialog({ open, onClose, table, tables, onRefresh, tableOrders: passedOrders }) {
     const v2 = usePosV2();
+    const { money } = useMoney();
+
+    // The live bills on this table. Callers that already have them pass them
+    // in; otherwise read them here, so EVERY way into this dialog is guarded.
+    const { data: fetchedOrders } = useQuery({
+        queryKey: ['table-open-orders', table?.id],
+        queryFn: async () => {
+            const rows = await base44.entities.Order.filter({ table_id: table.id, order_type: 'dine_in', status: { $in: OPEN_TABLE_STATUSES } });
+            return (rows || []).filter(isOpenTableOrder);
+        },
+        enabled: !!table?.id && !passedOrders,
+        staleTime: 0,
+    });
+    const openOrders = passedOrders || fetchedOrders || [];
+    const clearCheck = canClearTable(openOrders);
+    const unpaidMessage = clearCheck.allowed ? '' :
+        `${table?.table_number} has ${clearCheck.unpaidCount} unpaid order${clearCheck.unpaidCount !== 1 ? 's' : ''} (${money(clearCheck.amountDue)}). Take payment or void ${clearCheck.unpaidCount !== 1 ? 'them' : 'it'} first.`;
+    // Fail closed while the bills are still loading - a table must never be
+    // freed on the strength of a list that hasn't arrived yet.
+    const ordersKnown = !!passedOrders || fetchedOrders !== undefined;
+    const blockIfUnpaid = () => {
+        if (!ordersKnown) { toast.error('Still checking this table’s bills - try again in a moment'); return true; }
+        if (!clearCheck.allowed) { toast.error(unpaidMessage, { duration: 7000 }); return true; }
+        return false;
+    };
     const [notes, setNotes] = useState(table?.notes || '');
     const [selectedTableToMerge, setSelectedTableToMerge] = useState('');
     const [assignedServer, setAssignedServer] = useState(table?.assigned_server || '');
@@ -33,6 +61,9 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
     };
 
     const handleChangeStatus = async (newStatus) => {
+        // Marking a table free or for cleaning while it holds an unpaid bill
+        // is how orders got stranded - refuse it.
+        if (RELEASING_TABLE_STATUSES.includes(newStatus) && blockIfUnpaid()) return;
         setLoading(true);
         try {
             await base44.entities.RestaurantTable.update(table.id, { status: newStatus });
@@ -163,6 +194,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
     };
 
     const handleCleanTable = async () => {
+        if (blockIfUnpaid()) return;
         setLoading(true);
         try {
             // Unmerge other tables' references before clearing this table
@@ -218,6 +250,9 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                         <p className="text-sm font-semibold text-pos-muted">{table?.capacity ? `${table.capacity} seats · ` : ''}Table actions</p>
                     </DialogHeader>
                     <div className="space-y-5">
+                        {!clearCheck.allowed && (
+                            <div role="alert" className="rounded-xl p-3 text-sm font-bold pos-tone-warning">{unpaidMessage}</div>
+                        )}
                         <section>
                             <PosSectionLabel>Status</PosSectionLabel>
                             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Table status">
@@ -274,7 +309,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                                 </div>
                             )}
                         </section>
-                        <PosButton variant="primary" size="xl" block icon={Sparkles} onClick={handleCleanTable} disabled={loading}>Clean &amp; reset table</PosButton>
+                        <PosButton variant="primary" size="xl" block icon={Sparkles} onClick={handleCleanTable} disabled={loading || !clearCheck.allowed}>Clean &amp; reset table</PosButton>
                     </div>
                 </DialogContent>
             </Dialog>
@@ -291,6 +326,9 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                 </DialogHeader>
 
                 <div className="space-y-4">
+                    {!clearCheck.allowed && (
+                        <div role="alert" className="rounded-xl p-3 text-sm font-semibold bg-amber-100 text-amber-900 border border-amber-300">{unpaidMessage}</div>
+                    )}
                     {/* Status Change */}
                     <div>
                         <Label className="text-sm font-semibold mb-2 block">Change Status</Label>
@@ -430,7 +468,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                     {/* Clean Table */}
                     <Button
                         onClick={handleCleanTable}
-                        disabled={loading}
+                        disabled={loading || !clearCheck.allowed}
                         className="w-full bg-green-600 hover:bg-green-700"
                     >
                         <Sparkles className="h-4 w-4 mr-2" />
