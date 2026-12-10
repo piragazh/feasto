@@ -60,6 +60,7 @@ const hhmm = (t) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', m
 export default function KDSOrderCard({
     order, stage, now, settings, menuById, showUnconfirmedAllergens,
     doneLines = {}, onToggleLine, onAction, busy, selected, updated, voided, onDismissVoid,
+    stationProgress = null, otherStationLines = 0,
 }) {
     const [expanded, setExpanded] = useState(true);
     const items = order?.items || [];
@@ -159,7 +160,24 @@ export default function KDSOrderCard({
                             <Pencil className="h-3.5 w-3.5" /> Changed
                         </span>
                     )}
+                    {otherStationLines > 0 && (
+                        <span className="rounded-xl px-2 py-0.5 text-xs font-semibold bg-gray-700 text-gray-300" title="Lines on this order made at other stations">
+                            +{otherStationLines} at other stations
+                        </span>
+                    )}
                 </div>
+                {/* Expo: where each station is with its part of the ticket. */}
+                {stationProgress && stationProgress.length > 1 && (
+                    <div className="flex items-center gap-1.5 flex-wrap mt-1.5" aria-label="Station progress">
+                        {stationProgress.map(st => (
+                            <span key={st.id} className={`rounded-xl px-2 py-0.5 text-xs font-bold ${
+                                st.stage === 'ready' || st.stage === 'bumped' ? 'bg-green-500/25 text-green-200'
+                                : st.stage === 'preparing' ? 'bg-blue-500/25 text-blue-200' : 'bg-gray-700 text-gray-300'}`}>
+                                {st.stage === 'ready' || st.stage === 'bumped' ? '✓ ' : st.stage === 'preparing' ? '… ' : ''}{st.name}
+                            </span>
+                        ))}
+                    </div>
+                )}
             </div>
 
             {urgency === URGENCY.late && <div className="h-1 bg-red-500" />}
