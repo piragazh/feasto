@@ -24,6 +24,7 @@ import { statusUpdateFor } from '@/lib/kds-board';
 import { PERMISSIONS } from '@/lib/posPermissions';
 import { formatMoney } from '@/lib/money';
 import { printOrderTicket } from '@/lib/printUtils';
+import { orderSourceKey, sourceCounts } from '@/lib/order-source';
 
 export default function POSOrderQueue({ restaurantId, posTheme = 'dark', restaurant, activeStaffMember, terminal = null }) {
     const isDark = posTheme === 'dark';
@@ -137,14 +138,35 @@ function SourceBadge({ order }) {
     const v2 = usePosV2();
     const [query, setQuery] = useState('');
 
+    // Filter by where the order came from (walk-in, phone, QR, kiosk, online,
+    // Uber Eats...). Remembered per till - a counter that only handles
+    // marketplace bags can leave it on.
+    const sourceKeyStore = `pos_orders_source:${restaurantId || ''}`;
+    const [sourceFilter, setSourceFilterState] = useState(() => {
+        try { return localStorage.getItem(sourceKeyStore) || 'all'; } catch { return 'all'; }
+    });
+    const setSourceFilter = (v) => {
+        setSourceFilterState(v);
+        try { localStorage.setItem(sourceKeyStore, v); } catch { /* ignore */ }
+    };
+    const sources = sourceCounts(orders);
+    const visibleOrders = sourceFilter === 'all' ? orders : orders.filter(o => orderSourceKey(o) === sourceFilter);
+    const sourceOptions = [{ value: 'all', label: 'All', count: orders.length }, ...sources.map(s => ({ value: s.key, label: s.label, count: s.count }))];
+    // A remembered filter whose source has no orders now still shows, so staff
+    // can see it is on and switch it off.
+    if (sourceFilter !== 'all' && !sources.some(s => s.key === sourceFilter)) {
+        const label = { pos: 'Walk-in', phone: 'Phone', qr: 'Table QR', kiosk: 'Kiosk', online: 'Online', whatsapp: 'WhatsApp / chat', uber_eats: 'Uber Eats', deliveroo: 'Deliveroo', just_eat: 'Just Eat' }[sourceFilter] || sourceFilter;
+        sourceOptions.push({ value: sourceFilter, label, count: 0 });
+    }
+
     const statusGroups = {
         // Unpaid kiosk orders are NOT pending kitchen work - they wait in their own
         // lane above until paid, so they never look like something to cook.
-        pending: orders.filter(o => o.status === 'pending' && !isAwaitingKioskPayment(o)),
-        confirmed: orders.filter(o => o.status === 'confirmed'),
-        preparing: orders.filter(o => o.status === 'preparing'),
-        ready: orders.filter(o => o.status === 'ready_for_collection'),
-        out_for_delivery: orders.filter(o => o.status === 'out_for_delivery'),
+        pending: visibleOrders.filter(o => o.status === 'pending' && !isAwaitingKioskPayment(o)),
+        confirmed: visibleOrders.filter(o => o.status === 'confirmed'),
+        preparing: visibleOrders.filter(o => o.status === 'preparing'),
+        ready: visibleOrders.filter(o => o.status === 'ready_for_collection'),
+        out_for_delivery: visibleOrders.filter(o => o.status === 'out_for_delivery'),
     };
 
     /**
@@ -256,7 +278,7 @@ function SourceBadge({ order }) {
             .some(v => v !== null && v !== undefined && String(v).toLowerCase().includes(s));
     };
     const handleSearch = (q) => {
-        const results = orders.filter(order => matchesSearch(order, q));
+        const results = visibleOrders.filter(order => matchesSearch(order, q));
         setSearchResults(results.length > 0 ? results : []);
     };
 
@@ -332,7 +354,7 @@ function SourceBadge({ order }) {
         const TYPE_LABEL = { collection: 'Collection', takeaway: 'Takeaway', delivery: 'Delivery', dine_in: 'Dine in', phone: 'Phone' };
         const stageOf = (o) => (o.status === 'ready_for_collection' ? 'ready' : o.status);
         const searching = query.trim().length > 0;
-        const results = searching ? orders.filter(o => matchesSearch(o, query)) : [];
+        const results = searching ? visibleOrders.filter(o => matchesSearch(o, query)) : [];
         const activeCount = Object.values(statusGroups).reduce((n, g) => n + g.length, 0);
 
         const nextAction = (order, stage) => {
@@ -450,6 +472,21 @@ function SourceBadge({ order }) {
                     )}
                 />
 
+                {sourceOptions.length > 2 || sourceFilter !== 'all' ? (
+                    <div role="group" aria-label="Filter by order source" className="flex flex-wrap gap-2 flex-shrink-0">
+                        {sourceOptions.map(o => {
+                            const on = sourceFilter === o.value;
+                            return (
+                                <button key={o.value} type="button" aria-pressed={on} onClick={() => setSourceFilter(o.value)}
+                                    className={`h-11 px-4 rounded-xl border-2 text-sm font-extrabold flex items-center gap-2 ${on ? 'border-accent-500 bg-accent-500/15 text-pos-text' : 'border-pos-line bg-pos-surface text-pos-text hover:border-accent-500/60'}`}>
+                                    {o.label}
+                                    <span className="min-w-6 h-6 px-1.5 rounded-full bg-pos-ground text-xs font-extrabold tabular-nums flex items-center justify-center">{o.count}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                ) : null}
+
                 {!searching && (
                     <POSKioskPaymentLane orders={orders} restaurantId={restaurantId} terminal={terminal} isDark={isDark}
                         onPaid={() => { if (typeof refetch === 'function') refetch(); }} />
@@ -533,6 +570,17 @@ function SourceBadge({ order }) {
     return (
         <div>
             <OrderSearch onSearch={handleSearch} />
+
+            {(sourceOptions.length > 2 || sourceFilter !== 'all') && (
+                <div role="group" aria-label="Filter by order source" className="flex flex-wrap gap-2 mb-4">
+                    {sourceOptions.map(o => (
+                        <button key={o.value} type="button" aria-pressed={sourceFilter === o.value} onClick={() => setSourceFilter(o.value)}
+                            className={`h-11 px-3 rounded-xl border text-sm font-semibold ${sourceFilter === o.value ? 'bg-accent-500 border-accent-500 text-white' : t.clearBtn}`}>
+                            {o.label} <span className="opacity-70 tabular-nums">({o.count})</span>
+                        </button>
+                    ))}
+                </div>
+            )}
 
             {searchResults !== null && (
                 <Button
