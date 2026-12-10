@@ -86,3 +86,56 @@ export function clampTablePosition(x, y, { width, height, tileW = 90, tileH = 90
         y: Math.min(maxY, Math.max(0, snap(Number(y) || 0))),
     };
 }
+
+// ─── Seating ──────────────────────────────────────────────────────────────────
+
+/** Fields that describe the party sat at a table now; cleared when it is reset. */
+export const SEATING_RESET = { seated_at: null, party_size: null, guest_name: '', waitlist_entry_id: '' };
+
+/** Table patch for seating a party (walk-in or from the waitlist). */
+export function seatPatch({ partySize, guestName = '', waitlistEntryId = '' } = {}, now = new Date()) {
+    return {
+        status: 'occupied',
+        seated_at: now.toISOString(),
+        party_size: Math.max(1, Math.round(Number(partySize) || 1)),
+        guest_name: String(guestName || '').slice(0, 80),
+        waitlist_entry_id: waitlistEntryId || '',
+    };
+}
+
+/** Whole minutes since the party sat down, or null when no one is seated. */
+export function minutesSeated(table, now = new Date()) {
+    if (!table?.seated_at) return null;
+    const t = new Date(table.seated_at).getTime();
+    if (!Number.isFinite(t)) return null;
+    return Math.max(0, Math.floor((now.getTime() - t) / 60000));
+}
+
+/** Table-timer tone: normal under an hour, warning to 90 minutes, then danger. */
+export function seatedTone(mins) {
+    if (mins == null) return 'neutral';
+    if (mins >= 90) return 'danger';
+    if (mins >= 60) return 'warning';
+    return 'success';
+}
+
+/** "45m" / "1h 20m" */
+export function formatSeated(mins) {
+    if (mins == null) return '';
+    if (mins < 60) return `${mins}m`;
+    return `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m`;
+}
+
+/** Floor summary for the Tables header. */
+export function floorSummary(tables, openOrders) {
+    const active = (tables || []).filter(t => t && t.is_active !== false);
+    const busy = new Set((openOrders || []).map(o => o.table_id));
+    const occupied = active.filter(t => t.status === 'occupied' || busy.has(t.id));
+    return {
+        total: active.length,
+        free: active.filter(t => t.status === 'available' && !busy.has(t.id)).length,
+        occupied: occupied.length,
+        covers: occupied.reduce((s, t) => s + (Number(t.party_size) || 0), 0),
+        cleaning: active.filter(t => t.status === 'needs_cleaning' && !busy.has(t.id)).length,
+    };
+}
