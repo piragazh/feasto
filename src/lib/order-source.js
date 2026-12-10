@@ -35,7 +35,9 @@ export function orderSourceKey(order) {
     if (src === 'qr') return 'qr';
     if (order.ai_channel === 'phone') return 'phone';
     if (order.ai_channel === 'whatsapp' || order.ai_channel === 'web_chat') return 'whatsapp';
-    if (src === 'pos') return order.order_type === 'phone' || order.is_phone_order ? 'phone' : 'pos';
+    // The till writes a phone order as collection / delivery (walk-ins are
+    // takeaway or dine-in), so those two types on a POS order mean phone.
+    if (src === 'pos') return ['collection', 'delivery', 'phone'].includes(order.order_type) ? 'phone' : 'pos';
     if (order.order_type === 'phone') return 'phone';
     return 'online';
 }
