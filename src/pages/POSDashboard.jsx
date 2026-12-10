@@ -84,6 +84,14 @@ export default function POSDashboard() {
     const [activeTab, setActiveTab] = useState('order-entry');
     const [cart, setCart] = useState([]);
     const [orderType, setOrderType] = useState('takeaway');
+    // A table seated from the Tables or Waitlist screen, handed to order entry
+    // so the server rings straight onto it.
+    const [pendingTable, setPendingTable] = useState(null);
+    const startTableOrder = (table) => {
+        setPendingTable(table);
+        setOrderType('dine_in');
+        setActiveTab('order-entry');
+    };
     const [accessDenied, setAccessDenied] = useState(false);
     const { isOnline, pendingCount, isSyncing } = useOfflineSyncState();
     const [posTheme, setPosTheme] = useState(() => localStorage.getItem('pos_theme') || 'dark');
@@ -636,12 +644,14 @@ export default function POSDashboard() {
                         discount={discount}
                         onApplyDiscount={setDiscount}
                         onRemoveDiscount={() => setDiscount(null)}
+                        pendingTable={pendingTable}
+                        onPendingTableUsed={() => setPendingTable(null)}
                      newDesign={newDesign}
                     />
                 )}
                 {activeTab === 'queue' && <POSOrderQueue restaurantId={restaurant.id} posTheme={posTheme} restaurant={restaurant} activeStaffMember={activeStaffMember} terminal={posNumber || 1} />}
-                {activeTab === 'tables' && <POSTablesView restaurantId={restaurant.id} posTheme={posTheme} restaurant={restaurant} />}
-                {activeTab === 'waitlist' && <POSWaitlist posTheme={posTheme} restaurantId={restaurant.id} />}
+                {activeTab === 'tables' && <POSTablesView restaurantId={restaurant.id} posTheme={posTheme} restaurant={restaurant} onStartOrder={startTableOrder} />}
+                {activeTab === 'waitlist' && <POSWaitlist posTheme={posTheme} restaurantId={restaurant.id} restaurant={restaurant} onStartOrder={startTableOrder} />}
                 {activeTab === 'payment' && (
                     <POSPayment cart={cart} cartTotal={cartTotal} onPaymentComplete={clearCart}
                         restaurantId={restaurant.id} restaurantName={restaurant.name} orderType={orderType} posTheme={posTheme}

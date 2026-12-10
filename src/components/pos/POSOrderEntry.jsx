@@ -59,7 +59,7 @@ export const T_V2 = {
     bg:             'bg-pos-ground',
 };
 
-export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveItem, onUpdateQuantity, onClearCart, onReplaceItem, cartTotal, orderType, setOrderType, posTheme = 'dark', restaurant: restaurantProp, discount, onApplyDiscount, onRemoveDiscount, terminal, newDesign = false }) {
+export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveItem, onUpdateQuantity, onClearCart, onReplaceItem, cartTotal, orderType, setOrderType, posTheme = 'dark', restaurant: restaurantProp, discount, onApplyDiscount, onRemoveDiscount, terminal, newDesign = false, pendingTable = null, onPendingTableUsed = null }) {
     const { money } = useMoney();
     const isDark = posTheme === 'dark';
     const tClassic = {
@@ -97,6 +97,12 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     const [editingCartItem, setEditingCartItem] = useState(null);
     const [selectedItem, setSelectedItem] = useState(null);
     const [selectedTable, setSelectedTable] = useState(null);
+    // Seated from the Tables / Waitlist screen: ring straight onto that table.
+    useEffect(() => {
+        if (!pendingTable) return;
+        setSelectedTable(pendingTable);
+        onPendingTableUsed?.();
+    }, [pendingTable]); // eslint-disable-line react-hooks/exhaustive-deps
     const [showPayment, setShowPayment] = useState(false);
     // Set when payment was reached via a quick-sale button, so it can open
     // pre-set to exact cash rather than making the cashier choose.
