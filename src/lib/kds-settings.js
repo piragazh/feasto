@@ -15,6 +15,7 @@ export const KDS_DEFAULTS = {
     remindMins: 3,        // re-alert while a New ticket waits this long unstarted (0 = off)
     showReady: true,      // show the Ready column on this screen
     sound: true,
+    stationId: '',        // which kitchen station this screen is ('' = all stations / expo)
 };
 
 const LIMITS = {
@@ -35,6 +36,7 @@ export function normaliseSettings(raw = {}) {
     }
     if (typeof raw?.showReady === 'boolean') s.showReady = raw.showReady;
     if (typeof raw?.sound === 'boolean') s.sound = raw.sound;
+    if (typeof raw?.stationId === 'string') s.stationId = raw.stationId.slice(0, 40);
     if (s.lateMins <= s.warnMins) s.lateMins = s.warnMins + 1;
     return s;
 }
