@@ -533,6 +533,21 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
         );
     }
 
+    /** Covers and how long they have been sat - the host's two key numbers. */
+    const SeatedLine = ({ table }) => {
+        const mins = minutesSeated(table, now);
+        if (mins == null) return <p className={`${t.textMuted} text-[11px]`}>{table.capacity} seats</p>;
+        const tone = seatedTone(mins);
+        return (
+            <p className={`text-[11px] font-bold flex items-center gap-1 ${v2 ? `pos-tone-text-${tone}` : tone === 'danger' ? 'text-red-400' : tone === 'warning' ? 'text-amber-400' : t.textSub}`}
+                title={table.guest_name || undefined}>
+                <Users className="h-3 w-3" aria-hidden="true" />{table.party_size || '?'}/{table.capacity} · {formatSeated(mins)}
+            </p>
+        );
+    };
+    const summary = floorSummary(tables, tableOrders);
+    const summaryText = `${summary.free} free · ${summary.occupied} seated · ${summary.covers} covers${summary.cleaning ? ` · ${summary.cleaning} to clean` : ''}`;
+
     const hasPositions = tables.some(t => t.position);
 
     // ── Tables View ──────────────────────────────────────────────────────────
@@ -543,7 +558,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                 <PosScreenHeader
                     icon={LayoutGrid}
                     title="Tables"
-                    subtitle={`${tables.length} tables · ${tableOrders.length} active orders`}
+                    subtitle={summaryText}
                     actions={(
                         <>
                             <div className="hidden lg:flex items-center gap-1.5">
@@ -573,7 +588,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
             <div className="flex items-center justify-between">
                 <div>
                     <h2 className={`${t.text} font-bold text-xl`}>Tables</h2>
-                    <p className={`${t.textSub} text-xs`}>{tables.length} tables · {tableOrders.length} active orders</p>
+                    <p className={`${t.textSub} text-xs`}>{summaryText}</p>
                 </div>
                 <div className="flex gap-2">
                     {viewMode === 'floorplan' && (
@@ -647,7 +662,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                         return (
                             <div
                                 key={table.id}
-                                className={`absolute flex flex-col items-center justify-center border-2 select-none transition-all ${shapeClass(table.shape || 'square')} ${floorPlanStatusColor(table.status, hasOrders)} ${editLayout ? (draggingId === table.id ? 'shadow-2xl z-20 scale-105 ring-2 ring-accent-500' : 'ring-1 ring-dashed ring-accent-500/50') : 'cursor-pointer hover:scale-105'}`}
+                                className={`absolute flex flex-col items-center justify-center border-2 select-none transition-all ${shapeClass(table.shape || 'square')} ${floorPlanStatusColor(table.status, hasOrders)} ${editLayout ? (draggingId === table.id ? 'shadow-2xl z-20 scale-105 ring-2 ring-accent-500' : 'ring-1 ring-accent-500/50') : 'cursor-pointer hover:scale-105'}`}
                                 style={{ left: `${pos.x}px`, top: `${pos.y}px`, width: `${w}px`, height: `${TABLE_H}px`, ...(dragStyle || {}), transition: draggingId === table.id ? 'none' : undefined }}
                                 {...dragBind(table, { w, h: TABLE_H })}
                                 onClick={() => { if (editLayout) return; openTable(table, hasOrders); }}
@@ -685,7 +700,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                 ) : (
                                     <p className={`${t.textSub} text-[11px] capitalize mt-0.5`}>{table.status?.replace('_', ' ')}</p>
                                 )}
-                                <p className={`${t.textMuted} text-[11px]`}>{table.capacity} seats</p>
+                                <SeatedLine table={table} />
                             </div>
                         );
                     })}
@@ -740,12 +755,24 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                         ) : (
                                             <p className={`${t.textSub} text-[11px] capitalize`}>{table.status?.replace('_', ' ')}</p>
                                         )}
+                                        <SeatedLine table={table} />
                                     </div>
                                 </div>
                             );
                         })}
                     </div>
                 </div>
+            )}
+
+            {seatingTable && (
+                <SeatTableDialog
+                    open={!!seatingTable}
+                    table={seatingTable}
+                    isDark={isDark}
+                    onClose={() => setSeatingTable(null)}
+                    onSeated={() => { refetchTables(); }}
+                    onStartOrder={onStartOrder ? (tb) => onStartOrder(tb) : null}
+                />
             )}
 
             {tableActionsOpen && selectedTableForActions && (
