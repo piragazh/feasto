@@ -13,6 +13,7 @@ import OrderEditDialog from './OrderEditDialog';
 import VoidOrderDialog from './VoidOrderDialog';
 import POSPayment from './POSPayment';
 import { useMoney } from '@/lib/MoneyContext';
+import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue } from '@/lib/pos-table-logic';
 
 const TABLE_W = 90;
 const TABLE_H = 90;
@@ -64,11 +65,18 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
 
     const { data: tableOrders = [], refetch: refetchTableOrders } = useQuery({
         queryKey: ['pos-table-orders', restaurantId],
-        queryFn: () => base44.entities.Order.filter({
-            restaurant_id: restaurantId,
-            order_type: 'dine_in',
-            status: { $in: ['preparing', 'confirmed', 'pending'] }
-        }),
+        // READY orders are included: the kitchen bumping a table's food to
+        // ready used to drop it off the table, so the table looked empty, got
+        // cleared, and the bill could never be paid. An order stays on its
+        // table until it is paid (see pos-table-logic.js).
+        queryFn: async () => {
+            const rows = await base44.entities.Order.filter({
+                restaurant_id: restaurantId,
+                order_type: 'dine_in',
+                status: { $in: OPEN_TABLE_STATUSES },
+            });
+            return (rows || []).filter(isOpenTableOrder);
+        },
         enabled: !!restaurantId,
         refetchInterval: 3000,
         staleTime: 0,
@@ -169,7 +177,10 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     };
 
     const getTableOrders = (tableId) => tableOrders.filter(o => o.table_id === tableId);
-    const getTableTotal = (tableId) => getTableOrders(tableId).reduce((sum, o) => sum + o.total, 0);
+    // What is still OWED on the table. An order already paid at the counter
+    // stays on the table until served, but is never charged a second time.
+    const getTableTotal = (tableId) => tableAmountDue(getTableOrders(tableId));
+    const hasReadyFood = (tableId) => getTableOrders(tableId).some(o => o.status === 'ready_for_collection');
 
     const statusColor = (status) => ({
         available: t.tableIdle,
@@ -204,10 +215,9 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
             // left the order at payment_status 'pending_payment' forever, so a
             // settled table was indistinguishable from an open tab and nothing
             // could detect an order completed without being paid for.
-            await base44.entities.Order.update(order.id, {
-                status: 'delivered',
-                payment_status: 'payment_confirmed',
-            });
+            const patch = { status: 'delivered' };
+            if (isUnpaid(order)) patch.payment_status = 'payment_confirmed';
+            await base44.entities.Order.update(order.id, patch);
         }
         // Free the table — mark as needs_cleaning so staff can reset it
         try {
@@ -225,9 +235,10 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
 
     // ── Payment View ─────────────────────────────────────────────────────────
     if (showPayment && viewingTable) {
-        const ordersForTable = tableOrders.filter(o => o.table_id === viewingTable.id);
-        const total = ordersForTable.reduce((sum, o) => sum + o.total, 0);
-        const allItems = ordersForTable.flatMap(o => o.items);
+        // Charge only what is unpaid on the table.
+        const ordersForTable = tableOrders.filter(o => o.table_id === viewingTable.id && isUnpaid(o));
+        const total = tableAmountDue(ordersForTable);
+        const allItems = ordersForTable.flatMap(o => o.items || []);
         return (
             <div className="flex flex-col h-full min-h-0">
                 {/* New design: the payment screen has its own title and Edit button. */}
