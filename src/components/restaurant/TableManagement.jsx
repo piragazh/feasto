@@ -1,4 +1,5 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef } from 'react';
+import useTableDrag from '@/components/pos/useTableDrag';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
 import { saveRestaurantSettings } from '@/lib/restaurantSettings';
@@ -31,8 +32,6 @@ export default function TableManagement({ restaurantId }) {
     const [editTable, setEditTable] = useState(null);
     const [bulkOpen, setBulkOpen] = useState(false);
     const [qrTable, setQrTable] = useState(null);
-    const [isDragging, setIsDragging] = useState(null);
-    const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
     const containerRef = useRef(null);
     const queryClient = useQueryClient();
 
@@ -84,62 +83,19 @@ export default function TableManagement({ restaurantId }) {
         },
     });
 
-    // ─── Drag handlers ─────────────────────────────────────────────────────────
-    const onMouseDown = useCallback((e, table) => {
-        if (e.target.closest('button')) return;
-        e.preventDefault();
-        const rect = e.currentTarget.getBoundingClientRect();
-        setIsDragging(table.id);
-        setDragOffset({ x: e.clientX - rect.left, y: e.clientY - rect.top });
-    }, []);
-
-    const onMouseMove = useCallback((e) => {
-        if (!isDragging || !containerRef.current) return;
-        const cr = containerRef.current.getBoundingClientRect();
-        const x = snapToGrid(Math.max(0, Math.min(e.clientX - cr.left - dragOffset.x, cr.width - TABLE_W)));
-        const y = snapToGrid(Math.max(0, Math.min(e.clientY - cr.top - dragOffset.y, cr.height - TABLE_H)));
-        const el = document.getElementById(`design-table-${isDragging}`);
-        if (el) { el.style.left = `${x}px`; el.style.top = `${y}px`; }
-    }, [isDragging, dragOffset]);
-
-    const onMouseUp = useCallback(async (e) => {
-        if (!isDragging || !containerRef.current) return;
-        const cr = containerRef.current.getBoundingClientRect();
-        const x = snapToGrid(Math.max(0, Math.min(e.clientX - cr.left - dragOffset.x, cr.width - TABLE_W)));
-        const y = snapToGrid(Math.max(0, Math.min(e.clientY - cr.top - dragOffset.y, cr.height - TABLE_H)));
-        await updateMutation.mutateAsync({ id: isDragging, data: { position: { x, y } } });
-        setIsDragging(null);
-    }, [isDragging, dragOffset, updateMutation]);
-
-    // ─── Touch handlers ────────────────────────────────────────────────────────
-    const onTouchStart = useCallback((e, table) => {
-        if (e.target.closest('button')) return;
-        const touch = e.touches[0];
-        const rect = e.currentTarget.getBoundingClientRect();
-        setIsDragging(table.id);
-        setDragOffset({ x: touch.clientX - rect.left, y: touch.clientY - rect.top });
-    }, []);
-
-    const onTouchMove = useCallback((e) => {
-        if (!isDragging || !containerRef.current) return;
-        e.preventDefault();
-        const touch = e.touches[0];
-        const cr = containerRef.current.getBoundingClientRect();
-        const x = snapToGrid(Math.max(0, Math.min(touch.clientX - cr.left - dragOffset.x, cr.width - TABLE_W)));
-        const y = snapToGrid(Math.max(0, Math.min(touch.clientY - cr.top - dragOffset.y, cr.height - TABLE_H)));
-        const el = document.getElementById(`design-table-${isDragging}`);
-        if (el) { el.style.left = `${x}px`; el.style.top = `${y}px`; }
-    }, [isDragging, dragOffset]);
-
-    const onTouchEnd = useCallback(async (e) => {
-        if (!isDragging || !containerRef.current) return;
-        const touch = e.changedTouches[0];
-        const cr = containerRef.current.getBoundingClientRect();
-        const x = snapToGrid(Math.max(0, Math.min(touch.clientX - cr.left - dragOffset.x, cr.width - TABLE_W)));
-        const y = snapToGrid(Math.max(0, Math.min(touch.clientY - cr.top - dragOffset.y, cr.height - TABLE_H)));
-        await updateMutation.mutateAsync({ id: isDragging, data: { position: { x, y } } });
-        setIsDragging(null);
-    }, [isDragging, dragOffset, updateMutation]);
+    // ─── Drag (mouse, touch and pen - see useTableDrag) ────────────────────────
+    const { bind, positionOf, draggingId, dragStyle } = useTableDrag({
+        containerRef,
+        grid: GRID_SIZE,
+        onDrop: async (id, position) => {
+            try {
+                await updateMutation.mutateAsync({ id, data: { position } });
+                await queryClient.invalidateQueries({ queryKey: ['restaurant-tables', restaurantId] });
+            } catch (e) {
+                toast.error('Could not save the table position: ' + (e?.message || 'unknown error'));
+            }
+        },
+    });
 
     const statusColors = {
         available: 'border-green-500 bg-green-50',
@@ -214,11 +170,6 @@ export default function TableManagement({ restaurantId }) {
                     id="table-designer-container"
                     className="relative w-full bg-gray-50 border-2 border-dashed border-gray-300 rounded-2xl overflow-hidden"
                     style={{ height: '600px', backgroundImage: 'radial-gradient(circle, #d1d5db 1px, transparent 1px)', backgroundSize: `${GRID_SIZE}px ${GRID_SIZE}px` }}
-                    onMouseMove={onMouseMove}
-                    onMouseUp={onMouseUp}
-                    onMouseLeave={() => setIsDragging(null)}
-                    onTouchMove={onTouchMove}
-                    onTouchEnd={onTouchEnd}
                 >
                     {tables.length === 0 && (
                         <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-400 pointer-events-none">
@@ -229,19 +180,18 @@ export default function TableManagement({ restaurantId }) {
                     )}
 
                     {tables.map((table, idx) => {
-                        const pos = table.position || { x: (idx % 6) * 110 + 20, y: Math.floor(idx / 6) * 110 + 20 };
                         const shape = table.shape || 'square';
                         const w = shape === 'rect' ? 130 : TABLE_W;
+                        const pos = positionOf(table, { x: (idx % 6) * 110 + 20, y: Math.floor(idx / 6) * 110 + 20 });
                         const h = TABLE_H;
 
                         return (
                             <div
                                 key={table.id}
                                 id={`design-table-${table.id}`}
-                                className={`absolute flex flex-col items-center justify-center border-2 cursor-move select-none transition-shadow ${shapeClass(shape)} ${statusColors[table.status] || 'border-gray-400 bg-gray-100'} ${isDragging === table.id ? 'shadow-2xl z-10 scale-105' : 'shadow-sm hover:shadow-md'}`}
-                                style={{ left: `${pos.x}px`, top: `${pos.y}px`, width: `${w}px`, height: `${h}px` }}
-                                onMouseDown={(e) => onMouseDown(e, table)}
-                                onTouchStart={(e) => onTouchStart(e, table)}
+                                className={`absolute flex flex-col items-center justify-center border-2 cursor-move select-none transition-shadow ${shapeClass(shape)} ${statusColors[table.status] || 'border-gray-400 bg-gray-100'} ${draggingId === table.id ? 'shadow-2xl z-10 scale-105' : 'shadow-sm hover:shadow-md'}`}
+                                style={{ left: `${pos.x}px`, top: `${pos.y}px`, width: `${w}px`, height: `${h}px`, ...dragStyle }}
+                                {...bind(table, { w, h })}
                             >
                                 <span className="font-bold text-gray-800 text-sm text-center leading-tight px-1">{table.table_number}</span>
                                 <span className="text-gray-500 text-xs mt-0.5">{table.capacity} seats</span>
