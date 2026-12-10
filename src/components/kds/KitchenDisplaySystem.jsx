@@ -5,6 +5,7 @@ import {
     allDaySummary, itemsSignature, isHeldItem,
 } from '@/lib/kds-board';
 import { loadSettings, saveSettings, loadDoneLines, saveDoneLines, normaliseSettings } from '@/lib/kds-settings';
+import { normaliseStations, isOnStationBoard, stationStage, stationAction, stationLineIndexes, stationProgress } from '@/lib/kds-stations';
 import { SOUNDS, unlock as unlockAudio, isLocked as audioIsLocked } from '@/lib/kds-sound';
 import { base44 } from '@/api/base44Client';
 import { toast } from 'sonner';
@@ -13,7 +14,7 @@ import KDSOrderCard from '@/components/kds/KDSOrderCard';
 import KDSPanels from '@/components/kds/KDSPanels';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { UtensilsCrossed, Volume2, VolumeX, Maximize, RefreshCw, Clock, LogOut, ListOrdered, RotateCcw, CalendarClock, Settings2 } from 'lucide-react';
+import { UtensilsCrossed, Volume2, VolumeX, Maximize, RefreshCw, Clock, LogOut, ListOrdered, RotateCcw, CalendarClock, Settings2, MonitorSmartphone, Check } from 'lucide-react';
 
 // ── Staying connected ─────────────────────────────────────────────────────
 // The live connection is the main feed. It can die without any sign - a Wi-Fi
@@ -54,6 +55,24 @@ export default function KitchenDisplaySystem({ restaurant }) {
     useEffect(() => { setSettings(loadSettings(restaurant.id)); }, [restaurant.id]);
     const changeSettings = (next) => { const s = normaliseSettings(next); setSettings(s); saveSettings(restaurant.id, s); };
 
+    // Which station this screen is: ?station=bar in the address (handy for a
+    // screen's start URL), else the screen's own setting. '' = all stations.
+    const urlStation = (() => { try { return new URLSearchParams(window.location.search).get('station') || ''; } catch { return ''; } })();
+    const wanted = urlStation || settings.stationId || '';
+    const station = stations.find(st => st.id === wanted) || null;
+    const stationId = station?.id || '';
+    const stationIdRef = useRef(stationId);
+    useEffect(() => { stationIdRef.current = stationId; }, [stationId]);
+    const chooseStation = (id) => {
+        changeSettings({ ...settings, stationId: id });
+        try {
+            const url = new URL(window.location.href);
+            if (id) url.searchParams.set('station', id); else url.searchParams.delete('station');
+            window.history.replaceState(window.history.state, '', url.toString());
+        } catch { /* address bar unavailable */ }
+        setPanel(null);
+    };
+
     const play = useCallback((name) => { if (settingsRef.current.sound) SOUNDS[name]?.(); }, []);
 
     const [now, setNow] = useState(Date.now());
@@ -87,11 +106,19 @@ export default function KitchenDisplaySystem({ restaurant }) {
 
     // ── Allergens: the menu, refreshed every few minutes ──────────────────
     const [menuById, setMenuById] = useState(new Map());
+    // Kitchen stations (Kitchen, Parcel counter, Bar...), refreshed with the
+    // menu so a station added in Settings reaches every screen.
+    const [stations, setStations] = useState(() => normaliseStations(restaurant?.kds_stations));
     useEffect(() => {
         let stop = false;
-        const load = () => base44.entities.MenuItem.filter({ restaurant_id: restaurant.id })
-            .then(rows => { if (!stop) setMenuById(new Map((rows || []).map(m => [m.id, m]))); })
-            .catch(() => { /* allergen chips are extra information; the board works without them */ });
+        const load = () => {
+            base44.entities.MenuItem.filter({ restaurant_id: restaurant.id })
+                .then(rows => { if (!stop) setMenuById(new Map((rows || []).map(m => [m.id, m]))); })
+                .catch(() => { /* allergen chips are extra information; the board works without them */ });
+            base44.entities.Restaurant.filter({ id: restaurant.id })
+                .then(rows => { if (!stop && rows?.[0]) setStations(normaliseStations(rows[0].kds_stations)); })
+                .catch(() => { /* keep the stations we have */ });
+        };
         load();
         const t = setInterval(load, MENU_REFRESH_MS);
         return () => { stop = true; clearInterval(t); };
@@ -333,7 +360,18 @@ export default function KitchenDisplaySystem({ restaurant }) {
         const by = { new: [], preparing: [], ready: [] };
         for (const o of orders) {
             if (hidden.has(o.id) || voided[o.id]) continue;
-            by[kitchenStage(o)].push(o);
+            if (stationId) {
+                // This station's part of the ticket only, in this station's column.
+                if (!isOnStationBoard(o, stationId, stations, menuById)) continue;
+                const idx = new Set(stationLineIndexes(o, stationId, stations, menuById));
+                const items = (o.items || []).filter((_, i) => idx.has(i));
+                const st = stationStage(o, stationId);
+                if (!by[st]) continue;
+                by[st].push({ ...o, items, __otherLines: (o.items || []).length - items.length, __stage: st });
+            } else {
+                const st = kitchenStage(o);
+                by[st].push(stations.length > 1 ? { ...o, __progress: stationProgress(o, stations, menuById) } : o);
+            }
         }
         // Cancelled tickets stay where they were, at the top, until someone has seen them.
         const voidedList = Object.values(voided).map(o => ({ ...o, __voided: true }));
@@ -343,7 +381,7 @@ export default function KitchenDisplaySystem({ restaurant }) {
         by.preparing.sort((a, b) => (b.__voided ? 1 : 0) - (a.__voided ? 1 : 0) || byStart(a, b));
         by.ready.sort((a, b) => (Date.parse(a.kitchen?.ready_at || '') || ticketStart(a, lead)) - (Date.parse(b.kitchen?.ready_at || '') || ticketStart(b, lead)));
         return STAGES.filter(s => s.id !== 'ready' || settings.showReady).map(s => ({ ...s, orders: by[s.id] }));
-    }, [orders, voided, scheduled, lead, settings.showReady]);
+    }, [orders, voided, scheduled, lead, settings.showReady, stationId, stations, menuById]);
 
     // A pre-order reaching its time is a new ticket for the kitchen.
     const scheduledIdsRef = useRef(new Set());
@@ -407,11 +445,23 @@ export default function KitchenDisplaySystem({ restaurant }) {
         if (ok) toast.success(`${entry.label} undone`);
     }, [applyChange]);
 
-    const act = useCallback(async (order) => {
-        if (!order || busy[order.id]) return;
-        const stage = kitchenStage(order);
-        const action = nextAction(stage);
-        const { update, error } = kitchenAction(order, action, { by: meRef.current?.full_name || meRef.current?.email });
+    const act = useCallback(async (shown) => {
+        if (!shown || busy[shown.id]) return;
+        // Cards on a station screen carry only that station's lines - always
+        // act on the full order.
+        let order = ordersRef.current.find(o => o.id === shown.id) || shown;
+        const sid = stationIdRef.current;
+        let update, error, action;
+        if (sid) {
+            // Re-read first: the record holds every station's progress and
+            // another screen may have just written to it.
+            try { order = (await base44.entities.Order.get(order.id)) || order; } catch { /* use what we have */ }
+            action = nextAction(stationStage(order, sid));
+            ({ update, error } = stationAction(order, sid, action, stations, menuById, { by: meRef.current?.full_name || meRef.current?.email }));
+        } else {
+            action = nextAction(kitchenStage(order));
+            ({ update, error } = kitchenAction(order, action, { by: meRef.current?.full_name || meRef.current?.email }));
+        }
         if (error) { toast.error(error); return; }
         const prev = undoFor(order, update);
         const label = action === 'start' ? 'Start' : action === 'ready' ? 'Ready' : 'Bump';
@@ -425,7 +475,7 @@ export default function KitchenDisplaySystem({ restaurant }) {
                 action: { label: 'Undo', onClick: () => undo(entry) },
             });
         }
-    }, [busy, applyChange, undo]);
+    }, [busy, applyChange, undo, stations, menuById]);
 
     const dismissVoid = (id) => setVoided(v => { const n = { ...v }; delete n[id]; return n; });
 
@@ -523,7 +573,7 @@ export default function KitchenDisplaySystem({ restaurant }) {
                     </div>
                     <div className="min-w-0">
                         <h1 className="text-white font-bold text-lg leading-none truncate">{restaurant.name}</h1>
-                        <p className="text-gray-500 text-xs mt-0.5">Kitchen Display</p>
+                        <p className="text-gray-500 text-xs mt-0.5">{station ? `${station.name} station` : stations.length ? 'All stations (expo)' : 'Kitchen Display'}</p>
                     </div>
                     {lateCount > 0 && (
                         <Badge className="bg-red-500 text-white text-sm px-3 py-1">🔥 {lateCount} late</Badge>
@@ -534,6 +584,9 @@ export default function KitchenDisplaySystem({ restaurant }) {
                     <ConnectionStatus status={connStatus} lastSyncAt={sync.at} onRetry={() => { lastResyncRef.current = 0; resync(); }} />
                     <LiveClock />
 
+                    {stations.length > 0 && (
+                        <HeaderButton onClick={() => setPanel('station')} icon={MonitorSmartphone} label={station ? station.name : 'All stations'} />
+                    )}
                     <HeaderButton onClick={() => openPanel('allday')} icon={ListOrdered} label="All day" />
                     <HeaderButton onClick={() => openPanel('scheduled')} icon={CalendarClock} label="Pre-orders" count={scheduled.length} />
                     <HeaderButton onClick={() => openPanel('recall')} icon={RotateCcw} label="Recall" />
@@ -603,11 +656,32 @@ export default function KitchenDisplaySystem({ restaurant }) {
                                 updated={!!updated[order.id]}
                                 voided={!!order.__voided}
                                 onDismissVoid={() => dismissVoid(order.id)}
+                                stationProgress={order.__progress || null}
+                                otherStationLines={order.__otherLines || 0}
                             />
                         )}
                     />
                 ))}
             </div>
+
+            {panel === 'station' && (
+                <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setPanel(null)}>
+                    <div role="dialog" aria-label="Choose this screen's station" className="w-full max-w-md bg-gray-900 border border-gray-700 rounded-2xl p-5" onClick={e => e.stopPropagation()}>
+                        <h2 className="text-white text-xl font-extrabold">This screen is…</h2>
+                        <p className="text-gray-400 text-sm mt-1 mb-4">Each station sees only the items it makes. "All stations" is the expo view.</p>
+                        <div className="space-y-2">
+                            {[{ id: '', name: 'All stations (expo)' }, ...stations].map(st => (
+                                <button key={st.id || 'all'} type="button" onClick={() => chooseStation(st.id)}
+                                    className={`w-full h-14 px-4 rounded-xl border-2 text-left text-lg font-bold flex items-center justify-between ${stationId === st.id ? 'border-orange-500 bg-orange-500/15 text-white' : 'border-gray-700 text-gray-200 hover:border-gray-500'}`}>
+                                    <span>{st.name}{st.categories?.length ? <span className="block text-xs font-semibold text-gray-400 truncate">{st.categories.join(', ')}</span> : null}</span>
+                                    {stationId === st.id && <Check className="h-6 w-6 text-orange-400" />}
+                                </button>
+                            ))}
+                        </div>
+                        <button type="button" onClick={() => setPanel(null)} className="mt-4 w-full h-12 rounded-xl bg-gray-800 hover:bg-gray-700 text-white font-semibold">Close</button>
+                    </div>
+                </div>
+            )}
 
             <KDSPanels
                 mode={panel}
