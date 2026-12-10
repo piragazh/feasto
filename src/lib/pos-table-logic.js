@@ -1,0 +1,88 @@
+/**
+ * Table service rules - ONE place for what "an open table order" is, whether a
+ * table may be cleared, and which free table fits a party.
+ *
+ * Why this exists (Dec 2026, Tilbury trial): the Tables screen only looked for
+ * orders at pending / confirmed / preparing. As soon as the kitchen bumped a
+ * table's order to READY, the order vanished from its table - the tile showed
+ * the table as empty, "Clean & reset" freed it, and the order was left at
+ * ready_for_collection + pending_payment with no screen able to take payment
+ * (the Orders board correctly refuses to complete an unpaid table order).
+ *
+ * Rules:
+ *  - A dine-in order belongs on its table until it is SETTLED (paid) and
+ *    finished, whatever stage the kitchen is at.
+ *  - A table holding an unpaid order can never be cleared, reset or marked
+ *    available - take payment or void first.
+ */
+
+/** Kitchen stages an order can be at while the guests are still at the table. */
+export const OPEN_TABLE_STATUSES = ['pending', 'confirmed', 'preparing', 'ready_for_collection'];
+
+/** Statuses that end an order. */
+export const CLOSED_STATUSES = ['collected', 'delivered', 'cancelled', 'refunded', 'refund_requested'];
+
+export const isUnpaid = (order) =>
+    !order?.payment_status || order.payment_status === 'pending_payment' || order.payment_status === 'failed_payment';
+
+/**
+ * Does this order still sit on its table?
+ * Open kitchen stage, OR an unpaid dine-in order that is not cancelled - so a
+ * bill can never fall off the floor plan before it has been paid.
+ */
+export function isOpenTableOrder(order) {
+    if (!order || order.order_type !== 'dine_in' || !order.table_id) return false;
+    if (['cancelled', 'refunded', 'refund_requested'].includes(order.status)) return false;
+    if (OPEN_TABLE_STATUSES.includes(order.status)) return true;
+    return isUnpaid(order) && !CLOSED_STATUSES.includes(order.status);
+}
+
+/** The amount still owed on a table (paid orders on it are not charged again). */
+export function tableAmountDue(orders) {
+    const due = (orders || []).filter(isUnpaid).reduce((s, o) => s + (Number(o.total) || 0), 0);
+    return Math.round(due * 100) / 100;
+}
+
+/**
+ * May this table be cleared / reset / marked free?
+ * @returns {{ allowed: boolean, unpaidCount?: number, amountDue?: number }}
+ */
+export function canClearTable(tableOrders) {
+    const unpaid = (tableOrders || []).filter(o => isOpenTableOrder(o) && isUnpaid(o));
+    if (unpaid.length === 0) return { allowed: true };
+    return { allowed: false, unpaidCount: unpaid.length, amountDue: tableAmountDue(unpaid) };
+}
+
+/** Statuses that would release a table, which an unpaid bill must block. */
+export const RELEASING_TABLE_STATUSES = ['available', 'needs_cleaning'];
+
+/**
+ * Free tables a party can be seated at, best fit first: the smallest table
+ * that seats everyone, so a 2 doesn't take the 8-top. Tables too small are
+ * left out unless `includeSmall` (staff may still push tables together).
+ */
+export function tablesForParty(tables, partySize, { includeSmall = false } = {}) {
+    const size = Math.max(1, Number(partySize) || 1);
+    return (tables || [])
+        .filter(t => t && t.is_active !== false && t.status === 'available' && !t.current_order_id)
+        .filter(t => includeSmall || (Number(t.capacity) || 0) >= size)
+        .sort((a, b) => {
+            const fa = (Number(a.capacity) || 0) >= size ? 0 : 1;
+            const fb = (Number(b.capacity) || 0) >= size ? 0 : 1;
+            if (fa !== fb) return fa - fb;
+            const ca = Number(a.capacity) || 0, cb = Number(b.capacity) || 0;
+            if (ca !== cb) return ca - cb;
+            return String(a.table_number).localeCompare(String(b.table_number), undefined, { numeric: true });
+        });
+}
+
+/** Keep a dragged table inside the floor area, snapped to the grid. */
+export function clampTablePosition(x, y, { width, height, tileW = 90, tileH = 90, grid = 10 } = {}) {
+    const snap = (v) => Math.round(v / grid) * grid;
+    const maxX = Math.max(0, (Number(width) || 0) - tileW);
+    const maxY = Math.max(0, (Number(height) || 0) - tileH);
+    return {
+        x: Math.min(maxX, Math.max(0, snap(Number(x) || 0))),
+        y: Math.min(maxY, Math.max(0, snap(Number(y) || 0))),
+    };
+}
