@@ -12,6 +12,7 @@ import POSItemCustomizationFullscreen from './POSItemCustomizationFullscreen';
 import POSPayment from './POSPayment';
 import SplitBillDialog from './SplitBillDialog';
 import FloorPlanView from './FloorPlanView';
+import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue } from '@/lib/pos-table-logic';
 import TableSelectionDialog from './TableSelectionDialog';
 import CustomItemDialog from './CustomItemDialog';
 import OnScreenKeyboard from './OnScreenKeyboard';
