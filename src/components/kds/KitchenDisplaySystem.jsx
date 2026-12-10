@@ -124,6 +124,16 @@ export default function KitchenDisplaySystem({ restaurant }) {
         setPanel(null);
     };
 
+    // A station screen only sounds for tickets that have something for it.
+    const stationCtxRef = useRef({ stations, menuById });
+    useEffect(() => { stationCtxRef.current = { stations, menuById }; }, [stations, menuById]);
+    const concernsThisScreen = useCallback((o) => {
+        const sid = stationIdRef.current;
+        if (!sid) return true;
+        const { stations: sts, menuById: m } = stationCtxRef.current;
+        return isOnStationBoard(o, sid, sts, m);
+    }, []);
+
     const showUnconfirmedAllergens = restaurant?.printer_config?.custom_show_allergens === true
         || (restaurant?.printer_config?.centralized_printers || []).some(p => p?.custom_show_allergens);
 
@@ -186,7 +196,7 @@ export default function KitchenDisplaySystem({ restaurant }) {
 
             if (loadedRef.current) {
                 // Found orders the live feed missed: announce them like any new order.
-                if (arrived.length > 0) play('newOrder');
+                if (arrived.some(concernsThisScreen)) play('newOrder');
                 // Edited while the live feed was down.
                 const prevById = new Map(before.map(o => [o.id, o]));
                 for (const o of board) {
@@ -266,7 +276,7 @@ export default function KitchenDisplaySystem({ restaurant }) {
             } else if (onBoard && !prev) {
                 // A kiosk order joins the board by UPDATE when it is paid at the
                 // till, so the sound plays on arrival, not only on create.
-                play('newOrder');
+                if (concernsThisScreen(data)) play('newOrder');
             } else if (onBoard && prev && itemsSignature(prev) !== itemsSignature(data)) {
                 // Items added, removed or changed - or a course fired - while on the board.
                 markUpdated(event.id);
