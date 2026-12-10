@@ -304,8 +304,10 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     {ordersForTable.map(order => (
                         <div key={order.id} className={v2 ? 'border border-pos-line bg-pos-raised rounded-2xl p-4' : `border ${isDark ? 'border-white/10' : 'border-gray-200'} rounded-xl p-3`}>
                             <div className="flex items-center justify-between mb-2">
-                                <span className={`${t.text} ${v2 ? 'font-extrabold text-base' : 'font-semibold text-sm'}`}>
+                                <span className={`${t.text} ${v2 ? 'font-extrabold text-base' : 'font-semibold text-sm'} flex items-center gap-2`}>
                                     {order.order_number ? `#${order.order_number}` : `#${order.id.slice(-6)}`}
+                                    {order.status === 'ready_for_collection' && <PosBadge tone="success">Ready to serve</PosBadge>}
+                                    {!isUnpaid(order) && <PosBadge tone="info">Paid</PosBadge>}
                                 </span>
                                 <span className={`${t.text} font-bold tabular-nums`}>{money(Number(order.total || 0))}</span>
                             </div>
@@ -411,7 +413,15 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                         <p className={`${t.textSub} text-xs ${v2 ? 'font-extrabold uppercase tracking-wider' : 'font-semibold uppercase tracking-wide'}`}>Table total</p>
                         <p className={`${t.text} ${v2 ? 'text-4xl font-extrabold tracking-tight' : 'text-3xl font-bold'} tabular-nums leading-none mt-1`}>{money(total)}</p>
                     </div>
-                    {v2 ? (
+                    {/* Everything on the table already paid (e.g. paid at the
+                        counter): nothing to charge, just close the table. */}
+                    {ordersForTable.length > 0 && total <= 0 ? (
+                        v2 ? (
+                            <PosButton variant="primary" size="hero" onClick={handlePaymentComplete}>Close table</PosButton>
+                        ) : (
+                            <Button onClick={handlePaymentComplete} className="h-14 px-8 text-base font-bold bg-accent-500 hover:bg-accent-600 text-white rounded-xl">Close Table</Button>
+                        )
+                    ) : v2 ? (
                         <PosButton variant="primary" size="hero" icon={CreditCard} onClick={() => setShowPayment(true)} disabled={ordersForTable.length === 0}>
                             Take payment
                         </PosButton>
