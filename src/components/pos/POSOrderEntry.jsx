@@ -825,11 +825,11 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                     </div>
                 ) : (
                     <>
+                        {/* h-full + min-h-0: without a height the rail grew to fit every
+                            category and the cell clipped it, so long menus
+                            (Cart Focus especially) had no way to reach the
+                            lower categories. */}
                         {layoutCols.showCat && (
-                            {/* h-full + min-h-0: without a height the rail grew to fit every
-                                category and the cell clipped it, so long menus
-                                (Cart Focus especially) had no way to reach the
-                                lower categories. */}
                             <div className={isPortrait ? "hidden" : `${layoutCols.cat} overflow-hidden min-h-0 h-full`}>
                                 <POSCategoryPanel categories={categories} selectedCategory={selectedCategory} onSelect={setSelectedCategory} t={t} itemCounts={categoryCounts} />
                             </div>

@@ -313,7 +313,7 @@ export default function POSWaitlist({ posTheme = 'dark', restaurantId = null, re
                                         <p className="text-base font-extrabold">{tb.table_number}</p>
                                         <p className="text-sm font-semibold flex items-center gap-1"><Users className="h-4 w-4" aria-hidden="true" />{tb.capacity}{tb.location ? ` · ${tb.location}` : ''}</p>
                                         {onStartOrder && (
-                                            <button type="button" onClick={() => onStartOrder(tb)} className="mt-2 h-11 w-full rounded-lg text-sm font-bold bg-black/10 hover:bg-black/20 flex items-center justify-center gap-1">
+                                            <button type="button" onClick={() => onStartOrder(tb)} className="mt-2 h-11 w-full rounded-xl text-sm font-bold bg-black/10 hover:bg-black/20 flex items-center justify-center gap-1">
                                                 <UtensilsCrossed className="h-4 w-4" aria-hidden="true" /> Walk-in order
                                             </button>
                                         )}
