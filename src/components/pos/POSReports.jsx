@@ -14,6 +14,8 @@ import { toast } from 'sonner';
 import moment from 'moment';
 import { revenueByTender } from '@/lib/pos-money-logic';
 import { useMoney } from '@/lib/MoneyContext';
+import { hourlySales } from '@/lib/pos-report-logic';
+import { getRestaurantTimeZone } from '@/lib/region';
 
 const COLORS = ['#f97316', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899'];
 
@@ -143,15 +145,8 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
         return Object.values(map).sort((a, b) => b.count - a.count).slice(0, 10);
     }, [filteredOrders]);
 
-    const peakHoursData = useMemo(() => {
-        const hours = Array(24).fill(0).map((_, i) => ({ hour: `${i}:00`, orders: 0, revenue: 0 }));
-        filteredOrders.forEach(o => {
-            const h = moment(o.created_date).hour();
-            hours[h].orders++;
-            hours[h].revenue += o.total || 0;
-        });
-        return hours.filter(h => h.orders > 0);
-    }, [filteredOrders]);
+    // Hourly sales on the restaurant's own clock (see pos-report-logic.js).
+    const hourly = useMemo(() => hourlySales(filteredOrders, getRestaurantTimeZone(restaurant)), [filteredOrders, restaurant]);
 
     const statusData = useMemo(() => {
         const map = {};
@@ -170,9 +165,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
         return Object.entries(map).map(([name, value]) => ({ name, value }));
     }, [filteredOrders]);
 
-    const peakHour = peakHoursData.length > 0
-        ? peakHoursData.reduce((max, h) => h.orders > max.orders ? h : max).hour
-        : 'N/A';
+    const peakHour = hourly.peak ? hourly.peak.range : 'N/A';
 
     const reportLabel = preset === 'custom'
         ? `${startDate} to ${endDate}`
@@ -202,6 +195,11 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
                     headers: ['Date', 'Revenue'],
                     rows: salesData.map(d => [d.date, `${money(d.total)}`]),
                 },
+                {
+                    title: hourly.days > 1 ? `Hourly Sales (${hourly.days} days)` : 'Hourly Sales',
+                    headers: hourly.days > 1 ? ['Hour', 'Orders', 'Revenue', 'Avg / day', '% of sales'] : ['Hour', 'Orders', 'Revenue', 'Avg order', '% of sales'],
+                    rows: hourly.rows.map(r => [r.range, r.orders, money(r.revenue), money(hourly.days > 1 ? r.perDay : r.avgOrder), `${r.share}%`]),
+                },
             ],
             filename: `pos-report-${reportLabel.replace(/ /g, '-')}.pdf`,
         });
@@ -226,8 +224,13 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
             ['Daily Sales'],
             ['Date', 'Revenue'],
             ...salesData.map(d => [d.date, `${money(d.total)}`]),
+            [],
+            ['Hourly Sales' + (hourly.days > 1 ? ` (summed over ${hourly.days} days)` : '')],
+            ['Hour', 'Orders', 'Revenue', 'Avg order', 'Avg per day', '% of sales'],
+            ...hourly.rows.map(r => [r.range, r.orders, money(r.revenue), money(r.avgOrder), money(r.perDay), `${r.share}%`]),
         ];
-        const csv = rows.map(r => r.join(',')).join('\n');
+        const cell = (v) => { const x = String(v ?? ''); return /[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
+        const csv = rows.map(r => r.map(cell).join(',')).join('\n');
         const blob = new Blob([csv], { type: 'text/csv' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -407,7 +410,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
                     {[
                         { key: 'sales', label: 'Sales Trend' },
                         { key: 'items', label: 'Top Items' },
-                        { key: 'hours', label: 'Peak Hours' },
+                        { key: 'hours', label: 'Hourly Sales' },
                         { key: 'type', label: 'Order Types' },
                     ].map(tab => (
                         <button key={tab.key} onClick={() => setActiveChart(tab.key)}
@@ -445,12 +448,14 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
                     )}
                     {activeChart === 'hours' && (
                         <ResponsiveContainer width="100%" height={260}>
-                            <BarChart data={peakHoursData}>
+                            <BarChart data={hourly.rows}>
                                 <CartesianGrid strokeDasharray="3 3" stroke={t.chartGrid} />
-                                <XAxis dataKey="hour" stroke={t.chartAxis} tick={{ fontSize: 12 }} />
+                                <XAxis dataKey="label" stroke={t.chartAxis} tick={{ fontSize: 12 }} />
                                 <YAxis stroke={t.chartAxis} tick={{ fontSize: 12 }} />
-                                <Tooltip contentStyle={t.chartTip} labelStyle={t.chartTipLabel} />
-                                <Bar dataKey="orders" fill="#3b82f6" name="Orders" />
+                                <Tooltip contentStyle={t.chartTip} labelStyle={t.chartTipLabel}
+                                    labelFormatter={(l, p) => p?.[0]?.payload?.range || l}
+                                    formatter={(v, name, item) => [money(v), `Revenue · ${item?.payload?.orders || 0} orders`]} />
+                                <Bar dataKey="revenue" fill="#3b82f6" name="Revenue" radius={[6, 6, 0, 0]} />
                             </BarChart>
                         </ResponsiveContainer>
                     )}
@@ -508,6 +513,52 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
                     </CardContent>
                 </Card>
             </div>
+
+            {/* ── Hourly Sales Table ── */}
+            {hourly.rows.length > 0 && (
+            <Card className={`${t.panel} border`}>
+                <CardHeader className="pb-2">
+                    <CardTitle className={`${t.text} text-sm`}>
+                        Hourly Sales{hourly.days > 1 ? ` · ${hourly.days} days combined` : ''}{hourly.peak ? ` · busiest ${hourly.peak.range}` : ''}
+                    </CardTitle>
+                </CardHeader>
+                <CardContent className="p-0">
+                    <div className="overflow-x-auto">
+                        <table className="w-full">
+                            <thead>
+                                <tr className={`border-b ${t.tabBorder}`}>
+                                    <th className={`text-left ${t.label} text-xs py-2 px-4`}>Hour</th>
+                                    <th className={`text-right ${t.label} text-xs py-2 px-4`}>Orders</th>
+                                    <th className={`text-right ${t.label} text-xs py-2 px-4`}>Revenue</th>
+                                    <th className={`text-right ${t.label} text-xs py-2 px-4`}>Avg order</th>
+                                    {hourly.days > 1 && <th className={`text-right ${t.label} text-xs py-2 px-4`}>Avg / day</th>}
+                                    <th className={`text-left ${t.label} text-xs py-2 px-4 w-1/3`}>Share of sales</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {hourly.rows.map(r => (
+                                    <tr key={r.hour} className={`border-b ${t.row} ${r.orders === 0 ? 'opacity-60' : ''}`}>
+                                        <td className={`${t.text} text-sm py-2 px-4 tabular-nums font-semibold`}>{r.range}{hourly.peak?.hour === r.hour ? ' ★' : ''}</td>
+                                        <td className={`${t.text} text-sm text-right py-2 px-4 tabular-nums`}>{r.orders}</td>
+                                        <td className={`${t.text} text-sm text-right py-2 px-4 tabular-nums font-bold`}>{money(r.revenue)}</td>
+                                        <td className={`${t.subtext} text-sm text-right py-2 px-4 tabular-nums`}>{r.orders ? money(r.avgOrder) : '–'}</td>
+                                        {hourly.days > 1 && <td className={`${t.subtext} text-sm text-right py-2 px-4 tabular-nums`}>{money(r.perDay)}</td>}
+                                        <td className="py-2 px-4">
+                                            <div className="flex items-center gap-2">
+                                                <div className={`flex-1 h-2 rounded-full ${v2 ? 'bg-pos-ground' : isDark ? 'bg-gray-700' : 'bg-gray-100'}`}>
+                                                    <div className="h-2 rounded-full bg-blue-500" style={{ width: `${Math.min(100, r.share)}%` }} />
+                                                </div>
+                                                <span className={`${t.subtext} text-xs tabular-nums w-12 text-right`}>{r.share}%</span>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </CardContent>
+            </Card>
+            )}
 
             {/* ── Top Items Table ── */}
             <Card className={`${t.panel} border`}>
