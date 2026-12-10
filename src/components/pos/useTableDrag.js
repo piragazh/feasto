@@ -61,13 +61,14 @@ export default function useTableDrag({ containerRef, enabled = true, onDrop, gri
     const finish = async (e, cancelled) => {
         const d = drag.current;
         if (!d || (e && e.pointerId !== d.pointerId)) return;
+        // Work out the drop point while the drag record still exists.
+        const p = !cancelled && d.moved ? (compute(e) || overrides[d.id]) : null;
         drag.current = null;
         setDraggingId(null);
         if (cancelled || !d.moved) {
             if (cancelled) setOverrides(o => { const n = { ...o }; delete n[d.id]; return n; });
             return;
         }
-        const p = compute({ clientX: e.clientX, clientY: e.clientY }) || overrides[d.id];
         if (!p) return;
         setOverrides(o => ({ ...o, [d.id]: p }));
         try {
@@ -81,7 +82,7 @@ export default function useTableDrag({ containerRef, enabled = true, onDrop, gri
     const bind = (table, size) => enabled ? {
         onPointerDown: (e) => onPointerDown(e, table, size),
         onPointerMove,
-        onPointerUp: (e) => { drag.current && (drag.current.lastX = e.clientX); finish(e, false); },
+        onPointerUp: (e) => finish(e, false),
         onPointerCancel: (e) => finish(e, true),
     } : {};
 
