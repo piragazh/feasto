@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { Settings, Users } from 'lucide-react';
 import TableActionsDialog from './TableActionsDialog';
 import { useMoney } from '@/lib/MoneyContext';
+import { tableAmountDue } from '@/lib/pos-table-logic';
 
 export default function FloorPlanView({ tables, tableOrders, onRefresh, onTableClick }) {
     const { money } = useMoney();
@@ -15,7 +16,7 @@ export default function FloorPlanView({ tables, tableOrders, onRefresh, onTableC
     const [selectedTable, setSelectedTable] = useState(null);
 
     const getTableOrders = (tableId) => tableOrders.filter(o => o.table_id === tableId);
-    const getTableTotal = (tableId) => getTableOrders(tableId).reduce((sum, order) => sum + order.total, 0);
+    const getTableTotal = (tableId) => tableAmountDue(getTableOrders(tableId));
 
     const getStatusColor = (status) => {
         switch (status) {
@@ -193,6 +194,7 @@ export default function FloorPlanView({ tables, tableOrders, onRefresh, onTableC
                     }}
                     table={selectedTable}
                     tables={tables}
+                    tableOrders={getTableOrders(selectedTable?.id)}
                     onRefresh={onRefresh}
                 />
             )}

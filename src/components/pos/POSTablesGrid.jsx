@@ -2,6 +2,7 @@ import React from 'react';
 import { Settings, Users } from 'lucide-react';
 import TableActionsDialog from './TableActionsDialog';
 import { useMoney } from '@/lib/MoneyContext';
+import { tableAmountDue } from '@/lib/pos-table-logic';
 
 export default function POSTablesGrid({
     t, isDark, tables, tableOrders,
@@ -12,7 +13,7 @@ export default function POSTablesGrid({
 }) {
     const { money } = useMoney();
     const getTableOrders = (tableId) => tableOrders.filter(o => o.table_id === tableId);
-    const getTableTotal = (tableId) => getTableOrders(tableId).reduce((sum, order) => sum + order.total, 0);
+    const getTableTotal = (tableId) => tableAmountDue(getTableOrders(tableId));
 
     const statusStyles = isDark ? {
         available:      { card: 'border-white/[0.06] hover:border-green-500/40', dot: 'bg-green-400', label: 'text-green-400' },
@@ -91,6 +92,7 @@ export default function POSTablesGrid({
                     onClose={() => { setTableActionsOpen(false); setSelectedTableForActions(null); }}
                     table={selectedTableForActions}
                     tables={tables}
+                    tableOrders={getTableOrders(selectedTableForActions?.id)}
                     onRefresh={() => { refetchTables(); refetchTableOrders(); }}
                 />
             )}
