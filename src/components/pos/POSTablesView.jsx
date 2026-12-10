@@ -14,12 +14,13 @@ import OrderEditDialog from './OrderEditDialog';
 import VoidOrderDialog from './VoidOrderDialog';
 import POSPayment from './POSPayment';
 import { useMoney } from '@/lib/MoneyContext';
-import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue } from '@/lib/pos-table-logic';
+import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue, SEATING_RESET, minutesSeated, seatedTone, formatSeated, floorSummary } from '@/lib/pos-table-logic';
+import SeatTableDialog from './SeatTableDialog';
 
 const TABLE_W = 90;
 const TABLE_H = 90;
 
-export default function POSTablesView({ restaurantId, posTheme = 'dark', restaurant = null }) {
+export default function POSTablesView({ restaurantId, posTheme = 'dark', restaurant = null, onStartOrder = null }) {
     const { money } = useMoney();
     // This view was hardcoded dark (text-white / bg-gray-800), so the whole
     // Tables tab stayed dark when the operator switched the POS to light mode.
@@ -60,6 +61,15 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     // Arrange the floor right here on the till: tap "Edit layout", drag the
     // tables, tap Done. Positions save as each table is dropped.
     const [editLayout, setEditLayout] = useState(false);
+    const [seatingTable, setSeatingTable] = useState(null);
+    // Table timers tick once a minute.
+    const [now, setNow] = useState(() => new Date());
+    React.useEffect(() => { const id = setInterval(() => setNow(new Date()), 60000); return () => clearInterval(id); }, []);
+    /** Tap a table: open its bill if it has one, otherwise seat / start an order. */
+    const openTable = (table, hasOrders) => {
+        if (hasOrders) { setViewingTable(table); setShowPayment(false); return; }
+        setSeatingTable(table);
+    };
     const floorRef = useRef(null);
 
     const { data: tables = [], refetch: refetchTables } = useQuery({
@@ -242,6 +252,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
             await base44.entities.RestaurantTable.update(viewingTable.id, {
                 status: 'needs_cleaning',
                 current_order_id: null,
+                ...SEATING_RESET,
             });
         } catch { /* non-blocking — table cleanup can be done manually */ }
         toast.success('Payment completed!');
@@ -636,7 +647,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                         return (
                             <div
                                 key={table.id}
-                                className={`absolute flex flex-col items-center justify-center border-2 select-none transition-all ${shapeClass(table.shape || 'square')} ${floorPlanStatusColor(table.status, hasOrders)} ${editLayout ? (draggingId === table.id ? 'shadow-2xl z-20 scale-105 ring-2 ring-accent-500' : 'ring-1 ring-dashed ring-accent-500/50') : hasOrders ? 'cursor-pointer hover:scale-105' : 'cursor-default'}`}
+                                className={`absolute flex flex-col items-center justify-center border-2 select-none transition-all ${shapeClass(table.shape || 'square')} ${floorPlanStatusColor(table.status, hasOrders)} ${editLayout ? (draggingId === table.id ? 'shadow-2xl z-20 scale-105 ring-2 ring-accent-500' : 'ring-1 ring-dashed ring-accent-500/50') : 'cursor-pointer hover:scale-105'}`}
                                 style={{ left: `${pos.x}px`, top: `${pos.y}px`, width: `${w}px`, height: `${TABLE_H}px`, ...(dragStyle || {}), transition: draggingId === table.id ? 'none' : undefined }}
                                 {...dragBind(table, { w, h: TABLE_H })}
                                 onClick={() => { if (editLayout) return; openTable(table, hasOrders); }}
@@ -700,8 +711,8 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                             return (
                                 <div
                                     key={table.id}
-                                    className={`aspect-square ${v2 ? 'rounded-2xl p-3 shadow-sm' : 'rounded-xl p-2'} flex flex-col relative border-2 transition-all ${statusColor(table.status)} ${hasOrders ? 'cursor-pointer hover:opacity-90' : ''}`}
-                                    onClick={() => { if (hasOrders) { setViewingTable(table); setShowPayment(false); } }}
+                                    className={`aspect-square ${v2 ? 'rounded-2xl p-3 shadow-sm' : 'rounded-xl p-2'} flex flex-col relative border-2 transition-all cursor-pointer hover:opacity-90 ${statusColor(table.status)}`}
+                                    onClick={() => openTable(table, hasOrders)}
                                 >
                                     <div className={`absolute top-2 right-2 w-2.5 h-2.5 rounded-full ${statusBadgeColor(table.status)}`} />
                                     <Button
