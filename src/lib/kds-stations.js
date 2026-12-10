@@ -65,21 +65,30 @@ function claims(station, category, orderType) {
 }
 
 /**
- * Station ids a line goes to. Stations with categories set are matched first;
- * a station with NO categories is a catch-all for its order types. If nothing
- * claims the line it goes to the default station.
+ * Station ids a line goes to:
+ *  - stations whose CATEGORIES include the line's category (Bar: Cocktails);
+ *  - plus stations that take every category of certain ORDER TYPES (a parcel
+ *    counter that packs all takeaway / delivery) - they get the line as well;
+ *  - if no category station claimed it, the plain catch-all (no categories,
+ *    no order types - usually "Kitchen"), else the default station.
+ * So a cocktail goes to the bar, not the bar AND the kitchen, while a parcel
+ * order's food goes to the kitchen to cook and the parcel counter to pack.
  */
 export function lineStations(item, order, stations, menuById) {
     const list = stations || [];
     if (!list.length) return [];
     const category = lineCategory(item, menuById);
     const type = order?.order_type;
-    const specific = list.filter(s => s.categories.length && claims(s, category, type));
-    const catchAll = list.filter(s => !s.categories.length && claims(s, category, type));
-    const hit = [...specific, ...catchAll];
-    if (hit.length) return hit.map(s => s.id);
-    const def = list.find(s => s.is_default) || list[0];
-    return [def.id];
+    const byCategory = list.filter(s => s.categories.length && claims(s, category, type));
+    const byType = list.filter(s => !s.categories.length && s.order_types.length && claims(s, category, type));
+    let base = byCategory;
+    if (!base.length) {
+        const plain = list.filter(s => !s.categories.length && !s.order_types.length);
+        base = plain.length ? plain : [list.find(s => s.is_default) || list[0]];
+        // A default that is itself a typed station already in byType adds nothing.
+    }
+    const ids = [...new Set([...base, ...byType].map(s => s.id))];
+    return ids;
 }
 
 /** Indexes of the order's lines that belong to this station. */
