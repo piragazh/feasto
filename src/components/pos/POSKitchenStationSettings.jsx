@@ -108,7 +108,7 @@ export default function POSKitchenStationSettings({ restaurantId, restaurant }) 
                                 <Star className="h-4 w-4 mr-1.5" />{st.is_default ? 'Default station' : 'Make default'}
                             </Button>
                             {st.id && (
-                                <a href={screenUrl(st.id)} target="_blank" rel="noreferrer" className="h-11 px-3 rounded-md border text-sm font-medium inline-flex items-center gap-1.5 hover:bg-muted">
+                                <a href={screenUrl(st.id)} target="_blank" rel="noreferrer" className="h-11 px-3 rounded-xl border text-sm font-medium inline-flex items-center gap-1.5 hover:bg-muted">
                                     <ExternalLink className="h-4 w-4" /> Open screen
                                 </a>
                             )}
