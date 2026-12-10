@@ -55,23 +55,6 @@ export default function KitchenDisplaySystem({ restaurant }) {
     useEffect(() => { setSettings(loadSettings(restaurant.id)); }, [restaurant.id]);
     const changeSettings = (next) => { const s = normaliseSettings(next); setSettings(s); saveSettings(restaurant.id, s); };
 
-    // Which station this screen is: ?station=bar in the address (handy for a
-    // screen's start URL), else the screen's own setting. '' = all stations.
-    const urlStation = (() => { try { return new URLSearchParams(window.location.search).get('station') || ''; } catch { return ''; } })();
-    const wanted = urlStation || settings.stationId || '';
-    const station = stations.find(st => st.id === wanted) || null;
-    const stationId = station?.id || '';
-    const stationIdRef = useRef(stationId);
-    useEffect(() => { stationIdRef.current = stationId; }, [stationId]);
-    const chooseStation = (id) => {
-        changeSettings({ ...settings, stationId: id });
-        try {
-            const url = new URL(window.location.href);
-            if (id) url.searchParams.set('station', id); else url.searchParams.delete('station');
-            window.history.replaceState(window.history.state, '', url.toString());
-        } catch { /* address bar unavailable */ }
-        setPanel(null);
-    };
 
     const play = useCallback((name) => { if (settingsRef.current.sound) SOUNDS[name]?.(); }, []);
 
@@ -123,6 +106,24 @@ export default function KitchenDisplaySystem({ restaurant }) {
         const t = setInterval(load, MENU_REFRESH_MS);
         return () => { stop = true; clearInterval(t); };
     }, [restaurant.id]);
+    // Which station this screen is: ?station=bar in the address (handy for a
+    // screen's start URL), else the screen's own setting. '' = all stations.
+    const urlStation = (() => { try { return new URLSearchParams(window.location.search).get('station') || ''; } catch { return ''; } })();
+    const wanted = urlStation || settings.stationId || '';
+    const station = stations.find(st => st.id === wanted) || null;
+    const stationId = station?.id || '';
+    const stationIdRef = useRef(stationId);
+    useEffect(() => { stationIdRef.current = stationId; }, [stationId]);
+    const chooseStation = (id) => {
+        changeSettings({ ...settings, stationId: id });
+        try {
+            const url = new URL(window.location.href);
+            if (id) url.searchParams.set('station', id); else url.searchParams.delete('station');
+            window.history.replaceState(window.history.state, '', url.toString());
+        } catch { /* address bar unavailable */ }
+        setPanel(null);
+    };
+
     const showUnconfirmedAllergens = restaurant?.printer_config?.custom_show_allergens === true
         || (restaurant?.printer_config?.centralized_printers || []).some(p => p?.custom_show_allergens);
 
