@@ -311,6 +311,13 @@ Deno.serve(async (req) => {
             if (priced.error) {
                 return Response.json({ error: `"${menuItem.name}" ${priced.error}. Please remove it and add it again.`, success: false }, { status: 400 });
             }
+            // A required choice left out (how many wings, which drink) used to
+            // go through at the base price - for option-priced items that was
+            // £0 - and reached the kitchen with nothing to say what to make.
+            const missing = missingRequired(menuItem, cartItem.customizations);
+            if (missing.length) {
+                return Response.json({ error: `Please choose ${missing.join(', ')} for "${menuItem.name}".`, code: 'MISSING_CHOICE', success: false }, { status: 400 });
+            }
             const serverItemPrice = priced.unit;
 
             verifiedItems.push({
