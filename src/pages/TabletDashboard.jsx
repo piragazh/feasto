@@ -21,6 +21,7 @@ import { printerService } from '@/components/restaurant/PrinterService';
 import RejectOrderDialog from '@/components/restaurant/RejectOrderDialog';
 import OrderSummary from '@/components/tablet/OrderSummary';
 import { MoneyProvider, useMoney } from '@/lib/MoneyContext';
+import { cashSettledOnCompletion } from '@/lib/kds-board';
 
 // ─── Login Screen ────────────────────────────────────────────────────────────
 function LoginScreen({ onLogin }) {
@@ -202,7 +203,8 @@ function LiveOrdersSection({ restaurantId }) {
             const statusHistory = [...(order?.status_history || []), {
                 status, timestamp: new Date().toISOString(), note: rejection_reason || ''
             }];
-            await base44.entities.Order.update(orderId, { status, status_history: statusHistory, rejection_reason });
+            // Cash handed over on collection / delivery is recorded as paid.
+            await base44.entities.Order.update(orderId, { status, status_history: statusHistory, rejection_reason, ...cashSettledOnCompletion(order, status) });
             // Customer update: sent server-side by the status-change workflow (notifyDispatch),
             // on the restaurant's chosen channel and wording.
         },
