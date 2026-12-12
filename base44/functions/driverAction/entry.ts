@@ -61,6 +61,17 @@ async function liveOrdersOf(base44: any, driverId: string) {
     return rows || [];
 }
 
+// Cash taken on completion - server copy of cashSettledOnCompletion in
+// src/lib/kds-board.js. A cash order (collection / cash on delivery) is paid
+// when it is handed over; completing it must record that, or every finished
+// cash order reads as unpaid. Table orders are settled on the Tables screen.
+function cashSettledOnCompletion(order: any, newStatus: string) {
+  if (!['collected', 'delivered', 'completed'].includes(newStatus)) return {};
+  if (order?.payment_method !== 'cash' || order?.order_type === 'dine_in') return {};
+  if (order.payment_status && order.payment_status !== 'pending_payment') return {};
+  return { payment_status: 'payment_confirmed' };
+}
+
 Deno.serve(async (req) => {
     if (req.method !== 'POST') {
         return Response.json({ error: 'POST only' }, { status: 405 });
@@ -262,6 +273,8 @@ Deno.serve(async (req) => {
             const updatedOrder = await Order.update(orderId, {
                 status: 'delivered',
                 actual_delivery_time: nowIso,
+                // Cash on delivery: the driver has taken the money.
+                ...cashSettledOnCompletion(order, 'delivered'),
                 ...(proofUrl ? { proof_of_delivery: proofUrl } : {}),
                 status_history: [
                     ...(order.status_history || []),

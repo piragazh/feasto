@@ -54,6 +54,17 @@ async function releaseDriverForOrder(base44, order, newStatus) {
   }
 }
 
+// Cash taken on completion - server copy of cashSettledOnCompletion in
+// src/lib/kds-board.js. A cash order (collection / cash on delivery) is paid
+// when it is handed over; completing it must record that, or every finished
+// cash order reads as unpaid. Table orders are settled on the Tables screen.
+function cashSettledOnCompletion(order: any, newStatus: string) {
+  if (!['collected', 'delivered', 'completed'].includes(newStatus)) return {};
+  if (order?.payment_method !== 'cash' || order?.order_type === 'dine_in') return {};
+  if (order.payment_status && order.payment_status !== 'pending_payment') return {};
+  return { payment_status: 'payment_confirmed' };
+}
+
 Deno.serve(async (req) => {
   try {
     const base44 = createClientFromRequest(req);
@@ -190,7 +201,7 @@ Deno.serve(async (req) => {
           // Continue despite audit failure
         }
 
-        return base44.asServiceRole.entities.Order.update(order.id, updateData);
+        return base44.asServiceRole.entities.Order.update(order.id, { ...updateData, ...cashSettledOnCompletion(order, new_status) });
       })
     );
 
