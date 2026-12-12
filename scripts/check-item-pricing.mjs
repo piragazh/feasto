@@ -13,7 +13,7 @@
  * 4. Both handlers actually price through it.
  */
 import fs from 'node:fs';
-import { priceSelection } from '../src/lib/item-pricing.js';
+import { priceSelection, missingRequired } from '../src/lib/item-pricing.js';
 
 const checks = []; const ck = (l, ok, d = '') => { checks.push(!!ok); console.log(`  ${ok ? '✓' : '✗ WRONG'}  ${l.padEnd(66)} ${d}`); };
 const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
@@ -96,6 +96,25 @@ ck('POS price is the base when set, else the online price', P(WINGS, {}, {}).uni
 ck('pennies never drift (0.1 + 0.2 style sums round to the penny)', P({ price: 0.1, customization_options: [{ name: 'a', type: 'multiple', options: [{ label: 'x', price: 0.2 }] }] }, { a: ['x'] }, {}).unit === 0.3);
 ck('an item with no valid price is refused', !!P({ name: 'x', price: null }, {}, {}).error && !!P({ price: -1 }, {}, {}).error);
 ck('safe with missing options, selections and quantities', P({ price: 2 }, undefined, undefined).unit === 2 && P(DIPS, null, null).unit === 0);
+
+// ── 5. option POS prices and required choices (12 Dec 2026) ─────────────────────────
+// Real Tilbury item: base £0, priced by a required size with POS prices.
+const TWINGS = { name: 'Chicken Wings', price: 0, pos_price: null, customization_options: [
+  { name: '', type: 'single', required: true, options: [{ pos_price: 1.8, price: 2.25, label: '3 Wings' }, { pos_price: 3.79, price: 4.69, label: ' 6 Wings' }] },
+  { name: 'Add Fries?:', type: 'multiple', required: false, options: [{ pos_price: 1.2, price: 1.8, label: 'Fries' }] }] };
+ck('option POS price is charged in the shop (3 wings £1.80, not £2.25)', P(TWINGS, { '': '3 Wings' }, {}).unit === 1.8, P(TWINGS, { '': '3 Wings' }, {}).unit);
+ck('option POS price on extras too (3 wings + fries = £3.00)', P(TWINGS, { '': '3 Wings', 'Add Fries?:': ['Fries'] }, {}).unit === 3);
+ck('an option without a POS price keeps its online price', P(DIPS, { '': ['Mayo'] }, {}).unit === 0.6);
+ck('a required size left out is reported (no £0 wings)', missingRequired(TWINGS, {}).length === 1 && missingRequired(TWINGS, { '': '3 Wings' }).length === 0);
+ck('a required multi-choice needs at least one pick', missingRequired(DIPS, { '': [] }).length === 1 && missingRequired(DIPS, { '': ['Mayo'] }).length === 0);
+ck('meal choices are required only when a meal is picked',
+  missingRequired(HONEY, { 'Upgrade ': 'On its Own' }).length === 0
+  && missingRequired(HONEY, { 'Upgrade ': 'Meal' }).join() === 'Drink'
+  && missingRequired(HONEY, { 'Upgrade ': 'Meal', 'Upgrade _meal_Drink': 'Water 500ml' }).length === 0);
+ck('optional groups never block an order', missingRequired(WINGS, {}).length === 0);
+for (const fn of ['kioskCreateOrder', 'tableCreateOrder']) {
+  ck(`${fn} refuses an order missing a required choice`, /missingRequired\(menuItem, cartItem\.customizations\)[\s\S]{0,200}MISSING_CHOICE/.test(read(`base44/functions/${fn}/entry.ts`)));
+}
 
 const good = checks.filter(Boolean).length;
 console.log(`\n  ${good}/${checks.length} correct`);
