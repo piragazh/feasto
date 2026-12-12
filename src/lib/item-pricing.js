@@ -91,7 +91,7 @@ function optionPrice(o) {
 
 /** "On its own" in a meal-upgrade group: no meal choices are needed. */
 function isOwnChoice(opt) {
-    return /\b(own|alone|solo|single|no meal|just the)\b/i.test(String(opt?.label || ''));
+    return /\b(own|alone|no meal|just the)\b/i.test(String(opt?.label || ''));
 }
 
 /**
