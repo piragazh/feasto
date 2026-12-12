@@ -1,7 +1,7 @@
 import AllergenNotice from '@/components/shared/AllergenNotice';
 import React, { useState, useEffect } from 'react';
 import { X, Plus, Minus, ShoppingCart } from 'lucide-react';
-import { priceSelection } from '@/lib/item-pricing';
+import { priceSelection, optionPrice } from '@/lib/item-pricing';
 import { useMoney } from '@/lib/MoneyContext';
 
 function MealSubCustomizations({ opt, selectedUpgrade, customizations, setCustomizations, setError }) {
@@ -45,9 +45,9 @@ function MealSubCustomizations({ opt, selectedUpgrade, customizations, setCustom
                                         }`}
                                     >
                                         <p className="font-semibold text-xs">{mc.label}</p>
-                                        {mc.price > 0 && (
+                                        {optionPrice(mc) > 0 && (
                                             <p className={`text-xs mt-0.5 ${customizations[key] === mc.label ? 'text-white/70' : 'text-orange-400'}`}>
-                                                +{money(mc.price)}
+                                                +{money(optionPrice(mc))}
                                             </p>
                                         )}
                                     </button>
@@ -82,7 +82,7 @@ function MealSubCustomizations({ opt, selectedUpgrade, customizations, setCustom
                                                 </div>
                                                 <span className={`font-semibold text-xs ${mealSelected ? 'text-white' : 'text-gray-300'}`}>{mc.label}</span>
                                             </div>
-                                            {mc.price > 0 && <span className="text-orange-400 text-xs font-semibold">+{money(mc.price)}</span>}
+                                            {optionPrice(mc) > 0 && <span className="text-orange-400 text-xs font-semibold">+{money(optionPrice(mc))}</span>}
                                         </button>
                                     );
                                 })}
@@ -254,9 +254,9 @@ export default function KioskItemModal({ item, onClose, onAdd, initialCustomizat
                                             }`}
                                         >
                                             <p className="font-semibold text-sm">{choice.label}</p>
-                                            {choice.price > 0 && (
+                                            {optionPrice(choice) > 0 && (
                                                 <p className={`text-sm mt-0.5 ${customizations[opt.name] === choice.label ? 'text-white/70' : 'text-orange-400'}`}>
-                                                    +{money(choice.price)}
+                                                    +{money(optionPrice(choice))}
                                                 </p>
                                             )}
                                         </button>
@@ -276,9 +276,9 @@ export default function KioskItemModal({ item, onClose, onAdd, initialCustomizat
                                                 }`}
                                             >
                                                 <p className="font-semibold text-sm">{choice.label}</p>
-                                                {choice.price > 0 && (
+                                                {optionPrice(choice) > 0 && (
                                                     <p className={`text-sm mt-0.5 ${customizations[opt.name] === choice.label ? 'text-white/70' : 'text-orange-400'}`}>
-                                                        +{money(choice.price)}
+                                                        +{money(optionPrice(choice))}
                                                     </p>
                                                 )}
                                             </button>
@@ -314,8 +314,8 @@ export default function KioskItemModal({ item, onClose, onAdd, initialCustomizat
                                                     </div>
                                                     <span className={`font-semibold text-sm ${selected ? 'text-white' : 'text-gray-300'}`}>{choice.label}</span>
                                                 </div>
-                                                {choice.price > 0 && (
-                                                    <span className="text-orange-400 text-sm font-semibold">+{money(choice.price)}</span>
+                                                {optionPrice(choice) > 0 && (
+                                                    <span className="text-orange-400 text-sm font-semibold">+{money(optionPrice(choice))}</span>
                                                 )}
                                             </button>
                                         );
