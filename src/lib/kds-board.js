@@ -112,9 +112,27 @@ export function kitchenFromStatus(status) {
  * @param {object} order
  * @param {{ status?: string, order_status?: string }} change
  */
+// ── Cash taken on completion ───────────────────────────────────────────────
+//
+// A cash order (online collection or cash on delivery) is paid when the food
+// is handed over. Completing it used to leave payment_status at
+// pending_payment for ever, so every finished cash order read as UNPAID to
+// finance and reconciliation (114 at Tilbury by Dec 2026). Table orders are
+// excluded: their bill is settled on the Tables screen, which records it.
+// Server copies: updateOrderStatus, bulkUpdateOrderStatus, driverAction.
+const COMPLETED_STATUSES = ['collected', 'delivered', 'completed'];
+export function cashSettledOnCompletion(order, newStatus) {
+    if (!COMPLETED_STATUSES.includes(newStatus)) return {};
+    if (order?.payment_method !== 'cash' || order?.order_type === 'dine_in') return {};
+    if (order.payment_status && order.payment_status !== 'pending_payment') return {};
+    return { payment_status: 'payment_confirmed' };
+}
+
 export function statusUpdateFor(order, change = {}) {
     if (order?.order_source !== 'kiosk') {
-        return change.status !== undefined ? { status: change.status } : { ...change };
+        return change.status !== undefined
+            ? { status: change.status, ...cashSettledOnCompletion(order, change.status) }
+            : { ...change };
     }
     if (change.order_status !== undefined) {
         const status = statusFromKitchen(change.order_status, order.order_type);
@@ -239,7 +257,7 @@ export function kitchenAction(order, action, { now = new Date(), by } = {}) {
 
     if (action === 'bump') {
         const status = bumpClosesOrder(order) && !TERMINAL_STATUSES.includes(order.status)
-            ? (kiosk ? statusUpdateFor(order, { order_status: 'completed' }) : { status: 'collected' })
+            ? (kiosk ? statusUpdateFor(order, { order_status: 'completed' }) : { status: 'collected', ...cashSettledOnCompletion(order, 'collected') })
             : {};
         return { update: { ...status, kitchen: clean({ ...base, stage: 'bumped', ready_at: base.ready_at || at, bumped_at: at, bumped_by: by }) } };
     }
