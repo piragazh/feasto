@@ -33,8 +33,7 @@ function priceSelection(menuItem, customizations, itemQuantities) {
     if (!Number.isFinite(base) || base < 0) return { error: 'has no valid price' };
     const picks = customizations && typeof customizations === 'object' ? customizations : {};
     const qtys = itemQuantities && typeof itemQuantities === 'object' ? itemQuantities : {};
-    // A menu price may be negative on purpose ("no cheese -20p"); only non-numbers count as 0.
-    const priceOf = (o) => (typeof o?.price === 'number' && Number.isFinite(o.price) ? o.price : 0);
+    const priceOf = optionPrice;
     const find = (group, label) => (group?.options || []).find(o => o.label === label);
     let total = base;
 
@@ -77,6 +76,48 @@ function priceSelection(menuItem, customizations, itemQuantities) {
     }
     return { unit: Math.round(total * 100) / 100 };
 }
+
+/**
+ * What one choice costs in the shop: its POS price when the menu sets one,
+ * else its online price - the same rule the till uses (a 3-wing option at
+ * POS £1.80 / online £2.25 is £1.80 at the till, the kiosk and the table QR).
+ * A menu price may be negative on purpose ("no cheese -20p"); only non-numbers
+ * count as 0.
+ */
+function optionPrice(o) {
+    if (typeof o?.pos_price === 'number' && Number.isFinite(o.pos_price)) return o.pos_price;
+    return typeof o?.price === 'number' && Number.isFinite(o.price) ? o.price : 0;
+}
+
+/** "On its own" in a meal-upgrade group: no meal choices are needed. */
+function isOwnChoice(opt) {
+    return /\b(own|alone|solo|single|no meal|just the)\b/i.test(String(opt?.label || ''));
+}
+
+/**
+ * Required choices the selection is missing, by group name ([] = complete).
+ * Kept apart from priceSelection so a screen can still show a running price
+ * while the customer is choosing; the order is refused until this is empty.
+ * Meal choices (drink, side) are required only when a meal was picked.
+ */
+function missingRequired(menuItem, customizations) {
+    const picks = customizations && typeof customizations === 'object' ? customizations : {};
+    const empty = (v) => v == null || v === '' || (Array.isArray(v) && v.length === 0);
+    const missing = [];
+    for (const group of menuItem?.customization_options || []) {
+        const picked = picks[group.name];
+        if (group.required && empty(picked)) { missing.push(String(group.name || '').replace(/\s*:+\s*$/, '') || 'a choice'); continue; }
+        if (group.type !== 'meal_upgrade' || empty(picked)) continue;
+        const opt = (group.options || []).find(o => o.label === picked);
+        if (!opt || isOwnChoice(opt)) continue;
+        for (const sub of group.meal_customizations || opt.meal_customizations || []) {
+            if (sub.required && empty(picks[`${group.name}_meal_${sub.name}`])) {
+                missing.push(String(sub.name || '').replace(/\s*:+\s*$/, '') || 'a meal choice');
+            }
+        }
+    }
+    return missing;
+}
 // ── END ITEM PRICING ─────────────────────────────────────────────────────────
 
-export { priceSelection, OPTION_QTY_MAX };
+export { priceSelection, optionPrice, missingRequired, isOwnChoice, OPTION_QTY_MAX };
