@@ -173,3 +173,21 @@ describe('kitchen stations', () => {
         expect(last.update.status).toBe('collected');
     });
 });
+
+import { cashSettledOnCompletion, statusUpdateFor, kitchenAction } from '../kds-board.js';
+describe('cash orders are paid when handed over (12 Dec 2026)', () => {
+    const cash = { payment_method: 'cash', payment_status: 'pending_payment', order_type: 'collection', status: 'ready_for_collection' };
+    it('collected / delivered cash orders become paid', () => {
+        expect(cashSettledOnCompletion(cash, 'collected')).toEqual({ payment_status: 'payment_confirmed' });
+        expect(cashSettledOnCompletion({ ...cash, order_type: 'delivery' }, 'delivered')).toEqual({ payment_status: 'payment_confirmed' });
+        expect(statusUpdateFor(cash, { status: 'collected' })).toEqual({ status: 'collected', payment_status: 'payment_confirmed' });
+        expect(kitchenAction(cash, 'bump').update.payment_status).toBe('payment_confirmed');
+    });
+    it('leaves card, already-paid, table and unfinished orders alone', () => {
+        expect(cashSettledOnCompletion({ ...cash, payment_method: 'card' }, 'collected')).toEqual({});
+        expect(cashSettledOnCompletion({ ...cash, payment_status: 'paid_card' }, 'collected')).toEqual({});
+        expect(cashSettledOnCompletion({ ...cash, order_type: 'dine_in' }, 'delivered')).toEqual({});
+        expect(cashSettledOnCompletion(cash, 'preparing')).toEqual({});
+        expect(statusUpdateFor(cash, { status: 'preparing' })).toEqual({ status: 'preparing' });
+    });
+});
