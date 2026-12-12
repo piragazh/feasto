@@ -6,13 +6,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
-import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
 import { toast } from 'sonner';
 import {
     ShoppingBag, UtensilsCrossed, Printer,
     CheckCircle, XCircle, Clock, Phone, MapPin,
-    LogOut, Menu, X, ChevronRight, Search, Bluetooth, AlertCircle,
+    LogOut, Menu, Search, Bluetooth, AlertCircle,
     MessageSquare, Send, Wifi, WifiOff, Zap, Download
 } from 'lucide-react';
 import { format } from 'date-fns';
