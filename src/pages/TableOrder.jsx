@@ -6,10 +6,24 @@ import { Badge } from '@/components/ui/badge';
 import { Plus, Minus, ShoppingCart, X, ChevronRight, CheckCircle, Search } from 'lucide-react';
 import { sellsAt, inHours, restaurantTz } from '@/lib/item-availability';
 import { formatMoney } from '@/lib/money';
+import { optionPrice } from '@/lib/item-pricing';
+import TableItemOptions from '@/components/tableorder/TableItemOptions';
 
 // tableCreateOrder charges the POS price when set (dine-in is served in store),
 // so the menu and cart must show that price, not the online one.
 const tablePrice = (item) => Number(item?.pos_price != null ? item.pos_price : item?.price) || 0;
+const hasOptions = (item) => (item?.customization_options || []).some(g => (g?.options || []).length > 0);
+// Price shown on the menu: an item priced by a required size (base £0, "3 wings
+// £1.80 / 6 wings £3.79") reads "from £1.80" instead of "£0.00".
+const fromPrice = (item) => {
+    const base = tablePrice(item);
+    const sizes = (item?.customization_options || []).filter(g => g.required && g.type === 'single' && (g.options || []).length);
+    const extra = sizes.reduce((s, g) => s + Math.min(...g.options.map(optionPrice)), 0);
+    return { amount: Math.round((base + extra) * 100) / 100, from: sizes.some(g => new Set(g.options.map(optionPrice)).size > 1) };
+};
+// What was chosen, as one line under the item in the cart.
+const choiceSummary = (customizations) => Object.values(customizations || {})
+    .flatMap(v => (Array.isArray(v) ? v : [v])).map(v => String(v).trim()).filter(Boolean).join(', ');
 
 // ─── Standalone QR Ordering Page ───────────────────────────────────────────────
 // Completely independent from the MealDrop ordering flow.
@@ -34,6 +48,7 @@ export default function TableOrder() {
     const [submitting, setSubmitting] = useState(false);
     const [orderId, setOrderId] = useState(null);
     const [errorMsg, setErrorMsg] = useState('');
+    const [picking, setPicking] = useState(null); // item whose options are being chosen
 
     useEffect(() => {
         if (!restaurantId || !tableId) {
@@ -83,24 +98,37 @@ export default function TableOrder() {
         }
     };
 
+    // Cart lines: one per item AND choice set, so "3 wings" and "6 wings" are
+    // separate lines with their own price.
+    const addLine = useCallback((item, { customizations = {}, itemQuantities = {}, unit, qty = 1 } = {}) => {
+        const key = `${item.id}|${JSON.stringify(customizations)}`;
+        setCart(prev => {
+            const existing = prev.find(c => c.key === key);
+            if (existing) return prev.map(c => c.key === key ? { ...c, qty: c.qty + qty } : c);
+            return [...prev, { key, id: item.id, name: item.name, price: unit ?? tablePrice(item), qty, customizations, itemQuantities, summary: choiceSummary(customizations) }];
+        });
+    }, []);
+
     const addToCart = useCallback((item) => {
-        setCart(prev => {
-            const existing = prev.find(c => c.id === item.id);
-            if (existing) return prev.map(c => c.id === item.id ? { ...c, qty: c.qty + 1 } : c);
-            return [...prev, { id: item.id, name: item.name, price: tablePrice(item), qty: 1 }];
-        });
+        if (hasOptions(item)) { setPicking(item); return; }
+        addLine(item);
+    }, [addLine]);
+
+    const changeLine = useCallback((key, delta) => {
+        setCart(prev => prev.flatMap(c => {
+            if (c.key !== key) return [c];
+            const qty = c.qty + delta;
+            return qty <= 0 ? [] : [{ ...c, qty }];
+        }));
     }, []);
 
+    /** Menu "-" for a plain item; items with options are changed in the cart. */
     const removeFromCart = useCallback((itemId) => {
-        setCart(prev => {
-            const existing = prev.find(c => c.id === itemId);
-            if (!existing) return prev;
-            if (existing.qty === 1) return prev.filter(c => c.id !== itemId);
-            return prev.map(c => c.id === itemId ? { ...c, qty: c.qty - 1 } : c);
-        });
-    }, []);
+        const line = [...cart].reverse().find(c => c.id === itemId);
+        if (line) changeLine(line.key, -1);
+    }, [cart, changeLine]);
 
-    const getQty = (itemId) => cart.find(c => c.id === itemId)?.qty || 0;
+    const getQty = (itemId) => cart.filter(c => c.id === itemId).reduce((s, c) => s + c.qty, 0);
 
     const cartTotal = cart.reduce((s, c) => s + c.price * c.qty, 0);
     const cartCount = cart.reduce((s, c) => s + c.qty, 0);
@@ -132,6 +160,8 @@ export default function TableOrder() {
                 name: c.name,
                 price: c.price,
                 quantity: c.qty,
+                customizations: c.customizations || {},
+                itemQuantities: c.itemQuantities || {},
             }));
 
             // SECURITY: No direct entity write. This page is public and
@@ -200,8 +230,8 @@ export default function TableOrder() {
                 <p className="text-gray-400 text-sm mb-6">Staff will bring your food shortly.</p>
                 <div className="bg-white rounded-2xl border border-green-200 p-4 text-left space-y-2 mb-6">
                     {cart.map(c => (
-                        <div key={c.id} className="flex justify-between text-sm">
-                            <span>{c.qty}× {c.name}</span>
+                        <div key={c.key} className="flex justify-between text-sm">
+                            <span>{c.qty}× {c.name}{c.summary ? <span className="block text-xs text-gray-500">{c.summary}</span> : null}</span>
                             <span className="text-gray-500">{money((c.price * c.qty))}</span>
                         </div>
                     ))}
@@ -236,17 +266,18 @@ export default function TableOrder() {
 
             <div className="flex-1 p-4 space-y-3 overflow-y-auto">
                 {cart.map(c => (
-                    <div key={c.id} className="bg-white rounded-xl border border-gray-200 p-4 flex items-center gap-3">
-                        <div className="flex-1">
+                    <div key={c.key} className="bg-white rounded-xl border border-gray-200 p-4 flex items-center gap-3">
+                        <div className="flex-1 min-w-0">
                             <p className="font-semibold text-gray-900">{c.name}</p>
+                            {c.summary && <p className="text-xs text-gray-600 mt-0.5">{c.summary}</p>}
                             <p className="text-sm text-gray-500">{money(c.price)} each</p>
                         </div>
                         <div className="flex items-center gap-2">
-                            <button onClick={() => removeFromCart(c.id)} className="w-8 h-8 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center hover:bg-orange-200">
+                            <button onClick={() => changeLine(c.key, -1)} className="w-8 h-8 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center hover:bg-orange-200">
                                 <Minus className="h-4 w-4" />
                             </button>
                             <span className="w-6 text-center font-semibold">{c.qty}</span>
-                            <button onClick={() => addToCart({ id: c.id, name: c.name, price: c.price })} className="w-8 h-8 rounded-full bg-orange-500 text-white flex items-center justify-center hover:bg-orange-600">
+                            <button onClick={() => changeLine(c.key, 1)} className="w-8 h-8 rounded-full bg-orange-500 text-white flex items-center justify-center hover:bg-orange-600">
                                 <Plus className="h-4 w-4" />
                             </button>
                         </div>
@@ -361,8 +392,8 @@ export default function TableOrder() {
                                 {item.description && <p className="text-xs text-gray-500 mt-0.5 line-clamp-2">{item.description}</p>}
                             </div>
                             <div className="flex items-center justify-between mt-2">
-                                <span className="font-bold text-gray-900">{money(tablePrice(item))}</span>
-                                {getQty(item.id) === 0 ? (
+                                <span className="font-bold text-gray-900">{(() => { const fp = fromPrice(item); return `${fp.from ? 'from ' : ''}${money(fp.amount)}`; })()}</span>
+                                {getQty(item.id) === 0 || hasOptions(item) ? (
                                     <button
                                         onClick={() => addToCart(item)}
                                         className="w-8 h-8 rounded-full bg-orange-500 text-white flex items-center justify-center hover:bg-orange-600 flex-shrink-0"
@@ -385,6 +416,15 @@ export default function TableOrder() {
                     </div>
                 ))}
             </div>
+
+            {picking && (
+                <TableItemOptions
+                    item={picking}
+                    money={money}
+                    onClose={() => setPicking(null)}
+                    onAdd={(sel) => { addLine(picking, sel); setPicking(null); }}
+                />
+            )}
 
             {/* Floating Cart Button */}
             {cartCount > 0 && (
