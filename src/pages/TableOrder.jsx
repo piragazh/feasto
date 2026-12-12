@@ -394,12 +394,16 @@ export default function TableOrder() {
                             <div className="flex items-center justify-between mt-2">
                                 <span className="font-bold text-gray-900">{(() => { const fp = fromPrice(item); return `${fp.from ? 'from ' : ''}${money(fp.amount)}`; })()}</span>
                                 {getQty(item.id) === 0 || hasOptions(item) ? (
-                                    <button
-                                        onClick={() => addToCart(item)}
-                                        className="w-8 h-8 rounded-full bg-orange-500 text-white flex items-center justify-center hover:bg-orange-600 flex-shrink-0"
-                                    >
-                                        <Plus className="h-4 w-4" />
-                                    </button>
+                                    <span className="flex items-center gap-2">
+                                        {getQty(item.id) > 0 && <span className="text-xs font-bold text-orange-600">{getQty(item.id)} in order</span>}
+                                        <button
+                                            onClick={() => addToCart(item)}
+                                            aria-label={`Add ${item.name}`}
+                                            className="w-8 h-8 rounded-full bg-orange-500 text-white flex items-center justify-center hover:bg-orange-600 flex-shrink-0"
+                                        >
+                                            <Plus className="h-4 w-4" />
+                                        </button>
+                                    </span>
                                 ) : (
                                     <div className="flex items-center gap-2">
                                         <button onClick={() => removeFromCart(item.id)} className="w-7 h-7 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center hover:bg-orange-200">
