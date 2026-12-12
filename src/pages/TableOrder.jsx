@@ -3,7 +3,7 @@ import { base44 } from '@/api/base44Client';
 import { useBrandAccent } from '@/lib/useBrandAccent';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Plus, Minus, ShoppingCart, X, ChevronRight, CheckCircle, Search } from 'lucide-react';
+import { Plus, Minus, X, CheckCircle, Search } from 'lucide-react';
 import { sellsAt, inHours, restaurantTz } from '@/lib/item-availability';
 import { formatMoney } from '@/lib/money';
 import { optionPrice } from '@/lib/item-pricing';
