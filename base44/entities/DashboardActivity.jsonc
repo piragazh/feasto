@@ -19,5 +19,9 @@
   "required": [
     "restaurant_id",
     "last_active"
-  ]
+  ],
+  "rls": {
+    "read": { "user_condition": { "role": "admin" } },
+    "delete": { "user_condition": { "role": "admin" } }
+  }
 }
