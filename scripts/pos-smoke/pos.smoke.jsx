@@ -1,0 +1,289 @@
+import { describe, it, vi, beforeAll, afterAll, afterEach } from 'vitest';
+import React from 'react';
+import { fireEvent } from '@testing-library/react';
+import { fx } from './mockbase44.js';
+import { makeRestaurant, makeData, staff, verifyStaffPin, restaurantData } from './fixtures.js';
+import { problems, setCase, installConsole, mount, flush, crashed, buttonByText, cleanup } from './harness.jsx';
+vi.mock('@/api/base44Client', async () => { const m = await import('./mockbase44.js'); return { base44: m.base44, default: m.base44 }; });
+
+const results = [];
+const LOCKED = ['MenuItem', 'Coupon', 'StaffMember', 'StaffPayRate'];
+const directHits = [];   // browser writes/reads that would be refused once the tables are locked
+const admin = { id: 'u1', email: 'owner@example.com', role: 'admin', full_name: 'Owner' };
+const manager = { id: 'u2', email: 'tilbury@example.com', role: 'user', full_name: 'Tilbury' };
+beforeAll(() => { installConsole(); });
+afterEach(() => {
+  for (const c of fx.calls) {
+    if (['create', 'update', 'delete', 'bulkCreate'].includes(c[0]) && LOCKED.includes(c[1])) directHits.push(`${c[0]} ${c[1]}`);
+    if (c[0] === 'read' && ['StaffMember', 'StaffPayRate'].includes(c[1])) directHits.push(`read ${c[1]}`);
+  }
+  cleanup(); localStorage.clear(); sessionStorage.clear(); document.documentElement.removeAttribute('data-pos-v2');
+});
+afterAll(async () => {
+  results.push({ name: 'no browser write to menu/coupon/staff/pay-rate tables, no browser read of staff or pay rates', ok: directHits.length === 0, extra: [...new Set(directHits)].join(', ') });
+  const fs = await import('node:fs'); fs.writeFileSync('/tmp/pos-smoke-out.json', JSON.stringify({ results, problems }, null, 1));
+});
+function reset(over = {}) {
+  fx.data = makeData(); fx.calls.length = 0; fx.user = over.user || admin;
+  fx.fn = { posVerifyStaffPin: verifyStaffPin, restaurantData: restaurantData(fx) };
+  if (over.restaurant) fx.data.Restaurant = [over.restaurant];
+  if (over.staff) fx.data.StaffMember = over.staff;
+  fx.data.RestaurantManager = [{ id: 'rm', user_email: manager.email, is_active: true, restaurant_ids: ['r1'] }];
+}
+function note(name, ok, extra = '') { results.push({ name, ok, extra }); }
+const invokes = (name) => fx.calls.filter(c => c[0] === 'invoke' && c[1] === name);
+const TABS = ['Orders', 'Queue', 'Tables', 'Waitlist', 'Payment', 'Kitchen', 'History', 'Reports', 'End of Day', 'Staff', 'Settings'];
+const tabBar = () => TABS.filter(l => [...document.querySelectorAll('button.border-b-2')].some(b => (b.textContent || '').replace(/\s+/g, ' ').trim().replace(/\d+$/, '') === l));
+async function press(text) { const b = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === text && !x.disabled); if (b) { fireEvent.click(b); await flush(40, 1); } return !!b; }
+async function loginByNumber(num, pin = '1111') { for (const d of num) await press(d); await press('Next'); for (const d of pin) await press(d); await flush(150, 3); }
+const typeInto = (el, value) => fireEvent.change(el, { target: { value } });
+
+describe('owner with no staff: every tab', () => {
+  for (const theme of ['dark', 'light']) it(`classic ${theme}`, async () => {
+    reset(); localStorage.setItem('pos_theme', theme); setCase(`owner ${theme}`);
+    const { default: POSDashboard } = await import('@/pages/POSDashboard.jsx');
+    const r = mount(<POSDashboard />, { restaurant: makeRestaurant() }); await flush(150, 3);
+    note(`owner ${theme}: all 11 tabs`, tabBar().length === 11, tabBar().join(','));
+    for (const tab of TABS) { setCase(`owner ${theme}/${tab}`); const b = buttonByText(document.body, tab); if (b) { fireEvent.click(b); await flush(100, 3); } note(`owner ${theme} / ${tab} mounts`, !!b && !crashed(r.container)); }
+  }, 60000);
+  it('new design primary nav', async () => {
+    reset(); localStorage.setItem('mealdrop.pos.newDesign', '1'); setCase('owner v2');
+    const { default: POSDashboard } = await import('@/pages/POSDashboard.jsx');
+    const r = mount(<POSDashboard />, { restaurant: makeRestaurant() }); await flush(150, 3);
+    const nav = document.querySelector('nav[aria-label="POS sections"]');
+    for (const b of nav ? [...nav.querySelectorAll('button')].slice(0, 4) : []) { fireEvent.click(b); await flush(100, 3); note(`v2 / ${b.getAttribute('aria-label')}`, !crashed(r.container)); }
+    note('v2 nav present', !!nav);
+  }, 40000);
+  it('the POS will not open "with no staff" when the staff list cannot load', async () => {
+    reset({ staff }); setCase('staff list fails');
+    fx.fn.restaurantData = () => { const e = new Error('Request failed with status code 500'); e.response = { status: 500, data: { error: 'down' } }; throw e; };
+    const { default: POSDashboard } = await import('@/pages/POSDashboard.jsx');
+    mount(<POSDashboard />, { restaurant: makeRestaurant() }); await flush(150, 3);
+    note('staff list failure does not open every screen', tabBar().length === 0, tabBar().join(','));
+  }, 30000);
+});
+
+describe('staff sign-in is required and screens follow the role', () => {
+  const want = {
+    '101': ['Orders', 'Queue', 'Tables', 'Waitlist', 'Payment', 'Kitchen', 'History', 'End of Day', 'Staff'],
+    '102': ['Orders', 'Queue', 'Tables', 'Waitlist', 'Kitchen', 'History', 'Staff'],
+    '103': ['Queue', 'Kitchen', 'Staff'],
+    '104': TABS,
+  };
+  for (const [num, tabs] of Object.entries(want)) it(`staff ${num}`, async () => {
+    reset({ staff, user: manager }); setCase(`login ${num}`);
+    const { default: POSDashboard } = await import('@/pages/POSDashboard.jsx');
+    const r = mount(<POSDashboard />, { restaurant: makeRestaurant() }); await flush(150, 3);
+    note(`login ${num}: sign-in shown, no skip`, /Who's working today/.test(document.body.textContent) && !/Continue as manager|continue without logging in/i.test(document.body.textContent));
+    await loginByNumber(num);
+    const got = tabBar();
+    note(`login ${num}: tabs = ${tabs.length}`, JSON.stringify(got) === JSON.stringify(tabs) && !crashed(r.container), got.join(','));
+    if (num === '103') note('kitchen staff land on the kitchen display', /All stations|Recall/i.test(document.querySelector('main')?.textContent || ''));
+    if (num === '101') {
+      fireEvent.click(buttonByText(document.body, 'End of Day')); await flush(120, 3);
+      note('cashier End of Day: drawer shown, Z-report hidden', !/End of Day Report/.test(document.querySelector('main')?.textContent || ''));
+      fireEvent.click(buttonByText(document.body, 'Staff')); await flush(120, 3);
+      note('cashier Staff tab: no team management', !/Add Staff|Staff Management/i.test(document.querySelector('main')?.textContent || ''));
+    }
+  }, 40000);
+  it('pick from list: PIN still required', async () => {
+    reset({ staff, user: manager }); setCase('list login');
+    const { default: POSDashboard } = await import('@/pages/POSDashboard.jsx');
+    mount(<POSDashboard />, { restaurant: makeRestaurant() }); await flush(150, 3);
+    fireEvent.click(buttonByText(document.body, 'Pick from a list instead')); await flush(60, 1);
+    fireEvent.click([...document.querySelectorAll('button')].find(b => /Alice/.test(b.textContent))); await flush(120, 3);
+    note('list: Alice is asked for a PIN', /Enter PIN for Alice/.test(document.body.textContent) && tabBar().length === 0);
+    for (const d of '1111') await press(d); await flush(150, 3);
+    note('list: Alice in with the right PIN', tabBar().includes('Payment') && !tabBar().includes('Settings'), tabBar().join(','));
+  }, 30000);
+  it('list: staff with no PIN set', async () => {
+    reset({ staff, user: manager }); setCase('list no pin');
+    const { default: POSDashboard } = await import('@/pages/POSDashboard.jsx');
+    mount(<POSDashboard />, { restaurant: makeRestaurant() }); await flush(150, 3);
+    fireEvent.click(buttonByText(document.body, 'Pick from a list instead')); await flush(60, 1);
+    fireEvent.click([...document.querySelectorAll('button')].find(b => /Nopin/.test(b.textContent))); await flush(150, 3);
+    note('list: no-PIN staff member gets in with a session', tabBar().length > 0 && /tok-s5/.test(JSON.stringify(localStorage)), tabBar().join(','));
+  }, 30000);
+});
+
+describe('actions follow the role', () => {
+  const entry = async (who, cart) => {
+    const restaurant = makeRestaurant();
+    const { default: POSOrderEntry } = await import('@/components/pos/POSOrderEntry.jsx');
+    return mount(<POSOrderEntry restaurantId="r1" cart={cart} terminal={1} onAddItem={() => {}} onRemoveItem={() => {}} onUpdateQuantity={() => {}} onClearCart={() => {}} onReplaceItem={() => {}} cartTotal={2.4} orderType="takeaway" setOrderType={() => {}} posTheme="dark" restaurant={restaurant} discount={null} onApplyDiscount={() => {}} onRemoveDiscount={() => {}} />, { restaurant, staff: who });
+  };
+  const cart = [{ id: 'm3_1', menu_item_id: 'm3', name: 'Pepsi Can', price: 1.2, quantity: 2 }];
+  it('Charge: waiter needs a manager, cashier goes to payment', async () => {
+    reset(); setCase('charge waiter');
+    await entry(staff[1], cart); await flush(150, 3);
+    fireEvent.click(buttonByText(document.body, 'Charge')); await flush(100, 2);
+    note('waiter: Charge -> manager override', /can.t take payment/.test(document.body.textContent));
+    cleanup(); setCase('charge cashier');
+    await entry(staff[0], cart); await flush(150, 3);
+    fireEvent.click(buttonByText(document.body, 'Charge')); await flush(120, 3);
+    note('cashier: Charge -> payment screen', /Exact Cash|Quick cash|Amount due/.test(document.body.textContent) && !/can.t take payment/.test(document.body.textContent));
+  }, 30000);
+  it('No Sale', async () => {
+    reset(); setCase('nosale cashier');
+    const { default: POSNoSaleButton } = await import('@/components/pos/POSNoSaleButton.jsx');
+    mount(<POSNoSaleButton restaurant={makeRestaurant()} isDark t={{}} />, { restaurant: makeRestaurant(), staff: staff[0] }); await flush(50, 1);
+    fireEvent.click(buttonByText(document.body, 'No Sale')); await flush(50, 1);
+    fireEvent.click(buttonByText(document.body, 'Open Drawer')); await flush(150, 2);
+    note('cashier No Sale -> recorded via posCashSession', invokes('posCashSession')[0]?.[2]?.action === 'no_sale');
+    cleanup(); reset(); setCase('nosale waiter');
+    mount(<POSNoSaleButton restaurant={makeRestaurant()} isDark t={{}} />, { restaurant: makeRestaurant(), staff: staff[1] }); await flush(50, 1);
+    fireEvent.click(buttonByText(document.body, 'No Sale')); await flush(50, 1);
+    fireEvent.click(buttonByText(document.body, 'Open Drawer')); await flush(100, 2);
+    note('waiter No Sale -> manager override first', /can.t open the drawer without a sale/.test(document.body.textContent) && invokes('posCashSession').length === 0);
+  }, 30000);
+  it('table screen: waiter void asks for a manager', async () => {
+    reset(); setCase('tables waiter');
+    const { default: POSTablesView } = await import('@/components/pos/POSTablesView.jsx');
+    const r = mount(<POSTablesView restaurantId="r1" posTheme="dark" restaurant={makeRestaurant()} onStartOrder={() => {}} />, { restaurant: makeRestaurant(), staff: staff[1] }); await flush(150, 3);
+    const t1 = [...document.querySelectorAll('div')].filter(d => /^\s*1\s*1 order/.test(d.textContent)).pop();
+    if (t1) { fireEvent.click(t1); await flush(120, 2); }
+    const v = buttonByText(document.body, 'Void', true); if (v) { fireEvent.click(v); await flush(100, 2); }
+    note('tables: waiter Void -> manager override', /can.t void an order/.test(document.body.textContent) && !crashed(r.container), `table=${!!t1} void=${!!v}`);
+  }, 30000);
+});
+
+describe('option sheets with the old empty group', () => {
+  for (const v2 of [false, true]) for (const cl of ['classic', 'stepped', 'grid', 'fullscreen']) it(`${cl} ${v2 ? 'v2' : 'classic'}`, async () => {
+    const restaurant = makeRestaurant({ pos_customization_layout: cl }); reset({ restaurant });
+    const name = `options ${cl} ${v2 ? 'v2' : 'classic'}`; setCase(name);
+    const before = problems.length;
+    const { default: POSOrderEntry } = await import('@/components/pos/POSOrderEntry.jsx');
+    const added = [];
+    mount(<POSOrderEntry restaurantId="r1" cart={[]} terminal={1} onAddItem={(i) => added.push(i)} onRemoveItem={() => {}} onUpdateQuantity={() => {}} onClearCart={() => {}} onReplaceItem={() => {}} cartTotal={0} orderType="takeaway" setOrderType={() => {}} posTheme="dark" restaurant={restaurant} discount={null} onApplyDiscount={() => {}} onRemoveDiscount={() => {}} newDesign={v2} />, { restaurant, v2 });
+    await flush(150, 3);
+    const cat = buttonByText(document.body, 'Box Meals'); if (cat) { fireEvent.click(cat); await flush(60, 1); }
+    const tile = [...document.querySelectorAll('button, [role="button"]')].find(b => /Smash Box Meal/.test(b.textContent)); if (tile) { fireEvent.click(tile); await flush(100, 2); }
+    const find = (re) => [...document.querySelectorAll('button, [role="button"], label')].find(b => re.test(b.textContent) && b.textContent.length < 60);
+    let d0 = false, c0 = false;
+    for (let i = 0; i < 7 && added.length === 0; i++) {
+      const d = !d0 && find(/Pepsi Max 330ml Can/); if (d) { fireEvent.click(d); d0 = true; await flush(40, 1); }
+      const c = !c0 && find(/Add extra Cheese/); if (c) { fireEvent.click(c); c0 = true; await flush(40, 1); }
+      const btns = [...document.querySelectorAll('button')].filter(b => !b.disabled && !/Cheese|Pepsi|7UP|Plain/.test(b.textContent)).reverse();
+      const add = btns.find(b => /^(Add|Add to order|Add to cart|Confirm|Done|Update)/i.test(b.textContent.trim()) || /Add to Cart/.test(b.textContent));
+      const nxt = btns.find(b => /^(Next|Continue|Skip)/i.test(b.textContent.trim()));
+      if (add && (c0 || !nxt)) { fireEvent.click(add); await flush(60, 1); continue; }
+      if (nxt) { fireEvent.click(nxt); await flush(60, 1); }
+    }
+    const line = added[0];
+    note(`${name}: drink + extra cheese = 10.79`, !!line && Math.abs(Number(line.price) - 10.79) < 0.001, line ? `price=${line.price}` : '');
+    note(`${name}: no console errors`, problems.length === before, problems.slice(before).map(p => p.msg.slice(0, 80)).join(' | '));
+  }, 30000);
+});
+
+describe('payment: one sale, one order', () => {
+  const cart = [{ id: 'm3_1', menu_item_id: 'm3', name: 'Pepsi Can', price: 1.2, quantity: 2 }];
+  const pay = async (v2) => {
+    const { default: POSPayment } = await import('@/components/pos/POSPayment.jsx');
+    const restaurant = makeRestaurant();
+    mount(<POSPayment cart={cart} cartTotal={2.4} onPaymentComplete={() => {}} restaurantId="r1" restaurantName="Smoke" orderType="takeaway" posTheme="dark" discount={null} restaurant={restaurant} terminal={1} />, { restaurant, v2 });
+    await flush(150, 3);
+    const cash = buttonByText(document.body, 'Cash'); if (cash) { fireEvent.click(cash); await flush(60, 1); }
+    const exact = [...document.querySelectorAll('button')].find(b => /^(Exact|£2\.40)/.test(b.textContent.trim())); if (exact) { fireEvent.click(exact); await flush(60, 1); }
+    const go = [...document.querySelectorAll('button')].reverse().find(b => /^Process £/.test(b.textContent.trim()) && !b.disabled); if (go) { fireEvent.click(go); await flush(200, 4); }
+  };
+  for (const v2 of [false, true]) it(`online sale ${v2 ? 'v2' : 'classic'}`, async () => {
+    reset(); setCase(`pay ${v2}`);
+    fx.fn.posCreateOrder = (a) => ({ success: true, order: { id: 'oNew', ...a } });
+    await pay(v2);
+    const a = invokes('posCreateOrder')[0]?.[2];
+    note(`pay ${v2 ? 'v2' : 'classic'}: P-number, cash, £2.40, offline_id`, !!a && /^P-\d{3}$/.test(a.order_number) && a.payment_method === 'cash' && Math.abs(a.total - 2.4) < 0.001 && /^offline_/.test(a.offline_id || ''));
+  }, 30000);
+  it('reply lost -> queued offline under the same key', async () => {
+    reset(); setCase('pay timeout');
+    fx.fn.posCreateOrder = () => { throw new Error('Request timed out'); };
+    await pay(false);
+    const sent = invokes('posCreateOrder')[0]?.[2]?.offline_id;
+    const { getPendingOrders } = await import('@/components/pos/POSOfflineDB.jsx');
+    const ids = ((await getPendingOrders('r1')) || []).map(p => p.offline_id);
+    note('timeout: queued with the key it was first sent with', !!sent && ids.includes(sent));
+  }, 30000);
+});
+
+describe('menu, coupons and staff are written through restaurantData', () => {
+  it('POS staff editor: add a member with a PIN', async () => {
+    reset({ staff, user: manager }); setCase('pos staff add');
+    const { default: POSStaffManager } = await import('@/components/pos/POSStaffManager.jsx');
+    const r = mount(<POSStaffManager restaurantId="r1" posTheme="dark" currentUser={manager} />, { restaurant: makeRestaurant(), staff: staff[3] }); await flush(150, 3);
+    note('staff list loads through restaurantData', invokes('restaurantData').some(c => c[2].action === 'list_staff') && /Alice/.test(document.body.textContent) && !crashed(r.container));
+    const add = [...document.querySelectorAll('button')].find(b => /Add Staff|Add staff|New staff/i.test(b.textContent)); if (add) { fireEvent.click(add); await flush(80, 2); }
+    const inputs = [...document.querySelectorAll('[role="dialog"] input')];
+    const byPh = (ph) => inputs.find(i => i.getAttribute('placeholder') === ph);
+    if (byPh('Jane Smith')) typeInto(byPh('Jane Smith'), 'Dee New');
+    if (byPh('1234')) typeInto(byPh('1234'), '4821');
+    const save = [...document.querySelectorAll('[role="dialog"] button')].find(b => /^(Save|Add|Create)/i.test(b.textContent.trim())); if (save) { fireEvent.click(save); await flush(120, 2); }
+    const w = invokes('restaurantData').find(c => c[2].action === 'write');
+    note('add staff -> restaurantData create StaffMember with the PIN (hashed by the server)', w?.[2]?.entity === 'StaffMember' && w?.[2]?.op === 'create' && w?.[2]?.data?.pin === '4821' && w?.[2]?.data?.restaurant_id === 'r1', `add=${!!add} save=${!!save} ${JSON.stringify(w?.[2] || {}).slice(0, 120)}`);
+  }, 30000);
+  it('POS staff editor: edit shows "leave blank to keep"', async () => {
+    reset({ staff, user: manager }); setCase('pos staff edit');
+    const { default: POSStaffManager } = await import('@/components/pos/POSStaffManager.jsx');
+    mount(<POSStaffManager restaurantId="r1" posTheme="dark" currentUser={manager} />, { restaurant: makeRestaurant(), staff: staff[3] }); await flush(150, 3);
+    const edit = [...document.querySelectorAll('button')].find(b => b.getAttribute('aria-label')?.match(/edit/i) || /^Edit$/.test(b.textContent.trim()) || b.title?.match(/edit/i));
+    if (edit) { fireEvent.click(edit); await flush(80, 2); }
+    note('edit staff: PIN field says leave blank to keep', !edit || /leave blank to keep the current PIN/.test(document.body.textContent), `edit=${!!edit}`);
+  }, 30000);
+  it('Restaurant Dashboard staff screen', async () => {
+    reset({ staff, user: manager }); setCase('dashboard staff');
+    const { default: StaffManagement } = await import('@/components/restaurant/StaffManagement.jsx');
+    const r = mount(<StaffManagement restaurantId="r1" />, { restaurant: makeRestaurant() }); await flush(150, 3);
+    note('Restaurant Dashboard staff screen loads through restaurantData', !crashed(r.container) && invokes('restaurantData').some(c => c[2].action === 'list_staff'));
+  }, 30000);
+  it('Restaurant Dashboard coupons and menu screens mount', async () => {
+    reset({ user: manager }); setCase('dashboard coupons');
+    const { default: CouponsManagement } = await import('@/components/restaurant/CouponsManagement.jsx');
+    const r = mount(<CouponsManagement restaurantId="r1" />, { restaurant: makeRestaurant() }); await flush(150, 3);
+    note('coupons screen mounts', !crashed(r.container) && /TEN/.test(document.body.textContent));
+    cleanup(); setCase('dashboard menu');
+    const { default: MenuManagement } = await import('@/components/restaurant/MenuManagement.jsx');
+    const r2 = mount(<MenuManagement restaurantId="r1" />, { restaurant: makeRestaurant() }); await flush(200, 3);
+    note('menu screen mounts', !crashed(r2.container) && /Smash Box Meal|Pepsi/.test(document.body.textContent));
+  }, 30000);
+  it('labour report reads pay rates through restaurantData', async () => {
+    reset({ staff, user: manager }); setCase('labour');
+    const { default: POSLabourReport } = await import('@/components/pos/POSLabourReport.jsx');
+    const r = mount(<POSLabourReport restaurantId="r1" restaurant={makeRestaurant()} activeStaffMember={staff[3]} posTheme="dark" />, { restaurant: makeRestaurant() }); await flush(150, 3);
+    note('labour report mounts, pay rates via restaurantData', !crashed(r.container) && invokes('restaurantData').some(c => c[2].action === 'list_pay_rates'));
+  }, 30000);
+});
+
+describe('screens still mount (both designs)', () => {
+  const R = () => makeRestaurant(); const order = () => makeData().Order[1];
+  const screens = [
+    ['POSOrderQueue', (C, r) => <C restaurantId="r1" posTheme="dark" restaurant={r} terminal={1} />],
+    ['POSTablesView', (C, r) => <C restaurantId="r1" posTheme="dark" restaurant={r} onStartOrder={() => {}} />],
+    ['POSWaitlist', (C, r) => <C posTheme="dark" restaurantId="r1" restaurant={r} onStartOrder={() => {}} />],
+    ['POSOrderHistory', (C, r) => <C restaurantId="r1" posTheme="dark" restaurant={r} />],
+    ['POSReports', (C) => <C restaurantId="r1" posTheme="dark" />],
+    ['POSExceptionsReport', (C) => <C restaurantId="r1" posTheme="dark" />],
+    ['POSCashDrawer', (C) => <C restaurantId="r1" terminal={1} posTheme="dark" />],
+    ['POSEndOfDay', (C, r) => <C restaurantId="r1" restaurant={r} posTheme="dark" />],
+    ['POSPermissionSettings', (C, r) => <C restaurantId="r1" restaurant={r} />],
+    ['POSPrinterStatus', (C, r) => <C restaurant={r} isDark />],
+    ['POSNoSaleButton', (C, r) => <C restaurant={r} isDark t={{}} variant="icon" />],
+    ['POSStaffLogin', (C, r) => <C staffList={staff} restaurant={r} isDark onLogin={() => {}} />],
+    ['TableActionsDialog', (C) => <C open onClose={() => {}} table={makeData().RestaurantTable[0]} tables={makeData().RestaurantTable} onRefresh={() => {}} tableOrders={[order()]} />],
+    ['FloorPlanView', (C) => <C tables={makeData().RestaurantTable} tableOrders={[order()]} onRefresh={() => {}} onTableClick={() => {}} />],
+  ];
+  for (const v2 of [false, true]) for (const [file, el] of screens) it(`${file} ${v2 ? 'v2' : 'classic'}`, async () => {
+    reset(); const name = `${file} ${v2 ? 'v2' : 'classic'}`; setCase(name);
+    const mod = await import(`@/components/pos/${file}.jsx`);
+    const r = mount(el(mod.default, R()), { restaurant: R(), v2, staff: staff[3] }); await flush(120, 3);
+    note(name, !crashed(r.container));
+  }, 20000);
+  it('kiosk + QR option screens with the empty group', async () => {
+    reset(); setCase('kiosk modal');
+    const { default: KioskItemModal } = await import('@/components/kiosk/KioskItemModal.jsx');
+    const box = makeData().MenuItem[0];
+    const r = mount(<KioskItemModal item={box} onClose={() => {}} onAdd={() => {}} kioskConfig={{}} />, { restaurant: R() }); await flush(100, 2);
+    note('kiosk item modal mounts', !crashed(r.container) && /Add extra Cheese/.test(document.body.textContent));
+    cleanup(); setCase('qr options');
+    const { default: TableItemOptions } = await import('@/components/tableorder/TableItemOptions.jsx');
+    const r2 = mount(<TableItemOptions item={box} money={(n) => `£${Number(n).toFixed(2)}`} onAdd={() => {}} onClose={() => {}} />, { restaurant: R() }); await flush(80, 1);
+    note('QR options mount', !crashed(r2.container) && /Add extra Cheese/.test(document.body.textContent));
+  }, 20000);
+});
