@@ -228,15 +228,15 @@ async function restaurantForRegion(base44, restaurantId) {
 // prints before this save finishes; a valid one is kept as sent. An order with
 // no number (table orders, older tills) is numbered here from the day's orders.
 const TILL_NUMBER_RE = /^P(\d{0,2})-(\d{3,4})$/;
-function tillPrefix(terminal: unknown) {
+function tillPrefix(terminal) {
     const t = Number(terminal);
     return Number.isInteger(t) && t > 1 && t < 100 ? `P${t}` : 'P';
 }
-function dayOn(iso: string, timeZone: string) {
+function dayOn(iso, timeZone) {
     try { return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso)); }
     catch (_) { return new Date(iso).toISOString().slice(0, 10); }
 }
-async function serverTillNumber(base44: any, restaurantId: string, terminal: unknown, timeZone: string) {
+async function serverTillNumber(base44, restaurantId, terminal, timeZone) {
     const prefix = tillPrefix(terminal);
     const today = dayOn(new Date().toISOString(), timeZone);
     let max = 0;
