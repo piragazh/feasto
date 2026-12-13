@@ -63,15 +63,61 @@ function regionMoney(amount, restaurantOrCountry) {
 
 function buildCommands(commandSet = 'esc_pos') {
     const sets = {
-        esc_pos:     { init: [ESC,0x40], alignCenter: [ESC,0x61,0x01], alignLeft: [ESC,0x61,0x00], boldOn: [ESC,0x45,0x01], boldOff: [ESC,0x45,0x00], cut: [GS,0x56,0x41,0x00], doubleHeight: [ESC,0x21,0x10], normal: [ESC,0x21,0x00] },
-        esc_pos_star: { init: [ESC,0x40], alignCenter: [ESC,0x61,0x01], alignLeft: [ESC,0x61,0x00], boldOn: [ESC,0x45],      boldOff: [ESC,0x46],      cut: [ESC,0x64,0x03], doubleHeight: [ESC,0x21,0x10], normal: [ESC,0x21,0x00] },
-        esc_bixolon: { init: [ESC,0x40], alignCenter: [ESC,0x61,0x01], alignLeft: [ESC,0x61,0x00], boldOn: [ESC,0x45,0x01], boldOff: [ESC,0x45,0x00], cut: [GS,0x56,0x00],       doubleHeight: [GS,0x21,0x11],  normal: [GS,0x21,0x00] },
-        epson_tm:    { init: [ESC,0x40], alignCenter: [ESC,0x61,0x01], alignLeft: [ESC,0x61,0x00], boldOn: [ESC,0x45,0x01], boldOff: [ESC,0x45,0x00], cut: [GS,0x56,0x41,0x03], doubleHeight: [ESC,0x21,0x30], normal: [ESC,0x21,0x00] },
+        esc_pos:     { init: [ESC,0x40, 0x1C,0x2E, 0x1B,0x74,0x00], alignCenter: [ESC,0x61,0x01], alignLeft: [ESC,0x61,0x00], boldOn: [ESC,0x45,0x01], boldOff: [ESC,0x45,0x00], cut: [GS,0x56,0x41,0x00], doubleHeight: [ESC,0x21,0x10], normal: [ESC,0x21,0x00] },
+        esc_pos_star: { init: [ESC,0x40, 0x1C,0x2E, 0x1B,0x74,0x00], alignCenter: [ESC,0x61,0x01], alignLeft: [ESC,0x61,0x00], boldOn: [ESC,0x45],      boldOff: [ESC,0x46],      cut: [ESC,0x64,0x03], doubleHeight: [ESC,0x21,0x10], normal: [ESC,0x21,0x00] },
+        esc_bixolon: { init: [ESC,0x40, 0x1C,0x2E, 0x1B,0x74,0x00], alignCenter: [ESC,0x61,0x01], alignLeft: [ESC,0x61,0x00], boldOn: [ESC,0x45,0x01], boldOff: [ESC,0x45,0x00], cut: [GS,0x56,0x00],       doubleHeight: [GS,0x21,0x11],  normal: [GS,0x21,0x00] },
+        epson_tm:    { init: [ESC,0x40, 0x1C,0x2E, 0x1B,0x74,0x00], alignCenter: [ESC,0x61,0x01], alignLeft: [ESC,0x61,0x00], boldOn: [ESC,0x45,0x01], boldOff: [ESC,0x45,0x00], cut: [GS,0x56,0x41,0x03], doubleHeight: [ESC,0x21,0x30], normal: [ESC,0x21,0x00] },
     };
     return sets[commandSet] || sets.esc_pos;
 }
 
-const encoder = new TextEncoder();
+// ── PRINTER TEXT (shared - keep identical in every copy) ─────────────────────
+// FS . = leave Chinese/Kanji mode; ESC t 0 = code page 437.
+const PRINTER_TEXT_INIT = [0x1C, 0x2E, 0x1B, 0x74, 0x00];
+
+const CP437 = {
+    '£': 0x9C, '¥': 0x9D, '¢': 0x9B, '°': 0xF8, '±': 0xF1, '½': 0xAB, '¼': 0xAC, '·': 0xFA, '²': 0xFD,
+    'Ç': 0x80, 'ü': 0x81, 'é': 0x82, 'â': 0x83, 'ä': 0x84, 'à': 0x85, 'å': 0x86, 'ç': 0x87, 'ê': 0x88,
+    'ë': 0x89, 'è': 0x8A, 'ï': 0x8B, 'î': 0x8C, 'ì': 0x8D, 'Ä': 0x8E, 'Å': 0x8F, 'É': 0x90, 'æ': 0x91,
+    'Æ': 0x92, 'ô': 0x93, 'ö': 0x94, 'ò': 0x95, 'û': 0x96, 'ù': 0x97, 'ÿ': 0x98, 'Ö': 0x99, 'Ü': 0x9A,
+    'á': 0xA0, 'í': 0xA1, 'ó': 0xA2, 'ú': 0xA3, 'ñ': 0xA4, 'Ñ': 0xA5, 'ß': 0xE1, '¿': 0xA8, '¡': 0xAD,
+};
+// Characters with no place in code page 437, written the way a person would.
+const PRINTER_SUBS = {
+    '€': 'EUR', '‘': "'", '’': "'", '‚': "'", '“': '"', '”': '"', '„': '"', '–': '-', '—': '-', '−': '-',
+    '…': '...', '•': '*', '×': 'x', '✓': 'v', '✔': 'v', '→': '->', ' ': ' ', '​': '',
+    '₹': 'Rs', '₨': 'Rs',
+};
+
+/** One character -> the bytes the printer should get (1 byte, or an ASCII spelling). */
+function printerChar(ch) {
+    const code = ch.codePointAt(0);
+    if (code === 0x0A || code === 0x0D || code === 0x09 || (code >= 0x20 && code < 0x7F)) return [code];
+    if (CP437[ch] != null) return [CP437[ch]];
+    if (PRINTER_SUBS[ch] != null) return Array.from(PRINTER_SUBS[ch], c => c.charCodeAt(0));
+    // é written as e + accent, etc: keep the letter, drop the accent.
+    const base = ch.normalize('NFD').replace(/[̀-ͯ]/g, '');
+    if (base && base !== ch && base.length === 1 && base.charCodeAt(0) < 0x7F) return [base.charCodeAt(0)];
+    if (code < 0x20) return [];                 // other control characters: drop
+    return code > 0xFFFF ? [] : [0x3F];         // emoji: drop; anything else: "?"
+}
+
+/** A string as printer bytes (code page 437). */
+function encodePrinterText(str) {
+    const out = [];
+    for (const ch of String(str ?? '')) for (const b of printerChar(ch)) out.push(b);
+    return new Uint8Array(out);
+}
+
+/** Printed width of a string, in characters - what padding must count. */
+function printerTextWidth(str) {
+    return encodePrinterText(str).length;
+}
+// ── END PRINTER TEXT ─────────────────────────────────────────────────────────
+
+// Receipt text is printed as code page 437 (one byte per character), not
+// UTF-8 - see the PRINTER TEXT block. Widths are counted the same way.
+const encoder = { encode: (s) => encodePrinterText(s) };
 
 function bytes(...args) {
     const arrays = args.map(a => Array.isArray(a) ? new Uint8Array(a) : encoder.encode(a));
