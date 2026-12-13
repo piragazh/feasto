@@ -145,10 +145,20 @@ export async function getCachedTables(restaurantId) {
 
 // ─── Pending Orders ──────────────────────────────────────────────────────────
 
+/** A fresh idempotency key for one sale (see POSPayment saleIdRef). */
+export function newOfflineId() {
+    try {
+        if (globalThis.crypto?.randomUUID) return `offline_${globalThis.crypto.randomUUID()}`;
+    } catch { /* fall through */ }
+    return `offline_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+}
+
 export async function savePendingOrder(orderData) {
     const db = await openDB();
     const store = txStore(db, STORES.PENDING_ORDERS, 'readwrite');
-    const offline_id = `offline_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    // Keep the key the sale was first sent with: if that attempt did reach the
+    // server, the sync then finds the order instead of creating it again.
+    const offline_id = orderData?.offline_id || newOfflineId();
     const record = {
         ...orderData,
         offline_id,

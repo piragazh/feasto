@@ -7,7 +7,7 @@ import NumericKeypad from './NumericKeypad';
 import POSDiscountPanel from './POSDiscountPanel';
 import ApplyPromotionDialog from './ApplyPromotionDialog';
 import POSLoyaltyPanel from './POSLoyaltyPanel';
-import { savePendingOrder } from './POSOfflineDB';
+import { savePendingOrder, newOfflineId } from './POSOfflineDB';
 import { publishCustomerDisplay } from './CustomerDisplay';
 import { printWithCentralizedConfig, hasPrinterForChannel, openCashDrawer } from '@/lib/printUtils';
 import { isNetworkError } from '@/lib/networkStatus';
@@ -584,7 +584,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
         // This sale's number, on the receipt AND the saved order.
         orderNumberRef.current = skipOrderCreation ? null
             : nextTillNumber({ restaurantId, terminal, timeZone: getRestaurantTimeZone(restaurant) });
-        saleIdRef.current = newSaleId();
+        saleIdRef.current = newOfflineId();
 
         // Same shape that createOrder builds
         const orderDataForPrint = {
