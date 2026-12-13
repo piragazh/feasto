@@ -107,6 +107,7 @@ const ALLOWED_FIELDS = new Set([
     'qr_ordering_enabled',
     'kds_stations',
     'vat_number',
+    'phone',
 ]);
 
 // ── Brand Studio validation ──────────────────────────────────────────────────
@@ -417,6 +418,11 @@ Deno.serve(async (req) => {
                     ...history,
                 ].slice(0, BRANDING_HISTORY_LIMIT);
             }
+        }
+
+        // Shop phone: printed on receipts, digits and + ( ) - and spaces only.
+        if ('phone' in safeUpdates) {
+            safeUpdates.phone = String(safeUpdates.phone ?? '').replace(/[^0-9+() -]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
         }
 
         // VAT number: printed on receipts, so letters, digits and spaces only.

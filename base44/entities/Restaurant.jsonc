@@ -569,6 +569,10 @@
       "description": "POS accent colour palette key (see src/lib/posThemes.js). Applies to every till at this restaurant.",
       "default": "orange"
     },
+    "phone": {
+      "type": "string",
+      "description": "The shop's public phone number, printed on receipts (not the owner's alert number)."
+    },
     "vat_number": {
       "type": "string",
       "description": "The restaurant's VAT registration number, printed on receipts when set (e.g. GB123456789). Leave empty if not VAT-registered."
