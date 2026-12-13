@@ -1,4 +1,5 @@
 import { formatMoney } from './money.js';
+import { PRINTER_TEXT_INIT, encodePrinterText, printerTextWidth } from './printer-text.js';
 /**
  * Client-side ESC/POS byte builders — ported from the networkPrint backend function.
  * Generates raw ESC/POS command bytes for thermal printers, used by QZ Tray
@@ -21,7 +22,6 @@ const GS = 0x1D;
 // opened it on both. 200ms is well within spec and safe for the solenoid.
 export const CASH_DRAWER_CMD = [ESC, 0x70, 0x00, 0x64, 0x64];
 
-const encoder = new TextEncoder();
 
 function buildCommands(commandSet = 'esc_pos') {
     const sets = {
@@ -34,7 +34,9 @@ function buildCommands(commandSet = 'esc_pos') {
 }
 
 function bytes(...args) {
-    const arrays = args.map(a => Array.isArray(a) ? new Uint8Array(a) : encoder.encode(a));
+    // Text goes to the printer as code page 437, one byte per character (see
+    // printer-text.js) - UTF-8 printed "£" as two wrong characters.
+    const arrays = args.map(a => (Array.isArray(a) ? new Uint8Array(a) : a instanceof Uint8Array ? a : encodePrinterText(a)));
     const total = arrays.reduce((n, a) => n + a.length, 0);
     const out = new Uint8Array(total);
     let offset = 0;
@@ -42,9 +44,9 @@ function bytes(...args) {
     return out;
 }
 
-// Byte-aware length — £ encodes as 2 bytes but counts as 1 JS char
+// Printed width: one column per character as the printer gets it.
 function byteLen(str) {
-    return encoder.encode(str).length;
+    return printerTextWidth(str);
 }
 
 function rPad(label, value, lineWidth) {
@@ -132,7 +134,7 @@ export function buildReceiptBytes(order, restaurant, config, openCashDrawer = fa
     const line = (char = '-') => add(`${char.repeat(W)}\n`);
     const blank = () => add('\n');
 
-    add(cmd.init);
+    add(cmd.init, PRINTER_TEXT_INIT);
     add(cmd.alignCenter, cmd.boldOn, cmd.doubleHeight);
     add(`${(restaurant?.name || 'ORDER').toUpperCase()}\n`);
     add(cmd.normal, cmd.boldOff);
@@ -236,7 +238,7 @@ export function buildReceiptBytes(order, restaurant, config, openCashDrawer = fa
             } else {
                 const nameLines = wrapText(itemLabel, W);
                 for (const nl of nameLines) add(`${nl}\n`);
-                add(`${' '.repeat(Math.max(0, W - itemPrice.length))}${itemPrice}\n`);
+                add(`${' '.repeat(Math.max(0, W - byteLen(itemPrice)))}${itemPrice}\n`);
             }
             add(cmd.boldOff);
         }
@@ -347,7 +349,7 @@ export function buildTestBytes(printerName, commandSet = 'esc_pos', printerWidth
     const add = (...parts) => chunks.push(bytes(...parts));
     const sep = () => add(`${'='.repeat(W)}\n`);
 
-    add(cmd.init, cmd.alignCenter, cmd.boldOn, cmd.doubleHeight);
+    add(cmd.init, PRINTER_TEXT_INIT, cmd.alignCenter, cmd.boldOn, cmd.doubleHeight);
     add('PRINTER TEST\n');
     add(cmd.normal, cmd.boldOff);
     sep();
@@ -388,7 +390,7 @@ export function buildEODBytes(restaurant, stats, reportDate, config = {}) {
     const line = (char = '-') => add(`${char.repeat(W)}\n`);
     const rPadLine = (label, value) => add(`${rPad(label, value, W)}\n`);
 
-    add(cmd.init);
+    add(cmd.init, PRINTER_TEXT_INIT);
     add(cmd.alignCenter, cmd.boldOn, cmd.doubleHeight);
     add(`${(restaurant?.name || 'RESTAURANT').toUpperCase()}\n`);
     add(cmd.normal, cmd.boldOff);
@@ -453,7 +455,7 @@ export function buildReportBytes(restaurant, reportData, config = {}) {
         return `${left}${' '.repeat(Math.max(1, gap))}${right}`;
     };
 
-    add(cmd.init);
+    add(cmd.init, PRINTER_TEXT_INIT);
     add(cmd.alignCenter, cmd.boldOn, cmd.doubleHeight);
     add(`${(restaurant?.name || 'POS REPORT').toUpperCase()}\n`);
     add(cmd.normal, cmd.boldOff);
