@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { format, startOfDay, endOfDay } from 'date-fns';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { isUnpaid } from '@/lib/pos-table-logic';
 
 export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
     const { money } = useMoney();
@@ -46,8 +47,14 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
         // Reports screen never disagree on the same day's takings.
         // 'out_for_delivery' is included: a delivery in flight is a real sale
         // that has been paid for, and omitting it under-reported the day.
+        // A table bill not yet paid is NOT takings: it has no tender (it used
+        // to land under "cash" because payment_method is empty), and counting it
+        // put money in the Z-report that was never taken. Shown on its own line.
+        const isOpenBill = (o) => o.order_type === 'dine_in' && isUnpaid(o) && !['cancelled', 'refunded', 'refund_requested'].includes(o.status);
+        const openBills = dayOrders.filter(isOpenBill);
         const completed = dayOrders.filter(o =>
             ['confirmed', 'preparing', 'ready_for_collection', 'out_for_delivery', 'delivered', 'collected'].includes(o.status)
+            && !isOpenBill(o)
         );
         const cancelled = dayOrders.filter(o => o.status === 'cancelled');
         const refunded = dayOrders.filter(o => ['refunded', 'refund_requested'].includes(o.status));
@@ -78,6 +85,8 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
             cancelled,
             refunded,
             allCompleted: completed,
+            openBills,
+            openBillsTotal: Math.round(openBills.reduce((s, o) => s + Number(o.total || 0), 0) * 100) / 100,
         };
     }, [orders, reportDate]);
 
