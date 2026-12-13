@@ -67,8 +67,10 @@ function PinPad({ onDigit, onBackspace, onSubmit, pin, isDark }) {
  * Staff sign-in. Once a restaurant has staff, signing in is required: there is
  * no "continue as manager" any more - it skipped the PIN entirely and every
  * action after it ran with no permission check and no name on it. A forgotten
- * PIN is reset by a manager in Restaurant Dashboard → Staff (outside the POS,
- * behind the restaurant account's own login), so nobody is locked out.
+ * PIN is reset by a manager on the POS Staff screen; if no manager can sign
+ * in, the owner adds one in Restaurant Dashboard → Staff (behind the restaurant
+ * account's own login; a new member with no PIN can sign in), so nobody is
+ * locked out.
  */
 export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }) {
     /**
@@ -403,7 +405,7 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
                         </button>
                     </div>
                     <p className={`${t.sub} text-xs text-center mt-3`}>
-                        Forgotten your number or PIN? A manager can reset it in Restaurant Dashboard → Staff.
+                        Forgotten your number or PIN? A manager can reset it on the POS Staff screen. The owner can add a manager in Restaurant Dashboard → Staff.
                     </p>
                 </div>
             ) : !selected ? (
