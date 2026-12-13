@@ -175,6 +175,13 @@ export default function POSDashboard() {
                 const [r] = await base44.entities.Restaurant.filter({ id: restaurantId });
                 if (!r) { toast.error('Restaurant not found'); return; }
                 if (userData.role !== 'admin' && !r.pos_enabled) { setAccessDenied(true); return; }
+                // Staff for the sign-in screen, without PIN data (restaurantData).
+                // Loaded BEFORE the restaurant is set: if the list can't be loaded
+                // the till must stay on the loading screen, not open every screen
+                // as if the restaurant had no staff (no sign-in at all).
+                const staff = await listStaff(r.id, { activeOnly: true });
+                setStaffList(staff || []);
+                if (staff && staff.length > 0) setShowStaffLogin(true);
                 setRestaurant(r);
                 // Paint the cached value for THIS restaurant first (avoids a flash
                 // of the default), then trust whatever the record says.
@@ -188,13 +195,6 @@ export default function POSDashboard() {
                 if (urlPosNum && urlPosNum >= 1 && urlPosNum <= maxPos) setPosNumber(urlPosNum);
                 else if (maxPos === 1) setPosNumber(1);
 
-                // Load staff for login
-                // Staff for the sign-in screen, without PIN data (restaurantData).
-                // No .catch: if the list can't be loaded the POS must not open
-                // as if the restaurant had no staff (every screen, no sign-in).
-                const staff = await listStaff(r.id, { activeOnly: true });
-                setStaffList(staff || []);
-                if (staff && staff.length > 0) setShowStaffLogin(true);
             } else {
                 toast.error('No restaurants available');
             }
