@@ -223,6 +223,35 @@ async function restaurantForRegion(base44, restaurantId) {
 }
 // region-limits:end
 
+// Till order numbers - server side of src/lib/pos-order-number.js. The till
+// makes the number (P-023, P2-023 on till 2) so it is on the receipt that
+// prints before this save finishes; a valid one is kept as sent. An order with
+// no number (table orders, older tills) is numbered here from the day's orders.
+const TILL_NUMBER_RE = /^P(\d{0,2})-(\d{3,4})$/;
+function tillPrefix(terminal: unknown) {
+    const t = Number(terminal);
+    return Number.isInteger(t) && t > 1 && t < 100 ? `P${t}` : 'P';
+}
+function dayOn(iso: string, timeZone: string) {
+    try { return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso)); }
+    catch (_) { return new Date(iso).toISOString().slice(0, 10); }
+}
+async function serverTillNumber(base44: any, restaurantId: string, terminal: unknown, timeZone: string) {
+    const prefix = tillPrefix(terminal);
+    const today = dayOn(new Date().toISOString(), timeZone);
+    let max = 0;
+    try {
+        const rows = await base44.asServiceRole.entities.Order.filter({ restaurant_id: restaurantId, order_source: 'pos' }, '-created_date', 300);
+        for (const o of rows || []) {
+            const raw = String(o.created_date || '');
+            if (dayOn(/Z|[+-]\d\d:?\d\d$/.test(raw) ? raw : `${raw}Z`, timeZone) !== today) continue;
+            const m = TILL_NUMBER_RE.exec(String(o.order_number || ''));
+            if (m && `P${m[1]}` === prefix) max = Math.max(max, Number(m[2]));
+        }
+    } catch (_) { /* numbering must never stop a sale */ }
+    return `${prefix}-${String(max + 1).padStart(3, '0')}`;
+}
+
 Deno.serve(async (req) => {
     try {
         const orderData = await req.json().catch(() => ({}));
@@ -708,8 +737,13 @@ Deno.serve(async (req) => {
             }
             : undefined;
 
+        const orderNumber = TILL_NUMBER_RE.test(String(orderData.order_number || ''))
+            ? String(orderData.order_number)
+            : await serverTillNumber(base44, orderData.restaurant_id, orderData.terminal, posTz);
+
         const order = await base44.asServiceRole.entities.Order.create({
             ...safeOrderData,
+            order_number: orderNumber,
             marketing_opt_in: marketingOptIn,
             // Stamp the channel server-side. The Order entity defaults
             // order_source to 'online', and neither the POS client nor this
