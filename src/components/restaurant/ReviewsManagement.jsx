@@ -9,6 +9,7 @@ import { Star, MessageSquare } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import ReviewModeration from './ReviewModeration';
+import { updateRecord } from '@/lib/restaurantData';
 
 export default function ReviewsManagement({ restaurantId }) {
     const [activeTab, setActiveTab] = useState('moderation');
@@ -23,7 +24,7 @@ export default function ReviewsManagement({ restaurantId }) {
 
     const respondMutation = useMutation({
         mutationFn: ({ reviewId, response }) =>
-            base44.entities.Review.update(reviewId, {
+            updateRecord('Review', reviewId, {
                 restaurant_response: response,
                 response_date: new Date().toISOString()
             }),

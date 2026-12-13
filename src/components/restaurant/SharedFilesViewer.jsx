@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Download, FileText, FolderOpen } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
+import { countSharedFileDownload } from '@/lib/restaurantData';
 
 const CATEGORIES = {
     apk: { label: 'APK / App Install', color: 'bg-green-100 text-green-700' },
@@ -43,9 +44,7 @@ export default function SharedFilesViewer() {
     const handleDownload = async (file) => {
         try {
             // Increment download count silently
-            base44.entities.SharedFile.update(file.id, {
-                download_count: (file.download_count || 0) + 1
-            }).catch(() => {});
+            countSharedFileDownload(file.id);
             // Open file in new tab
             window.open(file.file_url, '_blank');
             toast.success(`Downloading ${file.title}`);

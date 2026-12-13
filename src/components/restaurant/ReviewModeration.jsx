@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Star, CheckCircle, XCircle, Flag, MessageSquare, AlertTriangle, Search } from 'lucide-react';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
+import { updateRecord } from '@/lib/restaurantData';
 
 export default function ReviewModeration({ restaurantId, isAdmin = false }) {
     const [filter, setFilter] = useState('all');
@@ -36,7 +37,7 @@ export default function ReviewModeration({ restaurantId, isAdmin = false }) {
     const moderateMutation = useMutation({
         mutationFn: async ({ reviewId, status, reason }) => {
             const user = await base44.auth.me();
-            return base44.entities.Review.update(reviewId, {
+            return updateRecord('Review', reviewId, {
                 moderation_status: status,
                 ...(status === 'rejected' && { rejection_reason: reason }),
                 ...(status === 'flagged' && { flagged_reason: reason }),
@@ -54,7 +55,7 @@ export default function ReviewModeration({ restaurantId, isAdmin = false }) {
 
     const respondMutation = useMutation({
         mutationFn: ({ reviewId, response }) =>
-            base44.entities.Review.update(reviewId, {
+            updateRecord('Review', reviewId, {
                 restaurant_response: response,
                 response_date: new Date().toISOString()
             }),

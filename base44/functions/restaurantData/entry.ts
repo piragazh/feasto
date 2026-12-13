@@ -37,6 +37,8 @@
  *   write           { entity, op, id?, data?, items? }
  *                   entity: MenuItem | Coupon | StaffMember | StaffPayRate | Order | RestaurantTable | Customer
  *                           | Promotion | MealDeal | DeliveryZone
+ *                           | NotificationTemplate | RestaurantMessage (update/delete) | Review (update)
+ *   count_shared_file_download { id }  - a restaurant opened a shared file
  *                   op:     create | update | delete | bulkCreate (MenuItem only)
  *                   Order: update only (orders are created by the order functions)
  *
@@ -60,6 +62,11 @@ const OPS = {
     Promotion:       ['create', 'update', 'delete'],
     MealDeal:        ['create', 'update', 'delete'],
     DeliveryZone:    ['create', 'update', 'delete'],
+    // A restaurant's own message templates, its copy of platform messages
+    // (read / delete), and replies to or moderation of its reviews.
+    NotificationTemplate: ['create', 'update', 'delete'],
+    RestaurantMessage:    ['update', 'delete'],
+    Review:               ['update'],
 };
 // What a public coupon lookup may return: enough for the checkout's own checks
 // and a screen's coupon advert, nothing about who used it.
@@ -179,6 +186,15 @@ Deno.serve(async (req) => {
             const { restaurant_id } = body;
             if (!may(restaurant_id)) return deny();
             return Response.json({ rates: (await db.StaffPayRate.filter({ restaurant_id })) || [] });
+        }
+
+        // A restaurant opened a file MealDrop shared with every restaurant:
+        // count the download. The only change a restaurant may make to it.
+        if (action === 'count_shared_file_download') {
+            const row = typeof body.id === 'string' ? (await db.SharedFile.filter({ id: body.id }))?.[0] : null;
+            if (!row) return Response.json({ error: 'Not found' }, { status: 404 });
+            await db.SharedFile.update(row.id, { download_count: Number(row.download_count || 0) + 1 });
+            return Response.json({ ok: true });
         }
 
         if (action === 'list_coupons') {

@@ -13,6 +13,7 @@ import { MessageSquare, Send, Edit2, Trash2, X, Check, Eye, CheckCheck, RefreshC
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { format } from 'date-fns';
 import { toast } from 'sonner';
+import { deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 export default function RestaurantMessages({ restaurantId }) {
     const [selectedOrder, setSelectedOrder] = useState(null);
@@ -62,7 +63,7 @@ export default function RestaurantMessages({ restaurantId }) {
     }, [selectedOrder]);
 
     const markAsRead = useMutation({
-        mutationFn: (messageId) => base44.entities.RestaurantMessage.update(messageId, { is_read: true }),
+        mutationFn: (messageId) => updateRecord('RestaurantMessage', messageId, { is_read: true }),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['admin-messages', restaurantId] });
             queryClient.invalidateQueries({ queryKey: ['restaurant-unread-messages', restaurantId] });
@@ -73,7 +74,7 @@ export default function RestaurantMessages({ restaurantId }) {
         mutationFn: async () => {
             const unreadMessages = adminMessages.filter(m => !m.is_read);
             await Promise.all(unreadMessages.map(msg =>
-                base44.entities.RestaurantMessage.update(msg.id, { is_read: true })
+                updateRecord('RestaurantMessage', msg.id, { is_read: true })
             ));
         },
         onSuccess: () => {
@@ -150,7 +151,7 @@ export default function RestaurantMessages({ restaurantId }) {
     });
 
     const deletePlatformMessageMutation = useMutation({
-        mutationFn: (id) => base44.entities.RestaurantMessage.delete(id),
+        mutationFn: (id) => deleteRecord('RestaurantMessage', id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['admin-messages', restaurantId] });
             queryClient.invalidateQueries({ queryKey: ['restaurant-unread-messages', restaurantId] });

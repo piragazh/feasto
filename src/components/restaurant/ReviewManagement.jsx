@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Star, MessageSquare, Utensils, Clock, User, TrendingUp } from 'lucide-react';
 import { toast } from 'sonner';
 import moment from 'moment';
+import { updateRecord } from '@/lib/restaurantData';
 
 export default function ReviewManagement({ restaurantId }) {
     const [respondingTo, setRespondingTo] = useState(null);
@@ -26,7 +27,7 @@ export default function ReviewManagement({ restaurantId }) {
 
     const respondMutation = useMutation({
         mutationFn: ({ reviewId, response }) => 
-            base44.entities.Review.update(reviewId, {
+            updateRecord('Review', reviewId, {
                 restaurant_response: response,
                 response_date: new Date().toISOString()
             }),

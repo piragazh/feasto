@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { Save, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 const STATUSES = ['confirmed', 'preparing', 'ready', 'out_for_delivery', 'delivered', 'ready_for_collection', 'cancelled'];
 const CHANNELS = ['sms', 'whatsapp'];
@@ -36,7 +37,7 @@ export default function NotificationTemplateEditor({ restaurantId, channelFilter
     : templates;
 
   const createMutation = useMutation({
-    mutationFn: (data) => base44.entities.NotificationTemplate.create({
+    mutationFn: (data) => createRecord('NotificationTemplate', {
       restaurant_id: restaurantId,
       ...data
     }),
@@ -49,7 +50,7 @@ export default function NotificationTemplateEditor({ restaurantId, channelFilter
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, ...data }) => base44.entities.NotificationTemplate.update(id, data),
+    mutationFn: ({ id, ...data }) => updateRecord('NotificationTemplate', id, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['notification-templates', restaurantId] });
       setEditingId(null);
@@ -60,7 +61,7 @@ export default function NotificationTemplateEditor({ restaurantId, channelFilter
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (id) => base44.entities.NotificationTemplate.delete(id),
+    mutationFn: (id) => deleteRecord('NotificationTemplate', id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['notification-templates', restaurantId] });
       toast.success('Template deleted');

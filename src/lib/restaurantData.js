@@ -60,3 +60,6 @@ export const findCustomers = async (restaurantId, { phone, limit } = {}) =>
 
 /** Wake the function when a till or kitchen screen opens, so the first bump isn't slow. */
 export const warmRestaurantData = () => { base44.functions.invoke('restaurantData', { warmup: true }).catch(() => {}); };
+
+/** Count a download of a file MealDrop shared with restaurants. Never throws. */
+export const countSharedFileDownload = (id) => { call({ action: 'count_shared_file_download', id }).catch(() => {}); };
