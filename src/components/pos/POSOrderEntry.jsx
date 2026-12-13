@@ -29,6 +29,7 @@ import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestauran
 import { isNetworkError } from '@/lib/networkStatus';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { usePosStaff } from '@/lib/PosStaffContext';
+import { withUsableOptions } from '@/lib/option-groups';
 import usePermissionGate from '@/lib/usePermissionGate';
 import { PERMISSIONS } from '@/lib/posPermissions';
 import { isItemAvailableNow, scheduledPrice } from '@/lib/pos-schedule-logic';
@@ -249,7 +250,9 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     const posTz = getRestaurantTimeZone(restaurant);
     const menuItems = useMemo(() => {
         const now = new Date(scheduleTick);
-        return rawMenuItems.map(item => {
+        // Empty option groups are dropped here, once, for every option layout
+        // (src/lib/option-groups.js).
+        return rawMenuItems.map(withUsableOptions).map(item => {
             if (!isItemAvailableNow(item, now, posTz)) {
                 return { ...item, is_available: false, _scheduled_out: true };
             }
