@@ -129,13 +129,13 @@ export default function POSHeaderV2({
                         </button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-64">
-                        <DropdownMenuLabel>Screens</DropdownMenuLabel>
+                        {moreNav.length > 0 && <DropdownMenuLabel>Screens</DropdownMenuLabel>}
                         {moreNav.map(n => (
                             <DropdownMenuItem key={n.id} onSelect={() => onTab(n.id)} className="h-11 text-base font-semibold">
                                 {n.label}{activeTab === n.id && <span className="ml-auto text-xs text-accent-600 font-bold">Open</span>}
                             </DropdownMenuItem>
                         ))}
-                        <DropdownMenuSeparator />
+                        {moreNav.length > 0 && <DropdownMenuSeparator />}
                         <DropdownMenuLabel>This till</DropdownMenuLabel>
                         <DropdownMenuItem onSelect={onToggleTheme} className="h-11">
                             {isDark ? <Sun className="h-4 w-4 mr-2" /> : <Moon className="h-4 w-4 mr-2" />}{isDark ? 'Light mode' : 'Dark mode'}
