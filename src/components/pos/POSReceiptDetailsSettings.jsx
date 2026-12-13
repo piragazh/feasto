@@ -14,8 +14,9 @@ import { toast } from 'sonner';
  */
 export default function POSReceiptDetailsSettings({ restaurantId, restaurant }) {
     const [vat, setVat] = useState(restaurant?.vat_number || '');
+    const [savedVat, setSavedVat] = useState(restaurant?.vat_number || '');
     const [saving, setSaving] = useState(false);
-    useEffect(() => { setVat(restaurant?.vat_number || ''); }, [restaurant?.vat_number]);
+    useEffect(() => { setVat(restaurant?.vat_number || ''); setSavedVat(restaurant?.vat_number || ''); }, [restaurant?.vat_number]);
 
     const save = async () => {
         setSaving(true);
@@ -23,6 +24,7 @@ export default function POSReceiptDetailsSettings({ restaurantId, restaurant }) 
             const res = await saveRestaurantSettings(restaurantId, { vat_number: vat });
             const saved = res?.restaurant?.vat_number ?? vat.trim().toUpperCase();
             setVat(saved);
+            setSavedVat(saved);
             toast.success(saved ? `VAT number ${saved} will print on receipts` : 'VAT number removed from receipts');
         } catch (e) {
             toast.error('Could not save: ' + (e?.message || 'unknown error'));
@@ -44,7 +46,7 @@ export default function POSReceiptDetailsSettings({ restaurantId, restaurant }) 
                     <span className="text-sm font-semibold">VAT number</span>
                     <Input value={vat} onChange={(e) => setVat(e.target.value)} placeholder="e.g. GB123456789" maxLength={20} className="h-11 mt-1 text-base" />
                 </label>
-                <Button type="button" className="h-11" disabled={saving || vat === (restaurant?.vat_number || '')} onClick={save}>{saving ? 'Saving…' : 'Save'}</Button>
+                <Button type="button" className="h-11" disabled={saving || vat.trim().toUpperCase() === savedVat} onClick={save}>{saving ? 'Saving…' : 'Save'}</Button>
             </CardContent>
         </Card>
     );
