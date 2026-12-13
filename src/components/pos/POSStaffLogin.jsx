@@ -4,6 +4,7 @@ import { base44 } from '@/api/base44Client';
 import { cacheStaffPin, getCachedStaffPin } from './POSOfflineDB';
 import { saveStaffSession } from '@/lib/posStaffSession';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { isNetworkError } from '@/lib/networkStatus';
 
 async function computePinHash(staffId, pin, restaurantId) {
     const data = new TextEncoder().encode(`${staffId}:${pin}:${restaurantId}`);
@@ -116,9 +117,15 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
                 onLogin(data.staff || staff);
                 return;
             }
-        } catch {
+        } catch (err) {
             // "PIN required" (400), locked, or offline: the PIN pad handles all
             // three - online it verifies with the server, offline with the cache.
+            // The one exception: offline, a staff member with no PIN at all has
+            // nothing to type, so they are let in as before (nothing to verify).
+            if (isNetworkError(err) && !staff.pin_hash && !staff.pin) {
+                onLogin(staff);
+                return;
+            }
         } finally {
             setVerifying(false);
         }
