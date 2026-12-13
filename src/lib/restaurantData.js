@@ -1,0 +1,43 @@
+/**
+ * Browser side of the restaurantData function (base44/functions/restaurantData).
+ *
+ * Menu items, coupons, staff and pay rates are written through the server,
+ * which checks that the signed-in account manages that restaurant. Writing
+ * them straight to the entity is refused once their access rules are locked -
+ * so every screen goes through these helpers rather than base44.entities.
+ *
+ * Staff records come back WITHOUT pin / pin_hash / pin_salt; `has_pin` says
+ * whether a PIN is set. A `pin` sent in a staff write is hashed on the server.
+ */
+import { base44 } from '@/api/base44Client';
+import { staffErrorMessage } from '@/lib/function-errors';
+
+async function call(payload) {
+    try {
+        const res = await base44.functions.invoke('restaurantData', payload);
+        const data = res?.data ?? res;
+        if (data?.error) throw new Error(data.error);
+        return data;
+    } catch (e) {
+        // The server's own words ("You do not manage this restaurant",
+        // "PIN must be 4 digits"), not "Request failed with status code 403".
+        const err = new Error(staffErrorMessage(e, 'Could not save that change'));
+        err.cause = e;
+        throw err;
+    }
+}
+
+export const createRecord = async (entity, data) => (await call({ action: 'write', entity, op: 'create', data })).record;
+export const updateRecord = async (entity, id, data) => (await call({ action: 'write', entity, op: 'update', id, data })).record;
+export const deleteRecord = async (entity, id) => call({ action: 'write', entity, op: 'delete', id });
+export const bulkCreateRecords = async (entity, items) => (await call({ action: 'write', entity, op: 'bulkCreate', items })).records;
+
+/** Staff of a restaurant, without PIN data. */
+export const listStaff = async (restaurantId, { activeOnly = false } = {}) =>
+    (await call({ action: 'list_staff', restaurant_id: restaurantId, active_only: activeOnly })).staff || [];
+
+/** The signed-in account's own staff records (matched on its email). */
+export const myStaffRecords = async () => (await call({ action: 'my_staff' })).staff || [];
+
+export const listPayRates = async (restaurantId) =>
+    (await call({ action: 'list_pay_rates', restaurant_id: restaurantId })).rates || [];
