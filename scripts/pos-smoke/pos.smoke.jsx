@@ -309,13 +309,13 @@ describe('order and table data without an account', () => {
   const GUEST_ORDER = { id: 'o1', restaurant_id: 'r1', restaurant_name: 'Tilbury Chicken', status: 'preparing', total: 12.5, subtotal: 12.5,
     items: [{ name: 'Wings', quantity: 1, price: 12.5 }], created_date: new Date().toISOString(), order_type: 'delivery', delivery_address: '1 High St' };
   it('guest Orders page: texted code, then their orders - never reads the order table', async () => {
-    reset({ user: null }); setCase('guest orders');
+    reset(); fx.user = null; setCase('guest orders');
     fx.fn.guestOrders = (a) => (a.action === 'request_code' ? { sent: true }
       : a.action === 'verify_code' ? { token: 'a'.repeat(64), expires_at: new Date(Date.now() + 3600e3).toISOString(), orders: [GUEST_ORDER] }
       : a.action === 'list' ? { orders: [GUEST_ORDER] } : {});
     const mod = await import('@/pages/Orders.jsx');
     const r = mount(<MemoryRouter><mod.default /></MemoryRouter>, { restaurant: makeRestaurant() }); await flush(150, 2);
-    note('guest Orders page mounts', !crashed(r.container), (r.container.textContent || '').replace(/\s+/g, ' ').slice(0, 300));
+    note('guest Orders page mounts', !crashed(r.container));
     const phone = r.container.querySelector('input[aria-label="Mobile number"]');
     note('asks for the mobile number (no lookup by phone alone)', !!phone && !!buttonByText(r.container, 'Text me a code'));
     fireEvent.change(phone, { target: { value: '07700 900123' } });
@@ -329,7 +329,7 @@ describe('order and table data without an account', () => {
     note('the order table is never read from the browser', !fx.calls.some(c => c[0] === 'read' && c[1] === 'Order'));
   }, 20000);
   it('QR table page asks the server for the table', async () => {
-    reset({ user: null }); setCase('qr table');
+    reset(); fx.user = null; setCase('qr table');
     const base = fx.fn.restaurantData;
     fx.fn.restaurantData = (a) => (a.action === 'table_info' ? { table: { id: 't1', restaurant_id: 'r1', table_number: '7', status: 'available', is_active: true } } : base(a));
     window.history.pushState({}, '', '/TableOrder?restaurant_id=r1&table_id=t1');
