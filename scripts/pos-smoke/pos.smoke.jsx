@@ -208,7 +208,7 @@ describe('menu, coupons and staff are written through restaurantData', () => {
   it('POS staff editor: add a member with a PIN', async () => {
     reset({ staff, user: manager }); setCase('pos staff add');
     const { default: POSStaffManager } = await import('@/components/pos/POSStaffManager.jsx');
-    const r = mount(<POSStaffManager restaurantId="r1" posTheme="dark" currentUser={manager} />, { restaurant: makeRestaurant(), staff: staff[3] }); await flush(150, 3);
+    const r = mount(<POSStaffManager restaurantId="r1" posTheme="dark" currentUser={manager} canManage />, { restaurant: makeRestaurant(), staff: staff[3] }); await flush(150, 3);
     note('staff list loads through restaurantData', invokes('restaurantData').some(c => c[2].action === 'list_staff') && /Alice/.test(document.body.textContent) && !crashed(r.container));
     const add = [...document.querySelectorAll('button')].find(b => /Add Staff|Add staff|New staff/i.test(b.textContent)); if (add) { fireEvent.click(add); await flush(80, 2); }
     const inputs = [...document.querySelectorAll('[role="dialog"] input')];
@@ -222,7 +222,7 @@ describe('menu, coupons and staff are written through restaurantData', () => {
   it('POS staff editor: edit shows "leave blank to keep"', async () => {
     reset({ staff, user: manager }); setCase('pos staff edit');
     const { default: POSStaffManager } = await import('@/components/pos/POSStaffManager.jsx');
-    mount(<POSStaffManager restaurantId="r1" posTheme="dark" currentUser={manager} />, { restaurant: makeRestaurant(), staff: staff[3] }); await flush(150, 3);
+    mount(<POSStaffManager restaurantId="r1" posTheme="dark" currentUser={manager} canManage />, { restaurant: makeRestaurant(), staff: staff[3] }); await flush(150, 3);
     const edit = [...document.querySelectorAll('button')].find(b => b.getAttribute('aria-label')?.match(/edit/i) || /^Edit$/.test(b.textContent.trim()) || b.title?.match(/edit/i));
     if (edit) { fireEvent.click(edit); await flush(80, 2); }
     note('edit staff: PIN field says leave blank to keep', !edit || /leave blank to keep the current PIN/.test(document.body.textContent), `edit=${!!edit}`);

@@ -157,10 +157,15 @@ function StaffStats({ staff, orders, t }) {
     );
 }
 
-export default function POSStaffManager({ restaurantId, posTheme = 'dark', currentUser }) {
+export default function POSStaffManager({ restaurantId, posTheme = 'dark', currentUser, canManage }) {
     const { money, prefix } = useMoney();
     const isDark = posTheme === 'dark';
-    const isAdmin = currentUser?.role === 'admin';
+    // Who may add and edit staff here. The POS shows this screen only to
+    // someone holding staff.manage (or to the owner before any staff exist) and
+    // passes canManage; restaurantData checks the account manages this
+    // restaurant. It used to be the MealDrop platform admin only, so a
+    // restaurant could never set or reset its own staff PINs.
+    const isAdmin = canManage ?? currentUser?.role === 'admin';
     const qc = useQueryClient();
     const v2 = usePosV2();
     const tClassic = {

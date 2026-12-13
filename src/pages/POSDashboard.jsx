@@ -732,7 +732,7 @@ export default function POSDashboard() {
                         {newDesign && <PosScreenHeader icon={UserCog} title="Staff" subtitle="Clock in and out, manage the team and see who is working" />}
                         <POSTimeClock restaurantId={restaurant.id} activeStaffMember={activeStaffMember} posTheme={posTheme} />
                         {can(PERMISSIONS.STAFF_MANAGE) && (
-                            <POSStaffManager restaurantId={restaurant.id} posTheme={posTheme} currentUser={user} />
+                            <POSStaffManager restaurantId={restaurant.id} posTheme={posTheme} currentUser={user} canManage />
                         )}
                     </div>
                 )}
