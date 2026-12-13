@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Plus, Edit, Trash2, Cloud, Clock, ShoppingBag, Check, Globe } from 'lucide-react';
 import { toast } from 'sonner';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 export default function WidgetConfigurationManager({ restaurantId }) {
     const queryClient = useQueryClient();
@@ -48,7 +49,7 @@ export default function WidgetConfigurationManager({ restaurantId }) {
     });
 
     const createMutation = useMutation({
-        mutationFn: (data) => base44.entities.WidgetConfiguration.create(data),
+        mutationFn: (data) => createRecord('WidgetConfiguration', data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['widget-configurations', restaurantId] });
             toast.success('Configuration created');
@@ -57,7 +58,7 @@ export default function WidgetConfigurationManager({ restaurantId }) {
     });
 
     const updateMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.WidgetConfiguration.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('WidgetConfiguration', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['widget-configurations', restaurantId] });
             toast.success('Configuration updated');
@@ -66,7 +67,7 @@ export default function WidgetConfigurationManager({ restaurantId }) {
     });
 
     const deleteMutation = useMutation({
-        mutationFn: (id) => base44.entities.WidgetConfiguration.delete(id),
+        mutationFn: (id) => deleteRecord('WidgetConfiguration', id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['widget-configurations', restaurantId] });
             toast.success('Configuration deleted');

@@ -24,6 +24,7 @@ import LayoutTemplateManager from './LayoutTemplateManager';
 import WidgetConfigurationManager from './WidgetConfigurationManager';
 import WidgetLayoutManager from './WidgetLayoutManager';
 import { MEDIA_ACCEPT, checkMediaFile } from './mediaInputs';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 export default function UnifiedMediaWallManager({ restaurantId, wallName, wallConfig }) {
     const queryClient = useQueryClient();
@@ -104,7 +105,7 @@ export default function UnifiedMediaWallManager({ restaurantId, wallName, wallCo
 
     // Mutations
     const createWallContentMutation = useMutation({
-        mutationFn: (data) => base44.entities.MediaWallContent.create(data),
+        mutationFn: (data) => createRecord('MediaWallContent', data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['wall-content', restaurantId, wallName] });
             toast.success('Full-wall content added');
@@ -113,7 +114,7 @@ export default function UnifiedMediaWallManager({ restaurantId, wallName, wallCo
     });
 
     const updateWallContentMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.MediaWallContent.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('MediaWallContent', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['wall-content', restaurantId, wallName] });
             toast.success('Content updated');
@@ -122,7 +123,7 @@ export default function UnifiedMediaWallManager({ restaurantId, wallName, wallCo
     });
 
     const deleteWallContentMutation = useMutation({
-        mutationFn: (id) => base44.entities.MediaWallContent.delete(id),
+        mutationFn: (id) => deleteRecord('MediaWallContent', id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['wall-content', restaurantId, wallName] });
             toast.success('Content deleted');
@@ -130,7 +131,7 @@ export default function UnifiedMediaWallManager({ restaurantId, wallName, wallCo
     });
 
     const createIndividualContentMutation = useMutation({
-        mutationFn: (data) => base44.entities.PromotionalContent.create(data),
+        mutationFn: (data) => createRecord('PromotionalContent', data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['individual-content', restaurantId, wallName] });
             toast.success('Screen content added');
@@ -139,7 +140,7 @@ export default function UnifiedMediaWallManager({ restaurantId, wallName, wallCo
     });
 
     const updateIndividualContentMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.PromotionalContent.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('PromotionalContent', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['individual-content', restaurantId, wallName] });
             toast.success('Content updated');
@@ -148,7 +149,7 @@ export default function UnifiedMediaWallManager({ restaurantId, wallName, wallCo
     });
 
     const deleteIndividualContentMutation = useMutation({
-        mutationFn: (id) => base44.entities.PromotionalContent.delete(id),
+        mutationFn: (id) => deleteRecord('PromotionalContent', id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['individual-content', restaurantId, wallName] });
             toast.success('Content deleted');

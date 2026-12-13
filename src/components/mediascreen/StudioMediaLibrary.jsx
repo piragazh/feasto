@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 import InlinePhotoEditor from './InlinePhotoEditor';
 import { MEDIA_ACCEPT, checkMediaFile, nextDisplayOrder } from './mediaInputs';
 import ConfirmDelete from './ConfirmDelete';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 export default function StudioMediaLibrary({ restaurantId }) {
     const queryClient = useQueryClient();
@@ -54,7 +55,7 @@ export default function StudioMediaLibrary({ restaurantId }) {
         const mediaType = addToPlaylistFile.file_type?.startsWith('video/') ? 'video'
             : addToPlaylistFile.file_type === 'image/gif' ? 'gif' : 'image';
         try {
-            await base44.entities.PromotionalContent.create({
+            await createRecord('PromotionalContent', {
                 restaurant_id: restaurantId,
                 title: addToPlaylistFile.file_name?.replace(/\.[^/.]+$/, '') || 'Untitled',
                 screen_name: screen.screen_name,
@@ -79,7 +80,7 @@ export default function StudioMediaLibrary({ restaurantId }) {
     };
 
     const deleteFileMutation = useMutation({
-        mutationFn: (id) => base44.entities.MediaFile.delete(id),
+        mutationFn: (id) => deleteRecord('MediaFile', id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['media-files', restaurantId] });
             toast.success('File deleted');
@@ -101,7 +102,7 @@ export default function StudioMediaLibrary({ restaurantId }) {
         for (const file of files) {
             try {
                 const { file_url } = await base44.integrations.Core.UploadFile({ file });
-                await base44.entities.MediaFile.create({
+                await createRecord('MediaFile', {
                     restaurant_id: restaurantId,
                     file_url,
                     file_name: file.name,
@@ -464,7 +465,7 @@ export default function StudioMediaLibrary({ restaurantId }) {
                 onClose={() => setEditingPhoto(null)}
                 onSave={async (newUrl) => {
                     if (editingPhoto?.id) {
-                        await base44.entities.MediaFile.update(editingPhoto.id, { file_url: newUrl });
+                        await updateRecord('MediaFile', editingPhoto.id, { file_url: newUrl });
                     }
                     setEditingPhoto(null);
                     queryClient.invalidateQueries({ queryKey: ['media-files', restaurantId] });

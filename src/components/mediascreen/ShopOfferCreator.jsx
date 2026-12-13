@@ -23,6 +23,7 @@ import {
     offerTitle, buildOfferOverlay, endOfDayUK, themeFor,
 } from './offerLogic';
 import { AiAllowanceBadge, useAiAllowance, useRefreshAllowance, allowanceUsedUp, generateAiPictures } from './aiAllowance';
+import { createRecord, updateRecord } from '@/lib/restaurantData';
 
 /**
  * Shop price-offer creator (supermarkets, convenience stores, off-licences).
@@ -305,7 +306,7 @@ export default function ShopOfferCreator({
         try {
             const snap = await uploadSnapshot();
             if (!snap) throw new Error('no picture');
-            await base44.entities.MediaFile.create({
+            await createRecord('MediaFile', {
                 restaurant_id: restaurantId, file_url: snap.url, file_name: fileName(), file_type: 'image/png', file_size: snap.size, folder: 'Offers', tags: ['offer'],
             });
             queryClient.invalidateQueries({ queryKey: ['media-files', restaurantId] });
@@ -342,7 +343,7 @@ export default function ShopOfferCreator({
         const done = [], failed = [];
         for (const screenName of targetScreens) {
             try {
-                await base44.entities.PromotionalContent.create(buildContentRecord({
+                await createRecord('PromotionalContent', buildContentRecord({
                     restaurantId, screenName, imageUrl: picture, overlay, title: offerTitle(clean, title),
                     duration, displayOrder: await nextOrder(screenName), imagePrompt: '', endsAt,
                 }));
@@ -371,7 +372,7 @@ export default function ShopOfferCreator({
                 const schedule = endsAt
                     ? { ...(c.schedule || {}), enabled: true, end_date: endsAt.toISOString() }
                     : (c.schedule?.end_date ? { ...c.schedule, end_date: '' } : c.schedule);
-                return base44.entities.PromotionalContent.update(c.id, {
+                return updateRecord('PromotionalContent', c.id, {
                     ad_overlay: overlay, title: offerTitle(clean, title), media_url: picture,
                     ...(c.id === editItem.id ? { duration } : {}),
                     ...(schedule !== undefined ? { schedule } : {}),

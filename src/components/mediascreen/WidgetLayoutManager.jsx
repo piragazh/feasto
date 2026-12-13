@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Badge } from "@/components/ui/badge";
 import { Plus, Edit, Trash2, Cloud, Clock, ShoppingBag, Globe, Layout } from 'lucide-react';
 import { toast } from 'sonner';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 export default function WidgetLayoutManager({ restaurantId }) {
     const queryClient = useQueryClient();
@@ -37,7 +38,7 @@ export default function WidgetLayoutManager({ restaurantId }) {
     });
 
     const createMutation = useMutation({
-        mutationFn: (data) => base44.entities.WidgetLayout.create(data),
+        mutationFn: (data) => createRecord('WidgetLayout', data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['widget-layouts', restaurantId] });
             toast.success('Widget layout created');
@@ -46,7 +47,7 @@ export default function WidgetLayoutManager({ restaurantId }) {
     });
 
     const updateMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.WidgetLayout.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('WidgetLayout', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['widget-layouts', restaurantId] });
             toast.success('Widget layout updated');
@@ -55,7 +56,7 @@ export default function WidgetLayoutManager({ restaurantId }) {
     });
 
     const deleteMutation = useMutation({
-        mutationFn: (id) => base44.entities.WidgetLayout.delete(id),
+        mutationFn: (id) => deleteRecord('WidgetLayout', id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['widget-layouts', restaurantId] });
             toast.success('Widget layout deleted');

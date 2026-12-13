@@ -14,6 +14,7 @@ import { getScreenHealth, functionErrorMessage } from './screenHealth';
 import TakeoverControl from './TakeoverControl';
 import ScreenRemoteView from './ScreenRemoteView';
 import { screenDrawing, resolutionLabel } from './screenResolution';
+import { updateRecord } from '@/lib/restaurantData';
 
 export default function ScreenControl({ restaurantId }) {
     const queryClient = useQueryClient();
@@ -30,7 +31,7 @@ export default function ScreenControl({ restaurantId }) {
     });
 
     const updateScreenMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.Screen.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('Screen', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['screens-control', restaurantId] });
         },

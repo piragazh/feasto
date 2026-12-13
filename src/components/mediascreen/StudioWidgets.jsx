@@ -15,6 +15,7 @@ import {
 import { toast } from 'sonner';
 import WidgetRenderer from './WidgetRenderer';
 import { toLocalInputValue, fromLocalInputValue } from './mediaInputs';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 function MenuCategorySelect({ restaurantId, value, onChange }) {
     const { data: menuItems = [] } = useQuery({
@@ -74,15 +75,15 @@ export default function StudioWidgets({ restaurantId }) {
     });
 
     const createMutation = useMutation({
-        mutationFn: (d) => base44.entities.WidgetConfiguration.create(d),
+        mutationFn: (d) => createRecord('WidgetConfiguration', d),
         onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['widget-configurations', restaurantId] }); toast.success('Widget created'); closeDialog(); }
     });
     const updateMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.WidgetConfiguration.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('WidgetConfiguration', id, data),
         onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['widget-configurations', restaurantId] }); toast.success('Widget updated'); closeDialog(); }
     });
     const deleteMutation = useMutation({
-        mutationFn: (id) => base44.entities.WidgetConfiguration.delete(id),
+        mutationFn: (id) => deleteRecord('WidgetConfiguration', id),
         onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['widget-configurations', restaurantId] }); toast.success('Widget deleted'); }
     });
 

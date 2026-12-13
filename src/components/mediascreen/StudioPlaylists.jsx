@@ -27,6 +27,7 @@ import { LAYOUT_TEMPLATES } from './layoutTemplates';
 import { TemplatePreview } from './StudioTemplateGallery';
 import ScreenPairingDialog from './ScreenPairingDialog';
 import LowResBadge from './LowResBadge';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 const WIDGET_TYPE_META = {
     weather: { label: 'Weather', icon: Cloud, color: 'text-sky-500' },
@@ -95,7 +96,7 @@ export default function StudioPlaylists({ restaurantId }) {
     }, [screens]);
 
     const createScreenMutation = useMutation({
-        mutationFn: (data) => base44.entities.Screen.create(data),
+        mutationFn: (data) => createRecord('Screen', data),
         onSuccess: (newScreen) => {
             queryClient.invalidateQueries({ queryKey: ['screens', restaurantId] });
             setSelectedScreen(newScreen);
@@ -106,7 +107,7 @@ export default function StudioPlaylists({ restaurantId }) {
     });
 
     const createContentMutation = useMutation({
-        mutationFn: (data) => base44.entities.PromotionalContent.create(data),
+        mutationFn: (data) => createRecord('PromotionalContent', data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['promotional-content', restaurantId] });
             queryClient.invalidateQueries({ queryKey: ['media-files', restaurantId] });
@@ -116,14 +117,14 @@ export default function StudioPlaylists({ restaurantId }) {
     });
 
     const updateContentMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.PromotionalContent.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('PromotionalContent', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['promotional-content', restaurantId] });
         }
     });
 
     const deleteContentMutation = useMutation({
-        mutationFn: (id) => base44.entities.PromotionalContent.delete(id),
+        mutationFn: (id) => deleteRecord('PromotionalContent', id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['promotional-content', restaurantId] });
             toast.success('Item removed');
@@ -131,7 +132,7 @@ export default function StudioPlaylists({ restaurantId }) {
     });
 
     const deleteScreenMutation = useMutation({
-        mutationFn: (id) => base44.entities.Screen.delete(id),
+        mutationFn: (id) => deleteRecord('Screen', id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['screens', restaurantId] });
             setSelectedScreen(null);
@@ -841,7 +842,7 @@ function AddMediaForm({ restaurantId, screenName, displayOrder, onSuccess, onCan
         try {
             const { file_url } = await base44.integrations.Core.UploadFile({ file });
             const type = mediaTypeForFile(file);
-            await base44.entities.MediaFile.create({
+            await createRecord('MediaFile', {
                 restaurant_id: restaurantId,
                 file_url,
                 file_name: file.name,
@@ -862,7 +863,7 @@ function AddMediaForm({ restaurantId, screenName, displayOrder, onSuccess, onCan
 
     const handleSubmit = async () => {
         if (!mediaUrl || !screenName) return;
-        await base44.entities.PromotionalContent.create({
+        await createRecord('PromotionalContent', {
             restaurant_id: restaurantId,
             title: title || 'Untitled',
             screen_name: screenName,

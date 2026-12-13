@@ -9,6 +9,7 @@ import { Check, Sparkles, Plus, Pencil, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { LAYOUT_TEMPLATES } from './layoutTemplates';
 import LayoutDesigner from './LayoutDesigner';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 const CATEGORIES = ['All', 'Simple', 'Split', 'Dashboard', 'Restaurant', 'Promo', 'Portrait'];
 
@@ -95,8 +96,8 @@ export default function StudioTemplateGallery({ restaurantId }) {
 
     const saveCustomLayoutMutation = useMutation({
         mutationFn: (data) => data.id
-            ? base44.entities.LayoutTemplate.update(data.id, data)
-            : base44.entities.LayoutTemplate.create(data),
+            ? updateRecord('LayoutTemplate', data.id, data)
+            : createRecord('LayoutTemplate', data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['custom-layouts', restaurantId] });
             toast.success('Custom layout saved!');
@@ -106,7 +107,7 @@ export default function StudioTemplateGallery({ restaurantId }) {
     });
 
     const deleteCustomLayoutMutation = useMutation({
-        mutationFn: (id) => base44.entities.LayoutTemplate.delete(id),
+        mutationFn: (id) => deleteRecord('LayoutTemplate', id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['custom-layouts', restaurantId] });
             toast.success('Layout deleted');
@@ -114,7 +115,7 @@ export default function StudioTemplateGallery({ restaurantId }) {
     });
 
     const updateScreenMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.Screen.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('Screen', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['screens', restaurantId] });
             toast.success(`Template "${selectedTemplate?.name}" applied!`);

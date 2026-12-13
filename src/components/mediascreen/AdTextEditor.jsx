@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { toast } from 'sonner';
 import AdSlide from './AdSlide';
 import { cleanCopy } from './aiAdLogic';
+import { updateRecord } from '@/lib/restaurantData';
 
 /**
  * Edit the words on a published AI ad (headline, top line, call to action,
@@ -59,7 +60,7 @@ export default function AdTextEditor({ item, restaurantId, open, onClose, onSave
                     .filter(c => c.ad_overlay)
                 : [];
             const ids = [...new Set([item.id, ...copies.map(c => c.id)])];
-            await Promise.all(ids.map(id => base44.entities.PromotionalContent.update(id, { ad_overlay, title })));
+            await Promise.all(ids.map(id => updateRecord('PromotionalContent', id, { ad_overlay, title })));
             toast.success(ids.length > 1
                 ? `Ad updated on ${ids.length} screens — they pick it up within a minute`
                 : 'Ad updated — screens pick it up within a minute');

@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 import ContentScheduler from './ContentScheduler';
 import FileManager from './FileManager';
 import { MEDIA_ACCEPT, checkMediaFile } from './mediaInputs';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 export default function MediaWallContentManager({ restaurantId, wallName }) {
     const queryClient = useQueryClient();
@@ -43,7 +44,7 @@ export default function MediaWallContentManager({ restaurantId, wallName }) {
     });
 
     const createMutation = useMutation({
-        mutationFn: (data) => base44.entities.MediaWallContent.create(data),
+        mutationFn: (data) => createRecord('MediaWallContent', data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['wall-content', restaurantId, wallName] });
             toast.success('Wall content created');
@@ -52,7 +53,7 @@ export default function MediaWallContentManager({ restaurantId, wallName }) {
     });
 
     const updateMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.MediaWallContent.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('MediaWallContent', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['wall-content', restaurantId, wallName] });
             toast.success('Wall content updated');
@@ -61,7 +62,7 @@ export default function MediaWallContentManager({ restaurantId, wallName }) {
     });
 
     const deleteMutation = useMutation({
-        mutationFn: (id) => base44.entities.MediaWallContent.delete(id),
+        mutationFn: (id) => deleteRecord('MediaWallContent', id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['wall-content', restaurantId, wallName] });
             toast.success('Wall content deleted');

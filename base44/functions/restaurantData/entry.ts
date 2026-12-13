@@ -38,8 +38,10 @@
  *                   entity: MenuItem | Coupon | StaffMember | StaffPayRate | Order | RestaurantTable | Customer
  *                           | Promotion | MealDeal | DeliveryZone
  *                           | NotificationTemplate | RestaurantMessage (update/delete) | Review (update)
+ *                           | Screen | MediaFile | PromotionalContent | MediaWallContent | MediaWallPlaylist
+ *                           | LayoutTemplate | WidgetConfiguration | WidgetLayout
  *   count_shared_file_download { id }  - a restaurant opened a shared file
- *                   op:     create | update | delete | bulkCreate (MenuItem only)
+ *                   op:     create | update | delete | bulkCreate (MenuItem, Screen)
  *                   Order: update only (orders are created by the order functions)
  *
  * Stage 3 (orders, tables, customers, coupon reads): every browser write to an
@@ -67,6 +69,16 @@ const OPS = {
     NotificationTemplate: ['create', 'update', 'delete'],
     RestaurantMessage:    ['update', 'delete'],
     Review:               ['update'],
+    // Screen Studio: a restaurant's own screens, media, ads, playlists,
+    // templates and widgets. Platform templates (no restaurant) stay admin-only.
+    Screen:               ['create', 'update', 'delete', 'bulkCreate'],
+    MediaFile:            ['create', 'update', 'delete'],
+    PromotionalContent:   ['create', 'update', 'delete'],
+    MediaWallContent:     ['create', 'update', 'delete'],
+    MediaWallPlaylist:    ['create', 'update', 'delete'],
+    LayoutTemplate:       ['create', 'update', 'delete'],
+    WidgetConfiguration:  ['create', 'update', 'delete'],
+    WidgetLayout:         ['create', 'update', 'delete'],
 };
 // What a public coupon lookup may return: enough for the checkout's own checks
 // and a screen's coupon advert, nothing about who used it.

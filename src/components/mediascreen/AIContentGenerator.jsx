@@ -19,7 +19,7 @@ import {
     advertisableCoupons, isPlatformCoupon, couponExpiry, describeCoupon, adEligibleItems, pickCategoryItems, buildContentRecord,
 } from './aiAdLogic';
 import { AiAllowanceBadge, useAiAllowance, useRefreshAllowance, allowanceUsedUp, generateAiPictures } from './aiAllowance';
-import { listCoupons } from '@/lib/restaurantData';
+import { createRecord, listCoupons, updateRecord } from '@/lib/restaurantData';
 
 /**
  * AI ad generator for Screen Studio.
@@ -266,7 +266,7 @@ export default function AIContentGenerator({
     const addToLibrary = async (url = imageUrl, title = copy.headline || items[0]?.name || `${restaurantName} AI ad`) => {
         if (!url) return;
         try {
-            await base44.entities.MediaFile.create({
+            await createRecord('MediaFile', {
                 restaurant_id: restaurantId, file_url: url, file_name: `${title}.png`.slice(0, 120),
                 file_type: 'image/png', file_size: 0, folder: 'AI ads', tags: ['ai'],
             });
@@ -299,7 +299,7 @@ export default function AIContentGenerator({
                     duration, displayOrder: await nextOrder(screenName), imagePrompt,
                     endsAt: overlay?.promo_expires_at || null,
                 });
-                await base44.entities.PromotionalContent.create(record);
+                await createRecord('PromotionalContent', record);
                 done.push(screenName);
             } catch (e) {
                 console.error('publish failed', screenName, e);
@@ -319,7 +319,7 @@ export default function AIContentGenerator({
     const assignOrphan = async (item, screenName) => {
         if (!screenName) return;
         try {
-            await base44.entities.PromotionalContent.update(item.id, { screen_name: screenName, display_order: await nextOrder(screenName) });
+            await updateRecord('PromotionalContent', item.id, { screen_name: screenName, display_order: await nextOrder(screenName) });
             toast.success(`"${item.title || 'AI ad'}" now plays on ${screenName}`);
             refetchUnassigned();
             queryClient.invalidateQueries({ queryKey: ['promotional-content'] });

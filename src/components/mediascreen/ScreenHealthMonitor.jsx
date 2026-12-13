@@ -45,6 +45,7 @@ import {
 import { toast } from 'sonner';
 import moment from 'moment';
 import { getScreenHealth, functionErrorMessage } from './screenHealth';
+import { updateRecord } from '@/lib/restaurantData';
 
 export default function ScreenHealthMonitor({ restaurantId, wallName }) {
     const queryClient = useQueryClient();
@@ -180,7 +181,7 @@ export default function ScreenHealthMonitor({ restaurantId, wallName }) {
                 issues[index].resolved = true;
             }
 
-            return base44.entities.Screen.update(screenId, {
+            return updateRecord('Screen', screenId, {
                 [type === 'error' ? 'errors' : 'warnings']: issues
             });
         },
@@ -195,7 +196,7 @@ export default function ScreenHealthMonitor({ restaurantId, wallName }) {
             const screen = screens.find(s => s.id === screenId);
             if (!screen) return;
 
-            return base44.entities.Screen.update(screenId, {
+            return updateRecord('Screen', screenId, {
                 errors: (screen.errors || []).filter(e => !e.resolved),
                 warnings: (screen.warnings || []).filter(w => !w.resolved)
             });

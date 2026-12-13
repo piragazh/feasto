@@ -12,6 +12,7 @@ import { toast } from 'sonner';
 import FileManager from './FileManager';
 import TimelineRowPreview from './TimelineRowPreview';
 import { MEDIA_ACCEPT, checkMediaFile } from './mediaInputs';
+import { createRecord, deleteRecord } from '@/lib/restaurantData';
 
 // ── Template definitions ──────────────────────────────────────────────────────
 const TEMPLATES = [
@@ -192,7 +193,7 @@ export default function MediaWallContentTimeline({ restaurantId, wallName, wallC
 
     // ── Mutations ─────────────────────────────────────────────────────────────
     const deleteMutation = useMutation({
-        mutationFn: (id) => base44.entities.MediaWallContent.delete(id),
+        mutationFn: (id) => deleteRecord('MediaWallContent', id),
         onError: () => toast.error('Failed to delete row'),
     });
 
@@ -207,7 +208,7 @@ export default function MediaWallContentTimeline({ restaurantId, wallName, wallC
             // Re-create
             const records = rowsToRecords(rows, restaurantId, wallName);
             for (const rec of records) {
-                await base44.entities.MediaWallContent.create(rec);
+                await createRecord('MediaWallContent', rec);
             }
 
             queryClient.invalidateQueries({ queryKey: ['timeline-rows', restaurantId, wallName] });

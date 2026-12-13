@@ -13,6 +13,7 @@ import { Trash2, Image, Video, File, Search, Folder, FolderPlus, Tag, Edit, Eye,
 import { toast } from 'sonner';
 import moment from 'moment';
 import { MEDIA_ACCEPT, checkMediaFile } from './mediaInputs';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 export default function FileManager({ restaurantId, open, onClose, onSelectFile, allowMultiSelect = false }) {
     const [searchQuery, setSearchQuery] = useState('');
@@ -44,7 +45,7 @@ export default function FileManager({ restaurantId, open, onClose, onSelectFile,
     });
 
     const deleteMutation = useMutation({
-        mutationFn: (id) => base44.entities.MediaFile.delete(id),
+        mutationFn: (id) => deleteRecord('MediaFile', id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['media-files', restaurantId] });
             toast.success('File deleted successfully');
@@ -52,7 +53,7 @@ export default function FileManager({ restaurantId, open, onClose, onSelectFile,
     });
 
     const updateFileMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.MediaFile.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('MediaFile', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['media-files', restaurantId] });
             toast.success('File updated');
@@ -162,7 +163,7 @@ export default function FileManager({ restaurantId, open, onClose, onSelectFile,
             for (const file of files) {
                 const { file_url } = await base44.integrations.Core.UploadFile({ file });
                 
-                const mediaFile = await base44.entities.MediaFile.create({
+                const mediaFile = await createRecord('MediaFile', {
                     restaurant_id: restaurantId,
                     file_url: file_url,
                     file_name: file.name,

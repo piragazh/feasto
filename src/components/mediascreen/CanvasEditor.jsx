@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import html2canvas from 'html2canvas';
 import { base44 } from '@/api/base44Client';
 import { useQueryClient } from '@tanstack/react-query';
+import { createRecord } from '@/lib/restaurantData';
 
 const FONTS = ['Impact', 'Arial', 'Georgia', 'Verdana', 'Courier New'];
 const COLORS = ['#FFFFFF', '#FFD700', '#FF4500', '#FF1493', '#00FF88', '#00BFFF', '#000000', '#FF6B35'];
@@ -111,7 +112,7 @@ export default function CanvasEditor({ open, onClose, backgroundUrl, restaurantI
             const { file_url } = await base44.integrations.Core.UploadFile({ file });
 
             if (saveToLibrary) {
-                await base44.entities.MediaFile.create({ restaurant_id: restaurantId, file_url, file_name: file.name, file_type: 'image/png', file_size: blob.size });
+                await createRecord('MediaFile', { restaurant_id: restaurantId, file_url, file_name: file.name, file_type: 'image/png', file_size: blob.size });
                 queryClient.invalidateQueries({ queryKey: ['media-files', restaurantId] });
                 toast.success('Saved to Media Library!');
             } else {

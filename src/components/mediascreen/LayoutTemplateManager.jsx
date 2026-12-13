@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Layout, Plus, Trash2, Copy, Save, Grid3x3, Maximize, Columns, Rows, Box, Edit, Settings } from 'lucide-react';
 import { toast } from 'sonner';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 // Pre-built templates
 const PRESET_TEMPLATES = [
@@ -214,7 +215,7 @@ export default function LayoutTemplateManager({ restaurantId, onSelectTemplate, 
     });
 
     const createTemplateMutation = useMutation({
-        mutationFn: (data) => base44.entities.LayoutTemplate.create(data),
+        mutationFn: (data) => createRecord('LayoutTemplate', data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['layout-templates', restaurantId] });
             toast.success('Template saved successfully');
@@ -225,7 +226,7 @@ export default function LayoutTemplateManager({ restaurantId, onSelectTemplate, 
     });
 
     const deleteTemplateMutation = useMutation({
-        mutationFn: (id) => base44.entities.LayoutTemplate.delete(id),
+        mutationFn: (id) => deleteRecord('LayoutTemplate', id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['layout-templates', restaurantId] });
             toast.success('Template deleted');
@@ -233,7 +234,7 @@ export default function LayoutTemplateManager({ restaurantId, onSelectTemplate, 
     });
 
     const updateTemplateMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.LayoutTemplate.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('LayoutTemplate', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['layout-templates', restaurantId] });
             toast.success('Template updated');

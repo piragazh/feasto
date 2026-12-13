@@ -11,6 +11,7 @@ import { Monitor, Grid3x3, Settings, Clock, Cloud, Package, Sparkles, Palette, I
 import { toast } from 'sonner';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { format } from 'date-fns';
+import { updateRecord } from '@/lib/restaurantData';
 
 export default function MediaWallSettings({ restaurantId }) {
     const queryClient = useQueryClient();
@@ -57,7 +58,7 @@ export default function MediaWallSettings({ restaurantId }) {
     });
 
     const updateScreenMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.Screen.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('Screen', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['screens', restaurantId] });
             toast.success('Settings updated');

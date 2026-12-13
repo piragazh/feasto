@@ -14,6 +14,7 @@ import MediaWallConfigurator from './MediaWallConfigurator';
 import MediaWallContentManager from './MediaWallContentManager';
 import UnifiedMediaWallManager from './UnifiedMediaWallManager';
 import { toast } from 'sonner';
+import { bulkCreateRecords, updateRecord } from '@/lib/restaurantData';
 
 export default function MediaWallManager({ restaurantId }) {
     const [selectedWall, setSelectedWall] = useState(null);
@@ -41,7 +42,7 @@ export default function MediaWallManager({ restaurantId }) {
     });
 
     const updateScreenMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.Screen.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('Screen', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['screens', restaurantId] });
             toast.success('Screen updated');
@@ -122,7 +123,7 @@ export default function MediaWallManager({ restaurantId }) {
                 }
             }
 
-            await base44.entities.Screen.bulkCreate(screensToCreate);
+            await bulkCreateRecords('Screen', screensToCreate);
             queryClient.invalidateQueries({ queryKey: ['screens', restaurantId] });
 
             toast.dismiss();

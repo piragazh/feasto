@@ -12,6 +12,7 @@ import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 import { Plus, Trash2, Edit, Play, Calendar, GripVertical, Shuffle, Repeat, Clock } from 'lucide-react';
 import { toast } from 'sonner';
 import ContentScheduler from './ContentScheduler';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 export default function MediaWallPlaylistManager({ restaurantId, wallName }) {
     const queryClient = useQueryClient();
@@ -47,7 +48,7 @@ export default function MediaWallPlaylistManager({ restaurantId, wallName }) {
     });
 
     const createMutation = useMutation({
-        mutationFn: (data) => base44.entities.MediaWallPlaylist.create(data),
+        mutationFn: (data) => createRecord('MediaWallPlaylist', data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['media-wall-playlists', restaurantId, wallName] });
             toast.success('Playlist created');
@@ -56,7 +57,7 @@ export default function MediaWallPlaylistManager({ restaurantId, wallName }) {
     });
 
     const updateMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.MediaWallPlaylist.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('MediaWallPlaylist', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['media-wall-playlists', restaurantId, wallName] });
             toast.success('Playlist updated');
@@ -65,7 +66,7 @@ export default function MediaWallPlaylistManager({ restaurantId, wallName }) {
     });
 
     const deleteMutation = useMutation({
-        mutationFn: (id) => base44.entities.MediaWallPlaylist.delete(id),
+        mutationFn: (id) => deleteRecord('MediaWallPlaylist', id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['media-wall-playlists', restaurantId, wallName] });
             toast.success('Playlist deleted');
