@@ -15,7 +15,7 @@ import KDSPanels from '@/components/kds/KDSPanels';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { UtensilsCrossed, Volume2, VolumeX, Maximize, RefreshCw, Clock, LogOut, ListOrdered, RotateCcw, CalendarClock, Settings2, MonitorSmartphone, Check } from 'lucide-react';
-import { updateRecord } from '@/lib/restaurantData';
+import { updateRecord, warmRestaurantData } from '@/lib/restaurantData';
 
 // ── Staying connected ─────────────────────────────────────────────────────
 // The live connection is the main feed. It can die without any sign - a Wi-Fi
@@ -426,6 +426,10 @@ export default function KitchenDisplaySystem({ restaurant }) {
             return Object.keys(keep).length === Object.keys(u).length ? u : keep;
         });
     }, [now]);
+
+    // Ticket changes are saved through restaurantData; wake it once when the
+    // screen opens so the first bump of the shift isn't the slow one.
+    useEffect(() => { warmRestaurantData(); }, []);
 
     // ── Acting on a ticket ────────────────────────────────────────────────
     /** Save a change, showing it straight away and putting it back if the save fails. */
