@@ -92,7 +92,8 @@ function StaffFormDialog({ open, onClose, staff, restaurantId, onSaved, isDark }
                         { key: 'full_name',    label: 'Full Name',                   placeholder: 'Jane Smith' },
                         { key: 'staff_number', label: 'Staff Number (e.g. S001)',    placeholder: 'S001' },
                         { key: 'email',        label: 'Email (optional)',             placeholder: 'jane@restaurant.com', type: 'email' },
-                        { key: 'pin',          label: 'PIN (4 digits, optional)',     placeholder: '1234', maxLength: 4 },
+                        // The PIN is never shown or sent back: the server stores only a hash.
+                        { key: 'pin',          label: staff?.has_pin ? 'New PIN (4 digits) - leave blank to keep the current PIN' : 'PIN (4 digits, optional)', placeholder: staff?.has_pin ? '••••' : '1234', maxLength: 4, type: 'password' },
                     ].map(({ key, label, placeholder, type, maxLength }) => (
                         <div key={key}>
                             <label className={`${t.label} text-xs font-medium block mb-1`}>{label}</label>

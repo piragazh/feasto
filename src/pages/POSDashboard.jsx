@@ -190,7 +190,9 @@ export default function POSDashboard() {
 
                 // Load staff for login
                 // Staff for the sign-in screen, without PIN data (restaurantData).
-                const staff = await listStaff(r.id, { activeOnly: true }).catch(() => []);
+                // No .catch: if the list can't be loaded the POS must not open
+                // as if the restaurant had no staff (every screen, no sign-in).
+                const staff = await listStaff(r.id, { activeOnly: true });
                 setStaffList(staff || []);
                 if (staff && staff.length > 0) setShowStaffLogin(true);
             } else {

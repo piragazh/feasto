@@ -122,7 +122,8 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
             // three - online it verifies with the server, offline with the cache.
             // The one exception: offline, a staff member with no PIN at all has
             // nothing to type, so they are let in as before (nothing to verify).
-            if (isNetworkError(err) && !staff.pin_hash && !staff.pin) {
+            // has_pin comes from the server's staff list (restaurantData).
+            if (isNetworkError(err) && staff.has_pin === false) {
                 onLogin(staff);
                 return;
             }
