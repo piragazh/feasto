@@ -50,6 +50,7 @@ import { PERMISSIONS } from '@/lib/posPermissions';
 import { clearStaffSession } from '@/lib/posStaffSession';
 import { formatMoney } from '@/lib/money';
 import { listStaff } from '@/lib/restaurantData';
+import { syncMyAccessOnce } from '@/lib/staffAccess';
 
 /**
  * Isolated clock.
@@ -86,6 +87,8 @@ const POSClock = React.memo(function POSClock({ className }) {
 });
 
 export default function POSDashboard() {
+    // Keep this account's restaurant access list (used by the order access rule) up to date.
+    useEffect(() => { syncMyAccessOnce(); }, []);
     const [user, setUser] = useState(null);
     const [restaurant, setRestaurant] = useState(null);
     const [posNumber, setPosNumber] = useState(null);

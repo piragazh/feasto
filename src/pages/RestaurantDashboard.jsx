@@ -60,6 +60,7 @@ import { captureUberConnectIntent, peekUberConnectIntent } from '@/lib/uberConne
 import { toast } from 'sonner';
 import { createPageUrl } from '@/utils';
 import { MoneyProvider } from '@/lib/MoneyContext';
+import { syncMyAccessOnce } from '@/lib/staffAccess';
 
 // ── Nav definition ──────────────────────────────────────────────────────────
 const buildNavSections = (restaurant, pendingOrders, unreadMessagesCount, refundRequests, unresolvedOfflineReviewCount) => [
@@ -616,6 +617,8 @@ function RestaurantDashboardInner() {
 }
 
 export default function RestaurantDashboard() {
+    // Keep this account's restaurant access list (used by the order access rule) up to date.
+    useEffect(() => { syncMyAccessOnce(); }, []);
     // Runs on the first render, before RequireAuth can redirect to the login
     // page - which keeps the path but drops the query string.
     useState(() => { captureUberConnectIntent(); return null; });

@@ -22,6 +22,7 @@ import OrderSummary from '@/components/tablet/OrderSummary';
 import { MoneyProvider, useMoney } from '@/lib/MoneyContext';
 import { cashSettledOnCompletion } from '@/lib/kds-board';
 import { updateRecord } from '@/lib/restaurantData';
+import { syncMyAccessOnce } from '@/lib/staffAccess';
 
 // ─── Login Screen ────────────────────────────────────────────────────────────
 function LoginScreen({ onLogin }) {
@@ -1173,6 +1174,8 @@ function StatusBar({ restaurant }) {
 
 // ─── Main Dashboard ───────────────────────────────────────────────────────────
 export default function TabletDashboard() {
+    // Keep this account's restaurant access list (used by the order access rule) up to date.
+    useEffect(() => { syncMyAccessOnce(); }, []);
     const [user, setUser] = useState(null);
     const [authLoading, setAuthLoading] = useState(true);
     const [activeTab, setActiveTab] = useState('orders');

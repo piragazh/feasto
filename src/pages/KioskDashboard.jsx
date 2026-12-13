@@ -25,10 +25,13 @@ import KioskIdleMediaOverlay from '@/components/kiosk/KioskIdleMediaOverlay';
 import { useKioskPromo } from '@/components/kiosk/useKioskPromo';
 import { resolveRestaurantId } from '@/lib/kioskDeviceBinding';
 import { MoneyProvider } from '@/lib/MoneyContext';
+import { syncMyAccessOnce } from '@/lib/staffAccess';
 
 // SCREENS: welcome → menu → cart → payment → confirmation
 // MODES: ordering (show kiosk) | idle_media (show promotions fullscreen)
 export default function KioskDashboard() {
+    // Keep this account's restaurant access list (used by the order access rule) up to date.
+    useEffect(() => { syncMyAccessOnce(); }, []);
     const [screen, setScreen] = useState('welcome');
      const [mode, setMode] = useState('ordering'); // 'ordering' | 'idle_media'
      const [orderType, setOrderType] = useState('takeaway');

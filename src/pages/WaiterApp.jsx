@@ -10,6 +10,7 @@ import { MoneyProvider } from '@/lib/MoneyContext';
 import { formatMoney } from '@/lib/money';
 import { usableOptionGroups } from '@/lib/option-groups';
 import { updateRecord } from '@/lib/restaurantData';
+import { syncMyAccessOnce } from '@/lib/staffAccess';
 
 /**
  * Waiter App — table-side ordering on a phone or iPad.
@@ -34,6 +35,8 @@ import { updateRecord } from '@/lib/restaurantData';
 const STEP = { LOGIN: 'login', TABLES: 'tables', TABLE: 'table', MENU: 'menu' };
 
 export default function WaiterApp() {
+    // Keep this account's restaurant access list (used by the order access rule) up to date.
+    useEffect(() => { syncMyAccessOnce(); }, []);
     const params = new URLSearchParams(window.location.search);
     const restaurantId = params.get('restaurantId');
 

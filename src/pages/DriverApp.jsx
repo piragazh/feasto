@@ -24,8 +24,11 @@ import { staffErrorMessage } from '@/lib/function-errors';
 import { MoneyProvider } from '@/lib/MoneyContext';
 import { formatMoney } from '@/lib/money';
 import { useRestaurantCountry } from '@/lib/useRestaurantTimeZone';
+import { syncMyAccessOnce } from '@/lib/staffAccess';
 
 export default function DriverApp() {
+    // Keep this account's restaurant access list (used by the order access rule) up to date.
+    useEffect(() => { syncMyAccessOnce(); }, []);
     const [user, setUser] = useState(null);
     const [driver, setDriver] = useState(null);
     // Amounts in the currency of the driver's restaurant (their first one; UK = £ as before).

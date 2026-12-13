@@ -3,6 +3,7 @@ import { base44 } from '@/api/base44Client';
 import KitchenDisplaySystem from '@/components/kds/KitchenDisplaySystem';
 import { UtensilsCrossed, LogOut, RefreshCw } from 'lucide-react';
 import { myStaffRecords } from '@/lib/restaurantData';
+import { syncMyAccessOnce } from '@/lib/staffAccess';
 
 // The screen a kitchen tablet opens on. It must get itself to a working board
 // with nobody touching it: not signed in -> the login page -> straight back
@@ -33,6 +34,8 @@ function remember(id) {
 }
 
 export default function KitchenDisplay() {
+    // Keep this account's restaurant access list (used by the order access rule) up to date.
+    useEffect(() => { syncMyAccessOnce(); }, []);
     const [restaurant, setRestaurant] = useState(null);
     const [state, setState] = useState('loading'); // loading | ready | no_access | offline
 
