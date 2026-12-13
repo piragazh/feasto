@@ -28,6 +28,9 @@ import QuickItemLookupDialog from './QuickItemLookupDialog';
 import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestaurant, cacheTables, getCachedTables, savePendingStatusUpdate, setCacheMeta, savePendingTableOrder } from './POSOfflineDB';
 import { isNetworkError } from '@/lib/networkStatus';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
+import { usePosStaff } from '@/lib/PosStaffContext';
+import usePermissionGate from '@/lib/usePermissionGate';
+import { PERMISSIONS } from '@/lib/posPermissions';
 import { isItemAvailableNow, scheduledPrice } from '@/lib/pos-schedule-logic';
 import { getRestaurantTimeZone } from '@/lib/region';
 import { useMoney } from '@/lib/MoneyContext';
@@ -103,7 +106,17 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         setSelectedTable(pendingTable);
         onPendingTableUsed?.();
     }, [pendingTable]); // eslint-disable-line react-hooks/exhaustive-deps
-    const [showPayment, setShowPayment] = useState(false);
+    const [showPayment, setShowPaymentRaw] = useState(false);
+    // Taking payment needs payment.take (a waiter's role does not hold it by
+    // default): without it the manager override is asked for first. Every way
+    // into the payment screen - Charge, Enter, quick sale, a table's bill -
+    // goes through this one setter.
+    const { activeStaffMember } = usePosStaff();
+    const { guard: guardPayment, overrideDialog: paymentOverrideDialog } = usePermissionGate({ restaurant, activeStaffMember, terminal });
+    const setShowPayment = (open, beforeOpen) => {
+        if (!open) { setShowPaymentRaw(false); return; }
+        guardPayment(PERMISSIONS.PAYMENT_TAKE, () => { beforeOpen?.(); setShowPaymentRaw(true); }, { label: 'take payment' });
+    };
     // Set when payment was reached via a quick-sale button, so it can open
     // pre-set to exact cash rather than making the cashier choose.
     const [quickSaleMode, setQuickSaleMode] = useState(false);
@@ -714,12 +727,14 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                     </div>
                 </div>
                 <FloorPlanView tables={tables} tableOrders={tableOrders} onRefresh={() => { refetchTables(); refetchTableOrders(); }} onTableClick={(table) => { setViewingTable(table); setShowPayment(true); }} />
+                {paymentOverrideDialog}
             </div>
         );
     }
 
     if (viewMode === 'tables') {
         return (
+            <>
             <POSTablesGrid
                 t={t} isDark={isDark} tables={tables} tableOrders={tableOrders}
                 onBack={() => setViewMode('entry')}
@@ -728,6 +743,8 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                 tableActionsOpen={tableActionsOpen} setTableActionsOpen={setTableActionsOpen}
                 selectedTableForActions={selectedTableForActions} setSelectedTableForActions={setSelectedTableForActions}
             />
+            {paymentOverrideDialog}
+            </>
         );
     }
 
@@ -780,8 +797,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         }
         const posItem = menuItem.pos_price != null ? { ...menuItem, price: menuItem.pos_price } : menuItem;
         onAddItem({ ...posItem, quantity: 1, customizations: {}, specialInstructions: '' });
-        setQuickSaleMode(true);
-        setShowPayment(true);
+        setShowPayment(true, () => setQuickSaleMode(true));
     };
 
     // Main entry view.
@@ -1046,6 +1062,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
             {showKeyboard && (
                 <OnScreenKeyboard onKeyPress={(key) => setSearchQuery(p => p + key)} onBackspace={() => setSearchQuery(p => p.slice(0, -1))} onSpace={() => setSearchQuery(p => p + ' ')} onClose={() => setShowKeyboard(false)} isDark={isDark} />
             )}
+            {paymentOverrideDialog}
         </div>
     );
 }
