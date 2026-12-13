@@ -253,7 +253,7 @@ seed();
 tables.User = [{ id: 'u-mgr', email: 'mgr@r1.test', role: 'user' }, { id: 'u-old', email: 'old@r1.test', role: 'user', restaurant_ids: ['r1'] },
                { id: 'u-drv', email: 'drv@x.test', role: 'user' }, { id: 'u-cust', email: 'someone@x.test', role: 'user' }];
 tables.RestaurantManager.push({ id: 'rm3', user_email: 'mgr@r1.test', restaurant_ids: ['r3'], is_active: true });
-tables.Driver = [{ id: 'd1', email: 'drv@x.test', restaurant_ids: ['r1', 'r2'] }];
+tables.Driver = [{ id: 'd1', email: 'Drv@X.test', restaurant_ids: ['r1', 'r2'] }];
 as({ ...tables.User[0] });
 const sm = await call({ action: 'sync_my_access' });
 ck('a manager\'s account gets all their active restaurants', sm.status === 200 && JSON.stringify(tables.User[0].restaurant_ids) === JSON.stringify(['r1', 'r3']));
@@ -262,7 +262,7 @@ await call({ action: 'sync_my_access' });
 ck('a deactivated manager loses their restaurants', JSON.stringify(tables.User[1].restaurant_ids) === '[]');
 as({ ...tables.User[2] });
 await call({ action: 'sync_my_access' });
-ck('a driver\'s account gets their driver record and restaurants', tables.User[2].driver_record_id === 'd1' && JSON.stringify(tables.User[2].driver_restaurant_ids) === JSON.stringify(['r1', 'r2']) && JSON.stringify(tables.User[2].restaurant_ids) === '[]');
+ck('a driver\'s account gets their driver record and restaurants (email case ignored)', tables.User[2].driver_record_id === 'd1' && JSON.stringify(tables.User[2].driver_restaurant_ids) === JSON.stringify(['r1', 'r2']) && JSON.stringify(tables.User[2].restaurant_ids) === '[]');
 as({ ...tables.User[3] });
 await call({ action: 'sync_my_access' });
 ck('a customer gets nothing', JSON.stringify(tables.User[3].restaurant_ids || []) === '[]' && !tables.User[3].driver_record_id);

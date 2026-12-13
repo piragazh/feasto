@@ -149,11 +149,14 @@ const sameList = (a, b) => {
 
 /** Copy an account's restaurants (active manager records) and driver record onto its user. */
 async function syncAccess(db, u) {
-    const emails = [...new Set([u.email, String(u.email || '').toLowerCase()].filter(Boolean))];
-    const managers = (await Promise.all(emails.map(e => db.RestaurantManager.filter({ user_email: e }).catch(() => [])))).flat();
+    // Emails are compared without case (records were typed by hand: "Piragazh@…" vs "piragazh@…").
+    // Both tables are small (one row per manager / driver), so read them whole.
+    const me = String(u.email || '').trim().toLowerCase();
+    if (!me) return { synced: false, reason: 'no email' };
+    const same = (e) => String(e || '').trim().toLowerCase() === me;
+    const managers = ((await db.RestaurantManager.filter({}).catch(() => [])) || []).filter(m => same(m.user_email));
     const restaurant_ids = [...new Set(managers.filter(m => m.is_active !== false).flatMap(m => m.restaurant_ids || []))].sort();
-    const drivers = (await Promise.all(emails.map(e => db.Driver.filter({ email: e }).catch(() => [])))).flat();
-    const d = drivers[0] || null;
+    const d = ((await db.Driver.filter({}).catch(() => [])) || []).find(x => same(x.email)) || null;
     const want = { restaurant_ids, driver_record_id: d ? d.id : null, driver_restaurant_ids: d ? [...new Set(d.restaurant_ids || [])].sort() : [] };
     const changed = !sameList(u.restaurant_ids, want.restaurant_ids) || (u.driver_record_id || null) !== want.driver_record_id
         || !sameList(u.driver_restaurant_ids, want.driver_restaurant_ids);
@@ -215,6 +218,7 @@ Deno.serve(async (req) => {
             const email = typeof body.email === 'string' ? body.email.trim() : '';
             if (!email) return Response.json({ error: 'email is required' }, { status: 400 });
             const target = (await db.User.filter({ email }))?.[0] || (await db.User.filter({ email: email.toLowerCase() }))?.[0];
+            // (A driver/manager record typed with capitals still finds the lowercase account.)
             if (!target) return Response.json({ synced: false, reason: 'no account yet' });
             return Response.json(await syncAccess(db, target));
         }
