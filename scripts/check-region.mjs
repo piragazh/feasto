@@ -25,6 +25,7 @@ const MIRRORS = [
     'base44/functions/sendWhatsAppOrder/entry.ts',
     'base44/functions/notifyRestaurantNewOrder/entry.ts',
     'base44/functions/handleHttpsmsWebhook/entry.ts',
+    'base44/functions/guestOrders/entry.ts',
 ];
 
 let failures = 0;

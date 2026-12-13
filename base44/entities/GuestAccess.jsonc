@@ -1,0 +1,23 @@
+{
+  "name": "GuestAccess",
+  "type": "object",
+  "properties": {
+    "kind": { "type": "string", "enum": ["code", "session"], "description": "code = the texted code for a phone number; session = a verified guest session" },
+    "phone_key": { "type": "string", "description": "Phone number in E.164 (+447...)" },
+    "code_hash": { "type": "string", "description": "Hash of the current texted code (never the code itself)" },
+    "code_expires_at": { "type": "string", "format": "date-time" },
+    "code_attempts": { "type": "number", "default": 0 },
+    "window_start": { "type": "string", "format": "date-time", "description": "Start of the 30-minute window for code sends" },
+    "send_count": { "type": "number", "default": 0 },
+    "last_sent_at": { "type": "string", "format": "date-time" },
+    "token_hash": { "type": "string", "description": "Hash of a guest session token (never the token itself)" },
+    "token_expires_at": { "type": "string", "format": "date-time" }
+  },
+  "required": ["kind", "phone_key"],
+  "rls": {
+    "read": { "user_condition": { "role": "admin" } },
+    "create": { "user_condition": { "role": "admin" } },
+    "update": { "user_condition": { "role": "admin" } },
+    "delete": { "user_condition": { "role": "admin" } }
+  }
+}
