@@ -113,16 +113,24 @@ export default function POSItemCustomizationFullscreen({ item, open, onClose, on
         setStep(s => s + 1);
     };
 
+    // Picking a single choice moves on by itself after a moment. Only from the
+    // step it was picked on: a cashier who also taps Next in that moment used
+    // to move TWO steps and silently skip the next group (an extras group, for
+    // example - and the extra was never asked about).
+    const advanceFrom = (from) => {
+        if (!isLastStep) setTimeout(() => setStep(s => (s === from ? s + 1 : s)), 200);
+    };
+
     const toggleSingle = (name, label, isMealSub = false) => {
         if (isMealSub) setMealCustomizations(p => ({ ...p, [name]: label }));
         else setCustomizations(p => ({ ...p, [name]: label }));
-        if (!isLastStep) setTimeout(() => setStep(s => s + 1), 200);
+        advanceFrom(step);
     };
 
     const toggleMealUpgrade = (isMealOpt) => {
         setIsMeal(isMealOpt);
         if (!isMealOpt) setMealCustomizations({});
-        if (!isLastStep) setTimeout(() => setStep(s => s + 1), 200);
+        advanceFrom(step);
     };
 
     // max_quantity caps how many options a 'multiple' group allows. The kiosk and
