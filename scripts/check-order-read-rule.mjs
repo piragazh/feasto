@@ -33,8 +33,11 @@ function test(rule, rec, user, nullMode) {
             }
             throw new Error('unsupported ' + JSON.stringify(cond));
         }
+        // A literal null in the rule means "field is empty"; only a user value that
+        // resolved to null follows the two readings above.
+        if (cond === null) return isEmpty(field);
         const want = resolve(cond, user);
-        if (want === null) return nullMode === 'empty-matches-empty' ? isEmpty(field) : isEmpty(field) && false;
+        if (want === null) return nullMode === 'empty-matches-empty' ? isEmpty(field) : false;
         return field === want;
     });
 }
