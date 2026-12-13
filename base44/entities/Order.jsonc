@@ -72,7 +72,7 @@
     },
     "cash_amount": {
       "type": "number",
-      "description": "Cash that went INTO the drawer for this order, net of change and including any cash tip. Structured on purpose: split payments used to be recorded as payment_method 'cash' for the WHOLE total with the real breakdown only in free-text notes, so a \u00a310 cash + \u00a320 card bill counted as \u00a330 of cash - making the drawer look \u00a320 short and the Reports cash/card split wrong. Derived server-side as (total + tip) - card_amount so the two always reconcile."
+      "description": "Cash that went INTO the drawer for this order, net of change and including any cash tip. Structured on purpose: split payments used to be recorded as payment_method 'cash' for the WHOLE total with the real breakdown only in free-text notes, so a £10 cash + £20 card bill counted as £30 of cash - making the drawer look £20 short and the Reports cash/card split wrong. Derived server-side as (total + tip) - card_amount so the two always reconcile."
     },
     "card_amount": {
       "type": "number",
@@ -123,7 +123,7 @@
     },
     "customer_email": {
       "type": "string",
-      "description": "Email of the customer who placed the order \u2014 authenticated user email or guest email. Used for order lookup on Orders page."
+      "description": "Email of the customer who placed the order — authenticated user email or guest email. Used for order lookup on Orders page."
     },
     "customer_phone": {
       "type": "string",
@@ -625,8 +625,99 @@
     "total"
   ],
   "rls": {
-    "create": { "user_condition": { "role": "admin" } },
-    "update": { "user_condition": { "role": "admin" } },
-    "delete": { "user_condition": { "role": "admin" } }
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "$and": [
+            {
+              "data.restaurant_id": {
+                "$in": "{{user.data.restaurant_ids}}"
+              }
+            },
+            {
+              "data.restaurant_id": {
+                "$ne": null
+              }
+            }
+          ]
+        },
+        {
+          "$and": [
+            {
+              "data.customer_email": "{{user.email}}"
+            },
+            {
+              "data.customer_email": {
+                "$ne": null
+              }
+            }
+          ]
+        },
+        {
+          "$and": [
+            {
+              "created_by_id": "{{user.id}}"
+            },
+            {
+              "created_by_id": {
+                "$ne": null
+              }
+            }
+          ]
+        },
+        {
+          "$and": [
+            {
+              "data.driver_id": "{{user.data.driver_record_id}}"
+            },
+            {
+              "data.driver_id": {
+                "$ne": null
+              }
+            }
+          ]
+        },
+        {
+          "$and": [
+            {
+              "data.restaurant_id": {
+                "$in": "{{user.data.driver_restaurant_ids}}"
+              }
+            },
+            {
+              "data.restaurant_id": {
+                "$ne": null
+              }
+            },
+            {
+              "data.status": "preparing"
+            },
+            {
+              "data.driver_id": null
+            }
+          ]
+        }
+      ]
+    }
   }
 }

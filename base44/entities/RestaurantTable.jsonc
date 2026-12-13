@@ -101,8 +101,43 @@
     "capacity"
   ],
   "rls": {
-    "create": { "user_condition": { "role": "admin" } },
-    "update": { "user_condition": { "role": "admin" } },
-    "delete": { "user_condition": { "role": "admin" } }
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "read": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        },
+        {
+          "$and": [
+            {
+              "data.restaurant_id": {
+                "$in": "{{user.data.restaurant_ids}}"
+              }
+            },
+            {
+              "data.restaurant_id": {
+                "$ne": null
+              }
+            }
+          ]
+        }
+      ]
+    }
   }
 }
