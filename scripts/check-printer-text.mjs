@@ -10,6 +10,7 @@
  */
 import fs from 'node:fs';
 import { encodePrinterText, printerTextWidth, PRINTER_TEXT_INIT } from '../src/lib/printer-text.js';
+import { buildReceiptBytes } from '../src/lib/escpos.js';
 
 const checks = []; const ck = (l, ok, d = '') => { checks.push(!!ok); console.log(`  ${ok ? '✓' : '✗ WRONG'}  ${l.padEnd(64)} ${d}`); };
 const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
@@ -35,6 +36,20 @@ ck('emoji are dropped, not printed as junk', String.fromCharCode(...encodePrinte
 ck('Rs prices are untouched', String.fromCharCode(...encodePrinterText('Rs 1,250.00')) === 'Rs 1,250.00');
 ck('ESC/POS commands written as strings pass through unchanged', hex(encodePrinterText('\x1B@\x1DV\x41\x00')) === '1b 40 1d 56 41 00');
 ck('job start: leave Chinese mode, select code page 437', hex(new Uint8Array(PRINTER_TEXT_INIT)) === '1c 2e 1b 74 00');
+
+// The real receipt from Tilbury's printer (C-266687, 8 Dec), rebuilt.
+const receipt = buildReceiptBytes(
+  { order_number: 'C-266687', order_type: 'collection', created_date: '2026-12-08T17:17:49Z', guest_name: 'Test', subtotal: 3.7, total: 3.7, payment_method: 'cash',
+    items: [{ name: 'Chicken Pieces', quantity: 1, price: 3.7, customizations: { 'Chicken Pieces:': '1 Piece', 'Add Fries?:': ['Fries'] } }] },
+  { name: 'Tilbury Chicken', address: '175 St. Chads Rd, Tilbury RM18 8NL', vat_number: 'GB123456789' },
+  { printer_width: '80mm', command_set: 'esc_pos', template: 'detailed' });
+const rh = hex(receipt);
+ck('REGRESSION GUARD: the Tilbury receipt has no UTF-8 £ (c2 a3)', !rh.includes('c2 a3'));
+ck('... and prints £3.70 as 9c 33 2e 37 30', rh.includes('9c 33 2e 37 30'));
+const rtext = String.fromCharCode(...receipt);
+ck('option names no longer print a double colon ("Chicken Pieces::")', !rtext.includes('::') && rtext.includes('+ Chicken Pieces: 1 Piece'));
+ck('the VAT number prints when set', rtext.includes('VAT No: GB123456789'));
+ck('the receipt starts by selecting code page 437', rh.startsWith('1b 40 1c 2e 1b 74 00'));
 
 const good = checks.filter(Boolean).length;
 console.log(`\n  ${good}/${checks.length} correct`);
