@@ -19,6 +19,12 @@ import DeliveryMilestoneNotifier from '@/components/tracking/DeliveryMilestoneNo
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import { formatMoney } from '@/lib/money';
+import { guestSession, getGuestOrder } from '@/lib/guestOrders';
+
+// Guests can't receive live updates (orders are closed to visitors without an
+// account), so their tracking page asks the server every minute instead.
+const GUEST_POLL_MS = 60 * 1000;
+const FINAL_STATUSES = ['delivered', 'collected', 'cancelled', 'refunded'];
 
 // Fix leaflet default marker icon issue
 delete L.Icon.Default.prototype._getIconUrl;
@@ -44,14 +50,21 @@ export default function TrackOrder() {
     const [showRatingDialog, setShowRatingDialog] = useState(false);
     const [order, setOrder] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
+    const [isGuestView, setIsGuestView] = useState(false);
 
     // Real-time subscription to order updates
     useEffect(() => {
         if (!orderId) return;
 
         const loadOrder = async () => {
-            const orders = await base44.entities.Order.filter({ id: orderId });
-            setOrder(orders[0]);
+            // Signed in: the account's own order. Otherwise a verified guest session.
+            const orders = await base44.entities.Order.filter({ id: orderId }).catch(() => []);
+            if (orders?.[0]) {
+                setOrder(orders[0]);
+            } else if (guestSession.get()) {
+                const o = await getGuestOrder(orderId).catch(() => null);
+                if (o) { setOrder(o); setIsGuestView(true); }
+            }
             setIsLoading(false);
         };
 
@@ -93,6 +106,20 @@ export default function TrackOrder() {
 
         return () => unsubscribe();
     }, [orderId]);
+
+    // Guest view: refresh through the server while the order is still moving.
+    useEffect(() => {
+        if (!isGuestView || !orderId || FINAL_STATUSES.includes(order?.status)) return;
+        const t = setInterval(async () => {
+            const o = await getGuestOrder(orderId).catch(() => null);
+            if (!o) return;
+            setOrder(prev => {
+                if (prev?.status && o.status !== prev.status) toast.success(`Order update: ${statusConfig[o.status]?.label || o.status}`);
+                return o;
+            });
+        }, GUEST_POLL_MS);
+        return () => clearInterval(t);
+    }, [isGuestView, orderId, order?.status]);
 
     const { data: restaurant } = useQuery({
         queryKey: ['restaurant-for-tracking', order?.restaurant_id],
