@@ -25,6 +25,7 @@ import POSNewDesignSetting from '@/components/pos/POSNewDesignSetting';
 import { readNewDesign, writeNewDesign, NEW_DESIGN_EVENT } from '@/lib/posDesignV2';
 import POSPrinterSettings from '@/components/pos/POSPrinterSettings.jsx';
 import POSKitchenStationSettings from '@/components/pos/POSKitchenStationSettings.jsx';
+import POSSetupNotices from '@/components/pos/POSSetupNotices.jsx';
 import POSSoundSettings from '@/components/pos/POSSoundSettings.jsx';
 import POSQuickSaleSettings from '@/components/pos/POSQuickSaleSettings.jsx';
 import POSPermissionSettings from '@/components/pos/POSPermissionSettings.jsx';
@@ -634,6 +635,9 @@ export default function POSDashboard() {
             {/* ── Content ── */}
             <main className={`flex-1 min-h-0 p-4 overflow-hidden ${newDesign ? 'bg-pos-ground' : t.bg}`}>
                 {activeTab === 'order-entry' && (
+                    <div className="h-full min-h-0 flex flex-col">
+                    <POSSetupNotices restaurant={restaurant} terminal={posNumber || 1} staffCount={staffList.length} onGo={setActiveTab} isDark={isDark} />
+                    <div className="flex-1 min-h-0">
                     <POSOrderEntry
                         restaurantId={restaurant.id} cart={cart} terminal={posNumber}
                         onAddItem={addToCart} onRemoveItem={removeFromCart}
@@ -649,6 +653,8 @@ export default function POSDashboard() {
                         onPendingTableUsed={() => setPendingTable(null)}
                      newDesign={newDesign}
                     />
+                    </div>
+                    </div>
                 )}
                 {activeTab === 'queue' && <POSOrderQueue restaurantId={restaurant.id} posTheme={posTheme} restaurant={restaurant} activeStaffMember={activeStaffMember} terminal={posNumber || 1} />}
                 {activeTab === 'tables' && <POSTablesView restaurantId={restaurant.id} posTheme={posTheme} restaurant={restaurant} onStartOrder={startTableOrder} />}
