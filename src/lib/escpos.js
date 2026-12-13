@@ -106,8 +106,13 @@ function formatCustomizations(item) {
             displayVal = String(val);
         }
         if (displayVal && displayVal !== 'null') {
-            const label = key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-            lines.push(`  + ${label}: ${displayVal}`);
+            // Menu option names often end in a colon ("Chicken Pieces:"), which
+            // printed as "Chicken Pieces::". A meal choice ("<group>_meal_Drink")
+            // is labelled by the choice; an unnamed group prints just the pick.
+            const meal = /^(.*)_meal_(.+)$/.exec(key);
+            const label = (meal ? meal[2] : key).replace(/_/g, ' ').replace(/\s*:+\s*$/, '').trim()
+                .replace(/\b\w/g, c => c.toUpperCase());
+            lines.push(label ? `  + ${label}: ${displayVal.trim()}` : `  + ${displayVal.trim()}`);
         }
     }
     return lines;
