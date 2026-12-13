@@ -1,5 +1,6 @@
 import AllergenNotice from '@/components/shared/AllergenNotice';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { withUsableOptions } from '@/lib/option-groups';
 import { X, Plus, Minus, ShoppingCart } from 'lucide-react';
 import { priceSelection, optionPrice } from '@/lib/item-pricing';
 import { useMoney } from '@/lib/MoneyContext';
@@ -95,7 +96,9 @@ function MealSubCustomizations({ opt, selectedUpgrade, customizations, setCustom
     );
 }
 
-export default function KioskItemModal({ item, onClose, onAdd, initialCustomizations, initialItemQuantities, initialQuantity, kioskConfig }) {
+export default function KioskItemModal({ item: itemProp, onClose, onAdd, initialCustomizations, initialItemQuantities, initialQuantity, kioskConfig }) {
+    // Option groups with nothing in them are not shown (src/lib/option-groups.js).
+    const item = useMemo(() => withUsableOptions(itemProp), [itemProp]);
     const { money } = useMoney();
     const [quantity, setQuantity] = useState(initialQuantity || 1);
     const [customizations, setCustomizations] = useState({});

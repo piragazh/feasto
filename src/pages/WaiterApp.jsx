@@ -8,6 +8,7 @@ import { PERMISSIONS, roleHasPermission } from '@/lib/posPermissions';
 import { applyPaletteToDocument, DEFAULT_PALETTE } from '@/lib/posThemes';
 import { MoneyProvider } from '@/lib/MoneyContext';
 import { formatMoney } from '@/lib/money';
+import { usableOptionGroups } from '@/lib/option-groups';
 
 /**
  * Waiter App — table-side ordering on a phone or iPad.
@@ -200,7 +201,7 @@ export default function WaiterApp() {
         //
         // (A future version can embed the same customization dialogs the POS
         // uses; until then this is an honest limit rather than a hidden bug.)
-        if (item.customization_options?.length > 0) {
+        if (usableOptionGroups(item.customization_options).length > 0) {
             toast.error(`${item.name} has options — ring this one in at the till`, { duration: 5000 });
             return;
         }
@@ -544,7 +545,7 @@ export default function WaiterApp() {
                 {visible.map(item => {
                     const price = item.pos_price != null ? item.pos_price : item.price;
                     const inCart = cart.find(c => c.menu_item_id === item.id);
-                    const needsOptions = item.customization_options?.length > 0;
+                    const needsOptions = usableOptionGroups(item.customization_options).length > 0;
                     return (
                         <button key={item.id} onClick={() => addItem(item)}
                             className={`w-full text-left p-3 rounded-2xl border flex items-center gap-3 ${

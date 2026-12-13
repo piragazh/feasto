@@ -23,6 +23,7 @@ import { sellsAt, inHours, nextOpening, restaurantTz } from '@/lib/item-availabi
 import { sanitizeBranding, brandTokens, ensureBrandFont } from '@/lib/branding';
 import { formatMoney, currencySymbol, currencyCode } from '@/lib/money';
 import { MoneyProvider, moneyPrefix } from '@/lib/MoneyContext';
+import { usableOptionGroups } from '@/lib/option-groups';
 
 // Lazy load heavy components
 const ImageGallery = lazy(() => import('@/components/restaurant/ImageGallery'));
@@ -443,7 +444,7 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
             return;
         }
         // If item has customizations, open modal; otherwise add directly
-        if (item.customization_options?.length > 0) {
+        if (usableOptionGroups(item.customization_options).length > 0) {
             setSelectedItem(item);
             setCustomizationModalOpen(true);
         } else {

@@ -1,5 +1,6 @@
 import AllergenNotice from '@/components/shared/AllergenNotice';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { withUsableOptions } from '@/lib/option-groups';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -16,7 +17,9 @@ const ALLERGEN_ICONS = {
     sesame: '🌱', sulphites: '🍷', lupin: '🌸', molluscs: '🐚'
 };
 
-export default function ItemCustomizationModal({ item, open, onClose, onAddToCart }) {
+export default function ItemCustomizationModal({ item: itemProp, open, onClose, onAddToCart }) {
+    // Option groups with nothing in them are not shown (src/lib/option-groups.js).
+    const item = useMemo(() => withUsableOptions(itemProp), [itemProp]);
     const { money } = useMoney();
     const [quantity, setQuantity] = useState(1);
     const [customizations, setCustomizations] = useState({});

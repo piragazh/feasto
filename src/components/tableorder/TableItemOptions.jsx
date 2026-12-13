@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { X, Check, Minus, Plus } from 'lucide-react';
 import { priceSelection, optionPrice, missingRequired, isOwnChoice } from '@/lib/item-pricing';
+import { usableOptionGroups } from '@/lib/option-groups';
 
 const clean = (s) => String(s || '').replace(/\s*:+\s*$/, '').trim();
 
@@ -14,7 +15,8 @@ const clean = (s) => String(s || '').replace(/\s*:+\s*$/, '').trim();
  * the kitchen ticket reads it like any kiosk order.
  */
 export default function TableItemOptions({ item, money, onAdd, onClose }) {
-    const groups = item?.customization_options || [];
+    // Option groups with nothing in them are not shown (src/lib/option-groups.js).
+    const groups = usableOptionGroups(item?.customization_options);
     const [picks, setPicks] = useState(() => {
         const p = {};
         // A meal upgrade starts on its first choice (usually "On its own");

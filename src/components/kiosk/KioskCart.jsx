@@ -3,6 +3,7 @@ import { ArrowLeft, Trash2, Plus, Minus, ShoppingCart, X, Pencil } from 'lucide-
 import KioskItemModal from './KioskItemModal';
 import { useMoney } from '@/lib/MoneyContext';
 import { menuThumb } from '@/lib/menuImages';
+import { usableOptionGroups } from '@/lib/option-groups';
 
 export default function KioskCart({
     cart, cartTotal, orderType, restaurant,
@@ -75,7 +76,7 @@ export default function KioskCart({
                                                 ))}
                                         </div>
                                     )}
-                                    {item.customization_options?.length > 0 && (
+                                    {usableOptionGroups(item.customization_options).length > 0 && (
                                         <button
                                             onClick={() => setEditingItem(item)}
                                             className="mt-2 flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 font-medium transition-colors"
