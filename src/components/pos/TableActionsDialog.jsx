@@ -254,6 +254,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
         ];
         const mergedNames = (table?.merged_with || []).map(id => tables.find(tbl => tbl.id === id)?.table_number).filter(Boolean).join(', ');
         return (
+            <>
             <Dialog open={open} onOpenChange={onClose}>
                 <DialogContent className="pos-sheet bg-pos-surface border-pos-line text-pos-text max-w-lg p-6 max-h-[90dvh] overflow-y-auto">
                     <DialogHeader>
@@ -330,6 +331,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
     }
 
     return (
+        <>
         <Dialog open={open} onOpenChange={onClose}>
             <DialogContent className="max-w-md">
                 <DialogHeader>
