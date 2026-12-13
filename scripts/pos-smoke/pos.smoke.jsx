@@ -7,7 +7,7 @@ import { problems, setCase, installConsole, mount, flush, crashed, buttonByText,
 vi.mock('@/api/base44Client', async () => { const m = await import('./mockbase44.js'); return { base44: m.base44, default: m.base44 }; });
 
 const results = [];
-const LOCKED = ['MenuItem', 'Coupon', 'StaffMember', 'StaffPayRate', 'Order', 'RestaurantTable', 'Customer', 'Promotion', 'MealDeal', 'DeliveryZone', 'NotificationTemplate', 'RestaurantMessage', 'SharedFile'];
+const LOCKED = ['MenuItem', 'Coupon', 'StaffMember', 'StaffPayRate', 'Order', 'RestaurantTable', 'Customer', 'Promotion', 'MealDeal', 'DeliveryZone', 'NotificationTemplate', 'RestaurantMessage', 'SharedFile', 'Screen', 'ScreenCommandLog', 'MediaFile', 'PromotionalContent', 'MediaWallContent', 'MediaWallPlaylist', 'LayoutTemplate', 'WidgetConfiguration', 'WidgetLayout'];
 const READ_LOCKED = ['StaffMember', 'StaffPayRate', 'Coupon', 'Customer'];
 const directHits = [];   // browser writes/reads that would be refused once the tables are locked
 const admin = { id: 'u1', email: 'owner@example.com', role: 'admin', full_name: 'Owner' };
@@ -300,6 +300,27 @@ describe('money tables: promotions, meal deals, delivery zones', () => {
     const mod = await import(`@/components/restaurant/${file}.jsx`);
     const r = mount(<mod.default restaurantId="r1" restaurant={makeRestaurant()} />, { restaurant: makeRestaurant() }); await flush(150, 3);
     note(`${label} screen mounts`, !crashed(r.container));
+  }, 20000);
+});
+
+describe('Screen Studio and the screen player', () => {
+  for (const file of ['StudioOverview', 'StudioPlaylists', 'StudioMediaLibrary', 'StudioWidgets', 'StudioTemplateGallery', 'ScreenControl', 'ScreenHealthMonitor', 'MediaWallManager']) it(file, async () => {
+    reset({ user: manager }); setCase(file);
+    fx.data.Screen = [{ id: 'sc1', restaurant_id: 'r1', screen_name: 'Main Screen', is_active: true }];
+    const mod = await import(`@/components/mediascreen/${file}.jsx`);
+    const r = mount(<mod.default restaurantId="r1" onNavigate={() => {}} />, { restaurant: makeRestaurant() }); await flush(150, 3);
+    note(`${file} mounts`, !crashed(r.container));
+  }, 20000);
+  it('URL-mode screen checks in through the server, not the Screen table', async () => {
+    reset({ user: null }); setCase('legacy screen');
+    fx.data.Screen = [{ id: 'sc1', restaurant_id: 'r1', screen_name: 'Main Screen', is_active: true }];
+    fx.fn.screenDevice = (a) => (a.action === 'legacy_heartbeat' ? { status: 'ok', heartbeat_interval: 300, server_time: new Date().toISOString() } : { status: 'ok' });
+    const mod = await import('@/components/mediascreen/ScreenDisplay.jsx');
+    const r = mount(<mod.default restaurantId="r1" screenName="Main Screen" />, { restaurant: makeRestaurant() }); await flush(200, 4);
+    const hb = fx.calls.filter(c => c[0] === 'invoke' && c[1] === 'screenDevice' && c[2]?.action === 'legacy_heartbeat');
+    note('player mounts', !crashed(r.container));
+    note('check-in goes to screenDevice legacy_heartbeat for this screen', hb.length >= 1 && hb[0][2].screen_id === 'sc1', `calls=${hb.length}`);
+    note('player never writes the Screen table', !fx.calls.some(c => ['update', 'create'].includes(c[0]) && c[1] === 'Screen'));
   }, 20000);
 });
 
