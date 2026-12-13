@@ -108,6 +108,7 @@ export default function MenuManagement({ restaurantId }) {
             toast.success('Menu item added');
             resetForm();
         },
+        onError: (err) => toast.error(err?.message || 'Could not save the menu item'),
     });
 
     const updateMutation = useMutation({
@@ -117,6 +118,7 @@ export default function MenuManagement({ restaurantId }) {
             toast.success('Menu item updated');
             resetForm();
         },
+        onError: (err) => toast.error(err?.message || 'Could not save the menu item'),
     });
 
     const deleteMutation = useMutation({
@@ -125,6 +127,7 @@ export default function MenuManagement({ restaurantId }) {
             queryClient.invalidateQueries(['menu-items']);
             toast.success('Menu item deleted');
         },
+        onError: (err) => toast.error(err?.message || 'Could not save the menu item'),
     });
 
     const addCategoryMutation = useMutation({
