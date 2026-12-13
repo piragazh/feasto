@@ -173,6 +173,13 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                 </div>
             )}
 
+            {/* Table bills still open on this day: not takings until paid. */}
+            {stats.openBills.length > 0 && (
+                <div role="status" className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-500">
+                    {stats.openBills.length} table bill{stats.openBills.length !== 1 ? 's' : ''} still unpaid ({money(stats.openBillsTotal)}) - not counted in sales below. Take payment on the Tables screen before closing the day.
+                </div>
+            )}
+
             {/* KPI Cards */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 {[
