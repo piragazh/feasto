@@ -212,6 +212,12 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
     const loyaltyRewardRef = useRef(null);
     const orderPlacedRef = useRef(false);
     const orderNumberRef = useRef(null); // this sale's P-023, shared by receipt and save
+    // This sale's idempotency key, made BEFORE the first attempt to save it.
+    // If the server saves the order but the reply is lost (timeout, 502/504),
+    // the till queues the sale offline - under this same key, so the later sync
+    // finds the order already saved instead of creating a second one. It used
+    // to get a brand-new key when queued, and the sale was counted twice.
+    const saleIdRef = useRef(null);
     useEffect(() => {
         if (skipOrderCreation || !restaurantId) return;
         const key = `${restaurantId}:${terminal ?? 1}`;
@@ -382,6 +388,8 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
             restaurant_id: restaurantId,
             restaurant_name: restaurantName || 'POS Order',
             ...(orderNumberRef.current ? { order_number: orderNumberRef.current } : {}),
+            // Same key online and offline - see saleIdRef.
+            ...(saleIdRef.current ? { offline_id: saleIdRef.current } : {}),
             items: cart.map(item => ({
                 menu_item_id: item.menu_item_id || item.id,
                 name: item.name,
@@ -576,6 +584,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
         // This sale's number, on the receipt AND the saved order.
         orderNumberRef.current = skipOrderCreation ? null
             : nextTillNumber({ restaurantId, terminal, timeZone: getRestaurantTimeZone(restaurant) });
+        saleIdRef.current = newSaleId();
 
         // Same shape that createOrder builds
         const orderDataForPrint = {
