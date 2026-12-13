@@ -16,6 +16,9 @@ import POSPayment from './POSPayment';
 import { useMoney } from '@/lib/MoneyContext';
 import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue, SEATING_RESET, minutesSeated, seatedTone, formatSeated, floorSummary } from '@/lib/pos-table-logic';
 import SeatTableDialog from './SeatTableDialog';
+import { usePosStaff } from '@/lib/PosStaffContext';
+import usePermissionGate from '@/lib/usePermissionGate';
+import { PERMISSIONS } from '@/lib/posPermissions';
 
 const TABLE_W = 90;
 const TABLE_H = 90;
@@ -111,6 +114,13 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     });
 
     const [movingOrder, setMovingOrder] = useState(null);   // order being moved to another table
+    // Edit, move, void and take payment from a table check the signed-in
+    // staff member's role (manager override when it lacks the permission) -
+    // the same as the order queue. They were unguarded here, so a void from
+    // the table screen by a role without order.void hit the server's refusal
+    // with no way to ask a manager.
+    const { activeStaffMember, restaurant: staffRestaurant } = usePosStaff();
+    const { guard, overrideDialog } = usePermissionGate({ restaurant: restaurant || staffRestaurant, activeStaffMember });
     const [editingOrder, setEditingOrder] = useState(null);  // order being edited on the table
     const [voidingOrder, setVoidingOrder] = useState(null);  // order being voided from the table
     const [moving, setMoving] = useState(false);
@@ -404,28 +414,28 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                 double void. */}
                             {v2 ? (
                                 <div className="grid grid-cols-3 gap-2">
-                                    <PosButton variant="secondary" size="lg" icon={Edit2} onClick={() => setEditingOrder(order)}>Edit items</PosButton>
-                                    <PosButton variant="secondary" size="lg" icon={ArrowRightLeft} onClick={() => setMovingOrder(order)}>Move table</PosButton>
-                                    <PosButton variant="secondary" size="lg" icon={Ban} onClick={() => setVoidingOrder(order)} className="pos-tone-text-danger hover:!bg-red-600/10">Void</PosButton>
+                                    <PosButton variant="secondary" size="lg" icon={Edit2} onClick={() => guard(PERMISSIONS.ORDER_EDIT, () => setEditingOrder(order), { label: 'edit an order', orderId: order.id, amount: order.total })}>Edit items</PosButton>
+                                    <PosButton variant="secondary" size="lg" icon={ArrowRightLeft} onClick={() => guard(PERMISSIONS.TABLE_MOVE, () => setMovingOrder(order), { label: 'move an order to another table', orderId: order.id })}>Move table</PosButton>
+                                    <PosButton variant="secondary" size="lg" icon={Ban} onClick={() => guard(PERMISSIONS.ORDER_VOID, (ovr) => setVoidingOrder({ ...order, __override: ovr }), { label: 'void an order', orderId: order.id, amount: order.total })} className="pos-tone-text-danger hover:!bg-red-600/10">Void</PosButton>
                                 </div>
                             ) : (
                             <div className="grid grid-cols-3 gap-2">
                                 <Button
-                                    onClick={() => setEditingOrder(order)}
+                                    onClick={() => guard(PERMISSIONS.ORDER_EDIT, () => setEditingOrder(order), { label: 'edit an order', orderId: order.id, amount: order.total })}
                                     variant="outline"
                                     className={`h-11 text-xs ${t.backBtn}`}
                                 >
                                     Edit items
                                 </Button>
                                 <Button
-                                    onClick={() => setMovingOrder(order)}
+                                    onClick={() => guard(PERMISSIONS.TABLE_MOVE, () => setMovingOrder(order), { label: 'move an order to another table', orderId: order.id })}
                                     variant="outline"
                                     className={`h-11 text-xs ${t.backBtn}`}
                                 >
                                     Move table
                                 </Button>
                                 <Button
-                                    onClick={() => setVoidingOrder(order)}
+                                    onClick={() => guard(PERMISSIONS.ORDER_VOID, (ovr) => setVoidingOrder({ ...order, __override: ovr }), { label: 'void an order', orderId: order.id, amount: order.total })}
                                     variant="outline"
                                     className="h-11 text-xs text-red-400 border-red-500/40 hover:bg-red-500/10"
                                 >
@@ -451,12 +461,12 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                             <Button onClick={handlePaymentComplete} className="h-14 px-8 text-base font-bold bg-accent-500 hover:bg-accent-600 text-white rounded-xl">Close Table</Button>
                         )
                     ) : v2 ? (
-                        <PosButton variant="primary" size="hero" icon={CreditCard} onClick={() => setShowPayment(true)} disabled={ordersForTable.length === 0}>
+                        <PosButton variant="primary" size="hero" icon={CreditCard} onClick={() => guard(PERMISSIONS.PAYMENT_TAKE, () => setShowPayment(true), { label: 'take payment' })} disabled={ordersForTable.length === 0}>
                             Take payment
                         </PosButton>
                     ) : (
                     <Button
-                        onClick={() => setShowPayment(true)}
+                        onClick={() => guard(PERMISSIONS.PAYMENT_TAKE, () => setShowPayment(true), { label: 'take payment' })}
                         disabled={ordersForTable.length === 0}
                         className="h-14 px-8 text-base font-bold bg-accent-500 hover:bg-accent-600 text-white rounded-xl"
                     >
@@ -480,6 +490,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                         order={voidingOrder}
                         open={!!voidingOrder}
                         onClose={() => setVoidingOrder(null)}
+                        overrideToken={voidingOrder?.__override}
                         onUpdate={async () => {
                             setVoidingOrder(null);
                             await refetchTableOrders();
@@ -499,6 +510,8 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                         isDark={isDark}
                     />
                 )}
+
+                {overrideDialog}
 
                 {/* Destination picker for a mis-keyed table */}
                 {movingOrder && (
