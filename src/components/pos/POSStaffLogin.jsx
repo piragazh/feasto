@@ -458,18 +458,13 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
                         )}
                     </div>
 
-                    {!selected.pin ? (
-                        /* No PIN set — just confirm */
-                        <div className="text-center space-y-3 w-full">
-                            <p className={`${t.sub} text-sm`}>No PIN set — tap to continue</p>
-                            <button onClick={() => onLogin(selected)}
-                                className="w-full h-12 bg-accent-500 hover:bg-accent-600 text-white font-bold rounded-xl transition-all active:scale-95">
-                                Log In
-                            </button>
-                        </div>
-                    ) : (
-                        <PinPad pin={pin} onDigit={handleDigit} onBackspace={handleBackspace} onSubmit={() => verifyPin()} isDark={isDark} />
-                    )}
+                    {/* Always the PIN pad. Staff with no PIN at all were already let
+                        in by the server when their name was tapped (handleSelect);
+                        anyone who reaches this screen needs one. The old "No PIN
+                        set - tap to continue" button trusted the record's legacy
+                        plaintext field, which is empty for everyone after the PIN
+                        migration - one tap logged in as anyone. */}
+                    <PinPad pin={pin} onDigit={handleDigit} onBackspace={handleBackspace} onSubmit={() => verifyPin()} isDark={isDark} />
 
                     {error && (
                         <p className="text-red-400 text-xs text-center font-medium">{error}</p>
