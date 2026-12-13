@@ -15,6 +15,7 @@ import moment from 'moment';
 import { revenueByTender } from '@/lib/pos-money-logic';
 import { useMoney } from '@/lib/MoneyContext';
 import { hourlySales } from '@/lib/pos-report-logic';
+import { isUnpaid } from '@/lib/pos-table-logic';
 import { getRestaurantTimeZone } from '@/lib/region';
 
 const COLORS = ['#f97316', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899'];
@@ -106,6 +107,8 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
     const filteredOrders = useMemo(() => {
         return orders.filter(order => {
             if (!REVENUE_STATUSES.includes(order.status)) return false;
+            // An unpaid table bill is not takings yet (same rule as End of day).
+            if (order.order_type === 'dine_in' && isUnpaid(order)) return false;
             const d = moment(order.created_date);
             return d.isBetween(effectiveStart, effectiveEnd, null, '[]');
         });
