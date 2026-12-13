@@ -30,20 +30,38 @@
  *   list_staff      { restaurant_id, active_only? }
  *   my_staff        { }                       - the caller's own staff records (by email)
  *   list_pay_rates  { restaurant_id }
+ *   list_coupons    { restaurant_id, include_global? }  - a restaurant's coupons (and platform ones)
+ *   find_customers  { restaurant_id, phone?, limit? }   - the till's phone-order customer lookup
+ *   lookup_coupon   { code } or { ids: [] }             - PUBLIC (guest checkout, screens): only the
+ *                   coupons asked for, by exact code or id, never a list
  *   write           { entity, op, id?, data?, items? }
- *                   entity: MenuItem | Coupon | StaffMember | StaffPayRate
+ *                   entity: MenuItem | Coupon | StaffMember | StaffPayRate | Order | RestaurantTable | Customer
  *                   op:     create | update | delete | bulkCreate (MenuItem only)
+ *                   Order: update only (orders are created by the order functions)
+ *
+ * Stage 3 (orders, tables, customers, coupon reads): every browser write to an
+ * order, a table or a customer comes here too, so those tables can refuse
+ * direct writes from anyone but an admin.
  */
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 
 const PBKDF2_ITERATIONS = 100000;   // must match posVerifyStaffPin
 
 const OPS = {
-    MenuItem:     ['create', 'update', 'delete', 'bulkCreate'],
-    Coupon:       ['create', 'update', 'delete'],
-    StaffMember:  ['create', 'update', 'delete'],
-    StaffPayRate: ['create', 'update', 'delete'],
+    MenuItem:        ['create', 'update', 'delete', 'bulkCreate'],
+    Coupon:          ['create', 'update', 'delete'],
+    StaffMember:     ['create', 'update', 'delete'],
+    StaffPayRate:    ['create', 'update', 'delete'],
+    Order:           ['update'],
+    RestaurantTable: ['create', 'update', 'delete'],
+    Customer:        ['create', 'update'],
 };
+// What a public coupon lookup may return: enough for the checkout's own checks
+// and a screen's coupon advert, nothing about who used it.
+const PUBLIC_COUPON_FIELDS = ['id', 'code', 'description', 'restaurant_id', 'discount_type', 'discount_value',
+    'free_item_name', 'minimum_order', 'max_discount', 'valid_from', 'valid_until', 'expires_at', 'usage_limit',
+    'usage_count', 'per_customer_limit', 'stackable', 'is_active', 'loyalty_owner'];
+const pick = (o, keys) => Object.fromEntries(keys.filter(k => o && k in o).map(k => [k, o[k]]));
 // Never taken from the browser.
 const SYSTEM_FIELDS = ['id', 'created_date', 'updated_date', 'created_by', 'created_by_id', 'is_sample'];
 const STAFF_SECRET_FIELDS = ['pin', 'pin_hash', 'pin_salt', 'pin_failed_attempts', 'pin_locked_until', 'has_pin'];
@@ -101,12 +119,31 @@ Deno.serve(async (req) => {
     if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 });
     try {
         const base44 = createClientFromRequest(req);
-        const user = await base44.auth.me().catch(() => null);
-        if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
-
         const body = await req.json().catch(() => ({}));
         const { action } = body || {};
         const db = base44.asServiceRole.entities;
+
+        // Wake the function (the till calls this when it opens) - nothing else.
+        if (body?.warmup) return Response.json({ ok: true });
+
+        // ── public: one coupon by its exact code, or the coupons a screen shows ──
+        // Guests check out without signing in, so this needs no account. It only
+        // ever answers for codes or ids the caller already has - the Coupon table
+        // itself is closed to browsers, so nobody can list every code.
+        if (action === 'lookup_coupon') {
+            if (typeof body.code === 'string' && body.code.trim()) {
+                const code = body.code.trim().toUpperCase().slice(0, 64);
+                const rows = await db.Coupon.filter({ code });
+                return Response.json({ coupons: (rows || []).slice(0, 5).map(c => pick(c, PUBLIC_COUPON_FIELDS)) });
+            }
+            const ids = Array.isArray(body.ids) ? body.ids.filter(x => typeof x === 'string').slice(0, 20) : [];
+            if (!ids.length) return Response.json({ coupons: [] });
+            const found = await Promise.all(ids.map(id => db.Coupon.filter({ id }).then(r => r?.[0]).catch(() => null)));
+            return Response.json({ coupons: found.filter(Boolean).map(c => pick(c, PUBLIC_COUPON_FIELDS)) });
+        }
+
+        const user = await base44.auth.me().catch(() => null);
+        if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
 
         // Restaurants this caller may change. null = all (admin).
         let scope = null;
@@ -137,6 +174,24 @@ Deno.serve(async (req) => {
             const { restaurant_id } = body;
             if (!may(restaurant_id)) return deny();
             return Response.json({ rates: (await db.StaffPayRate.filter({ restaurant_id })) || [] });
+        }
+
+        if (action === 'list_coupons') {
+            const { restaurant_id, include_global } = body;
+            if (!may(restaurant_id)) return deny();
+            const own = (await db.Coupon.filter({ restaurant_id })) || [];
+            const global = include_global ? ((await db.Coupon.filter({ restaurant_id: null })) || []) : [];
+            return Response.json({ coupons: [...own, ...global] });
+        }
+
+        if (action === 'find_customers') {
+            const { restaurant_id, phone } = body;
+            if (!may(restaurant_id)) return deny();
+            const limit = Math.min(Math.max(Number(body.limit) || 500, 1), 500);
+            const q = { restaurant_id };
+            if (typeof phone === 'string' && phone.trim()) q.phone_number = phone.trim();
+            const rows = await db.Customer.filter(q, '-created_date', limit);
+            return Response.json({ customers: rows || [] });
         }
 
         // ── writes ───────────────────────────────────────────────────────────
