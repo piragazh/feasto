@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sparkles, TrendingUp, DollarSign, Users, Loader2, CheckCircle } from 'lucide-react';
 import { toast } from 'sonner';
+import { updateRecord } from '@/lib/restaurantData';
 
 export default function AIMenuInsights({ restaurantId }) {
     const [insights, setInsights] = useState(null);
@@ -28,7 +29,7 @@ export default function AIMenuInsights({ restaurantId }) {
 
     const updatePriceMutation = useMutation({
         mutationFn: ({ itemId, newPrice }) => 
-            base44.entities.MenuItem.update(itemId, { price: newPrice }),
+            updateRecord('MenuItem', itemId, { price: newPrice }),
         onSuccess: () => {
             queryClient.invalidateQueries(['menu-items']);
             toast.success('Price updated successfully');

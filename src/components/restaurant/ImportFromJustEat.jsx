@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Loader2, Upload, ExternalLink, CheckCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { useMoney } from '@/lib/MoneyContext';
+import { bulkCreateRecords } from '@/lib/restaurantData';
 
 export default function ImportFromJustEat({ restaurantId }) {
     const { money } = useMoney();
@@ -82,7 +83,7 @@ Return JSON array with enhanced items.`,
                 is_popular: item.is_popular || false
             }));
             
-            await base44.entities.MenuItem.bulkCreate(menuItems);
+            await bulkCreateRecords('MenuItem', menuItems);
         },
         onSuccess: () => {
             queryClient.invalidateQueries(['menu-items']);

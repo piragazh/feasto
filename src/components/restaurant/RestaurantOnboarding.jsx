@@ -12,6 +12,7 @@ import { Progress } from "@/components/ui/progress";
 import { CheckCircle, ArrowRight, ArrowLeft, Sparkles, Store, UtensilsCrossed, MapPin, LayoutDashboard } from 'lucide-react';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
+import { bulkCreateRecords } from '@/lib/restaurantData';
 
 const STEPS = [
     { id: 'welcome', title: 'Welcome', icon: Sparkles },
@@ -44,7 +45,7 @@ export default function RestaurantOnboarding({ restaurant, onComplete }) {
     });
 
     const createMenuItemsMutation = useMutation({
-        mutationFn: (items) => base44.entities.MenuItem.bulkCreate(
+        mutationFn: (items) => bulkCreateRecords('MenuItem', 
             items.map(item => ({ ...item, restaurant_id: restaurant.id, is_available: true }))
         ),
         onSuccess: () => queryClient.invalidateQueries(['menu-items']),

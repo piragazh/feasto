@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 import CampaignComposer from '@/components/crm/CampaignComposer';
 import ClearExpiredCouponsButton from '@/components/coupons/ClearExpiredCouponsButton';
 import { useMoney } from '@/lib/MoneyContext';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 const DISCOUNT_TYPES = [
     { value: 'percentage', label: '% Off', icon: Percent, color: 'text-blue-600', bgColor: 'bg-blue-50' },
@@ -80,7 +81,7 @@ export default function CouponsManagement({ restaurantId, restaurantName }) {
 
     const createMutation = useMutation({
         mutationFn: async (data) => {
-            const coupon = await base44.entities.Coupon.create({ ...data, restaurant_id: restaurantId });
+            const coupon = await createRecord('Coupon', { ...data, restaurant_id: restaurantId });
             logAudit('COUPON_CREATED', coupon.id, null, data);
             return coupon;
         },
@@ -91,7 +92,7 @@ export default function CouponsManagement({ restaurantId, restaurantName }) {
     const updateMutation = useMutation({
         mutationFn: async ({ id, data }) => {
             const before = coupons.find(c => c.id === id);
-            const coupon = await base44.entities.Coupon.update(id, data);
+            const coupon = await updateRecord('Coupon', id, data);
             logAudit('COUPON_UPDATED', id, before, data);
             return coupon;
         },
@@ -101,7 +102,7 @@ export default function CouponsManagement({ restaurantId, restaurantName }) {
 
     const deleteMutation = useMutation({
         mutationFn: async (coupon) => {
-            await base44.entities.Coupon.delete(coupon.id);
+            await deleteRecord('Coupon', coupon.id);
             logAudit('COUPON_DELETED', coupon.id, coupon, null);
         },
         onSuccess: () => { queryClient.invalidateQueries(['restaurant-coupons']); toast.success('Coupon deleted'); },

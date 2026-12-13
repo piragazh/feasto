@@ -36,6 +36,7 @@ import {
     Clock
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 const ROLE_CONFIG = {
     manager: {
@@ -78,7 +79,7 @@ export default function StaffManagement({ restaurantId }) {
     const createMutation = useMutation({
         mutationFn: async (data) => {
             // Create staff record
-            const staff = await base44.entities.StaffMember.create({
+            const staff = await createRecord('StaffMember', {
                 ...data,
                 restaurant_id: restaurantId,
                 invite_sent: false,
@@ -130,7 +131,7 @@ export default function StaffManagement({ restaurantId }) {
 
     const toggleActiveMutation = useMutation({
         mutationFn: async ({ id, is_active, member }) => {
-            await base44.entities.StaffMember.update(id, { is_active });
+            await updateRecord('StaffMember', id, { is_active });
             logAudit('STAFF_DEACTIVATED', id, { is_active: !is_active, email: member?.email, role: member?.role }, { is_active });
         },
         onSuccess: () => queryClient.invalidateQueries(['staff-members', restaurantId]),
@@ -138,7 +139,7 @@ export default function StaffManagement({ restaurantId }) {
 
     const deleteMutation = useMutation({
         mutationFn: async (member) => {
-            await base44.entities.StaffMember.delete(member.id);
+            await deleteRecord('StaffMember', member.id);
             logAudit('STAFF_REMOVED', member.id, { email: member.email, role: member.role, full_name: member.full_name }, null);
         },
         onSuccess: () => {

@@ -7,6 +7,7 @@ import { labourSummary, workedMinutes, entryPay, rateInForce, isForgottenClockOu
 import { sumRevenue } from '@/lib/pos-money-logic';
 import { roleHasPermission, PERMISSIONS } from '@/lib/posPermissions';
 import { useMoney } from '@/lib/MoneyContext';
+import { createRecord } from '@/lib/restaurantData';
 
 /**
  * Labour report: hours, cost and labour as a percentage of sales.
@@ -109,7 +110,7 @@ export default function POSLabourReport({ restaurantId, restaurant, activeStaffM
         const rate = Number(rateInput);
         if (!Number.isFinite(rate) || rate < 0 || rate > 500) { toast.error('Enter a valid hourly rate'); return; }
         try {
-            await base44.entities.StaffPayRate.create({
+            await createRecord('StaffPayRate', {
                 restaurant_id: restaurantId, staff_id: staffId,
                 hourly_rate: Math.round(rate * 100) / 100,
                 effective_from: rateFrom,

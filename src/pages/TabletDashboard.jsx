@@ -21,6 +21,7 @@ import RejectOrderDialog from '@/components/restaurant/RejectOrderDialog';
 import OrderSummary from '@/components/tablet/OrderSummary';
 import { MoneyProvider, useMoney } from '@/lib/MoneyContext';
 import { cashSettledOnCompletion } from '@/lib/kds-board';
+import { updateRecord } from '@/lib/restaurantData';
 
 // ─── Login Screen ────────────────────────────────────────────────────────────
 function LoginScreen({ onLogin }) {
@@ -415,7 +416,7 @@ function MenuSection({ restaurantId }) {
     });
 
     const toggleMutation = useMutation({
-        mutationFn: ({ id, is_available }) => base44.entities.MenuItem.update(id, { is_available }),
+        mutationFn: ({ id, is_available }) => updateRecord('MenuItem', id, { is_available }),
         onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tablet-menu', restaurantId] }),
         onError: () => toast.error('Failed to update item'),
     });

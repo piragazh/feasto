@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 const ROLES = [
     { value: 'waiter',        label: 'Waiter',        color: 'bg-blue-500/10 text-blue-400 border-blue-500/30' },
@@ -64,10 +65,10 @@ function StaffFormDialog({ open, onClose, staff, restaurantId, onSaved, isDark }
         setSaving(true);
         try {
             if (staff?.id) {
-                await base44.entities.StaffMember.update(staff.id, form);
+                await updateRecord('StaffMember', staff.id, form);
                 toast.success('Staff member updated');
             } else {
-                await base44.entities.StaffMember.create({ ...form, restaurant_id: restaurantId });
+                await createRecord('StaffMember', { ...form, restaurant_id: restaurantId });
                 toast.success('Staff member added');
             }
             qc.invalidateQueries({ queryKey: ['pos-staff', restaurantId] });
@@ -237,7 +238,7 @@ export default function POSStaffManager({ restaurantId, posTheme = 'dark', curre
     });
 
     const toggleActive = async (staff) => {
-        await base44.entities.StaffMember.update(staff.id, { is_active: !staff.is_active });
+        await updateRecord('StaffMember', staff.id, { is_active: !staff.is_active });
         qc.invalidateQueries({ queryKey: ['pos-staff', restaurantId] });
         toast.success(staff.is_active ? 'Staff member deactivated' : 'Staff member activated');
     };
@@ -254,7 +255,7 @@ export default function POSStaffManager({ restaurantId, posTheme = 'dark', curre
         setPendingDelete(null);
         if (!staff) return;
         try {
-            await base44.entities.StaffMember.delete(staff.id);
+            await deleteRecord('StaffMember', staff.id);
             qc.invalidateQueries({ queryKey: ['pos-staff', restaurantId] });
             if (selectedStaff?.id === staff.id) setSelectedStaff(null);
             toast.success('Staff member removed');

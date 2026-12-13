@@ -22,6 +22,7 @@ import AIMenuPerformanceAnalytics from './AIMenuPerformanceAnalytics';
 import MenuItemsGrid from './MenuItemsGrid';
 import CategoryDialog from './CategoryDialog';
 import { useMoney } from '@/lib/MoneyContext';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 export default function MenuManagement({ restaurantId }) {
     const { prefix, symbol } = useMoney();
@@ -101,7 +102,7 @@ export default function MenuManagement({ restaurantId }) {
     });
 
     const createMutation = useMutation({
-        mutationFn: (data) => base44.entities.MenuItem.create({ ...data, restaurant_id: restaurantId }),
+        mutationFn: (data) => createRecord('MenuItem', { ...data, restaurant_id: restaurantId }),
         onSuccess: () => {
             queryClient.invalidateQueries(['menu-items']);
             toast.success('Menu item added');
@@ -110,7 +111,7 @@ export default function MenuManagement({ restaurantId }) {
     });
 
     const updateMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.MenuItem.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('MenuItem', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries(['menu-items']);
             toast.success('Menu item updated');
@@ -119,7 +120,7 @@ export default function MenuManagement({ restaurantId }) {
     });
 
     const deleteMutation = useMutation({
-        mutationFn: (id) => base44.entities.MenuItem.delete(id),
+        mutationFn: (id) => deleteRecord('MenuItem', id),
         onSuccess: () => {
             queryClient.invalidateQueries(['menu-items']);
             toast.success('Menu item deleted');
@@ -163,7 +164,7 @@ export default function MenuManagement({ restaurantId }) {
         onSuccess: async (_, { oldName, newName }) => {
             const itemsToUpdate = menuItems.filter(item => item.category === oldName);
             for (const item of itemsToUpdate) {
-                await base44.entities.MenuItem.update(item.id, { category: newName });
+                await updateRecord('MenuItem', item.id, { category: newName });
             }
             queryClient.invalidateQueries(['restaurant']);
             queryClient.invalidateQueries(['menu-items']);
@@ -272,7 +273,7 @@ export default function MenuManagement({ restaurantId }) {
     const bulkDeleteMutation = useMutation({
         mutationFn: async (itemIds) => {
             for (const id of itemIds) {
-                await base44.entities.MenuItem.delete(id);
+                await deleteRecord('MenuItem', id);
             }
         },
         onSuccess: () => {
