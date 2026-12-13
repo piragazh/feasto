@@ -26,6 +26,7 @@ import { PullToRefresh } from '@/components/ui/pull-to-refresh';
 import { useSEO } from '@/lib/useSEO';
 import { moneyPrefix } from '@/lib/MoneyContext';
 import { useRestaurantCountries } from '@/lib/useRestaurantCountries';
+import { guestSession, requestGuestCode, verifyGuestCode, listGuestOrders } from '@/lib/guestOrders';
 
 const statusConfig = {
     pending: { label: 'Order Placed', icon: Clock, color: 'bg-yellow-100 text-yellow-700' },
@@ -51,9 +52,46 @@ export default function Orders() {
      const [refundingOrder, setRefundingOrder] = useState(null);
      const [messagingOrder, setMessagingOrder] = useState(null);
 
-     // Guest phone lookup
-     const [guestPhoneLookup, setGuestPhoneLookup] = useState('');
-     const [guestOrdersMode, setGuestOrdersMode] = useState(false);
+     // Guests: a code texted to their phone opens a guest session on this browser
+     const [guestPhone, setGuestPhone] = useState(() => { try { return sessionStorage.getItem('guest_order_phone') || ''; } catch { return ''; } });
+     const [guestCode, setGuestCode] = useState('');
+     const [codeSent, setCodeSent] = useState(false);
+     const [guestBusy, setGuestBusy] = useState(false);
+     const [guestActive, setGuestActive] = useState(() => !!guestSession.get());
+
+     const sendGuestCode = async () => {
+         if (!guestPhone.trim()) { toast.error('Please enter your mobile number'); return; }
+         setGuestBusy(true);
+         try {
+             await requestGuestCode(guestPhone.trim());
+             setCodeSent(true);
+             toast.success('If this number has orders, we have texted it a code.');
+         } catch (e) {
+             toast.error(e.message);
+         } finally {
+             setGuestBusy(false);
+         }
+     };
+     const verifyCode = async () => {
+         if (!/^\d{6}$/.test(guestCode.trim())) { toast.error('Enter the 6-digit code from the text'); return; }
+         setGuestBusy(true);
+         try {
+             const found = await verifyGuestCode(guestPhone.trim(), guestCode.trim());
+             queryClient.setQueryData(['orders', null, true], found);
+             setGuestActive(true);
+             setGuestCode('');
+         } catch (e) {
+             toast.error(e.message);
+         } finally {
+             setGuestBusy(false);
+         }
+     };
+     const endGuestSession = () => {
+         guestSession.clear();
+         setGuestActive(false);
+         setCodeSent(false);
+         clearFilters();
+     };
 
      // Filters and sorting
      const [statusFilter, setStatusFilter] = useState('all');
@@ -64,73 +102,42 @@ export default function Orders() {
      const [showFilters, setShowFilters] = useState(false);
     
     const { data: orders = [], isLoading, refetch, error } = useQuery({
-        queryKey: ['orders', guestOrdersMode, guestPhoneLookup],
-        enabled: !isLoadingAuth && (user !== undefined || guestOrdersMode),
+        queryKey: ['orders', user?.email || null, guestActive],
+        enabled: !isLoadingAuth && (!!user || guestActive),
         queryFn: async () => {
             try {
-                // Guest lookup mode (unauthenticated user entering phone)
-                if (guestOrdersMode && guestPhoneLookup) {
-                    const results = await base44.entities.Order.filter({ customer_phone: guestPhoneLookup }, '-created_date');
+                const dedupe = (list) => {
                     const seen = new Set();
-                    return results
+                    return list
                         .filter(o => {
                             if (!o?.id || !o?.restaurant_name || seen.has(o.id)) return false;
                             seen.add(o.id);
                             return true;
                         })
                         .sort((a, b) => new Date(b.created_date || 0) - new Date(a.created_date || 0));
-                }
+                };
 
-                // Use context user instead of querying again - avoid race conditions
+                // Signed in: the account's own orders (the order access rule only returns those).
+                // 1. customer_email - set on every order by the order functions
+                // 2. created_by - legacy orders created directly by this user
                 if (user) {
-                    const phone = user.phone || sessionStorage.getItem('guest_order_phone') || null;
-
-                    // Fetch by all known identifiers in parallel:
-                    // 1. created_by — legacy orders created directly by this user
-                    // 2. customer_email — new field set by verifyAndCreateOrder
-                    // 3. customer_phone — covers orders where phone is the only link
-                    const queries = [
-                        base44.entities.Order.filter({ created_by: user.email }, '-created_date'),
+                    const results = await Promise.all([
                         base44.entities.Order.filter({ customer_email: user.email }, '-created_date'),
-                        phone ? base44.entities.Order.filter({ customer_phone: phone }, '-created_date') : Promise.resolve([])
-                    ];
-
-                    const results = await Promise.all(queries);
-                    const merged = results.flat();
-                    const seen = new Set();
-                    return merged
-                        .filter(o => {
-                            if (!o?.id || !o?.restaurant_name || seen.has(o.id)) return false;
-                            seen.add(o.id);
-                            return true;
-                        })
-                        .sort((a, b) => new Date(b.created_date || 0) - new Date(a.created_date || 0));
+                        base44.entities.Order.filter({ created_by: user.email }, '-created_date'),
+                    ]);
+                    return dedupe(results.flat());
                 }
 
-                // Guest: look up by phone saved in sessionStorage after checkout
-                const guestPhone = sessionStorage.getItem('guest_order_phone');
-                const guestEmail = sessionStorage.getItem('guest_order_email');
-
-                if (!guestPhone && !guestEmail) {
-                    // No guest context and not in lookup mode — return empty
-                    return [];
+                // Guest with a verified number: through the server.
+                if (guestActive) {
+                    try {
+                        return dedupe(await listGuestOrders());
+                    } catch (e) {
+                        if (e.expired) { setGuestActive(false); return []; }
+                        throw e;
+                    }
                 }
-
-                const queries = [];
-                if (guestPhone) queries.push(base44.entities.Order.filter({ customer_phone: guestPhone }, '-created_date'));
-                if (guestEmail) queries.push(base44.entities.Order.filter({ customer_email: guestEmail }, '-created_date'));
-
-                const results = await Promise.all(queries);
-                const merged = results.flat();
-                const seen = new Set();
-                return merged
-                    .filter(o => {
-                        if (!o?.id || !o?.restaurant_name || seen.has(o.id)) return false;
-                        seen.add(o.id);
-                        return true;
-                    })
-                    .sort((a, b) => new Date(b.created_date || 0) - new Date(a.created_date || 0));
-
+                return [];
             } catch (e) {
                 console.error('Error fetching orders:', e);
                 return [];
@@ -142,7 +149,8 @@ export default function Orders() {
             const hasActive = Array.isArray(data) && data.some(o => 
                 ['pending', 'confirmed', 'preparing', 'out_for_delivery', 'ready_for_collection'].includes(o.status)
             );
-            return hasActive ? 60000 : false; // Refetch every 60s if active, otherwise don't
+            // Every 60s while an order is active (guests every 2 minutes: each is a server call)
+            return hasActive ? (user ? 60000 : 120000) : false;
         },
     });
 
@@ -320,7 +328,7 @@ export default function Orders() {
         );
     }
 
-    if (!user && !guestOrdersMode && !sessionStorage.getItem('guest_order_phone')) {
+    if (!user && !guestActive) {
         return (
             <PullToRefresh onRefresh={() => refetch()}>
             <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
@@ -365,33 +373,55 @@ export default function Orders() {
                             </div>
                         </div>
 
-                        {/* Guest Phone Lookup */}
+                        {/* Guest: verify the phone with a texted code */}
                         <Card>
                             <CardContent className="pt-6">
-                                <h3 className="text-lg font-semibold text-gray-900 mb-4">Lookup Orders by Phone</h3>
-                                <p className="text-sm text-gray-500 mb-4">Enter the phone number used for your order</p>
-                                <div className="flex gap-2">
-                                    <Input
-                                        type="tel"
-                                        placeholder="e.g., +447123456789 or 07123456789"
-                                        value={guestPhoneLookup}
-                                        onChange={(e) => setGuestPhoneLookup(e.target.value)}
-                                        className="flex-1"
-                                    />
-                                    <Button
-                                        onClick={() => {
-                                            if (!guestPhoneLookup.trim()) {
-                                                toast.error('Please enter a phone number');
-                                                return;
-                                            }
-                                            setGuestOrdersMode(true);
-                                        }}
-                                        className="bg-orange-500 hover:bg-orange-600"
-                                    >
-                                        Find Orders
-                                    </Button>
-                                </div>
-                                <p className="text-xs text-gray-400 mt-3">We'll show all orders associated with this phone number</p>
+                                <h3 className="text-lg font-semibold text-gray-900 mb-1">Ordered as a guest?</h3>
+                                <p className="text-sm text-gray-500 mb-4">
+                                    {codeSent
+                                        ? `Enter the 6-digit code we texted to ${guestPhone}.`
+                                        : 'Enter the mobile number you used. We\u2019ll text you a code to show your orders.'}
+                                </p>
+                                {!codeSent ? (
+                                    <div className="flex gap-2">
+                                        <Input
+                                            type="tel"
+                                            inputMode="tel"
+                                            autoComplete="tel"
+                                            aria-label="Mobile number"
+                                            placeholder="e.g. 07123 456789"
+                                            value={guestPhone}
+                                            onChange={(e) => setGuestPhone(e.target.value)}
+                                            className="flex-1"
+                                        />
+                                        <Button onClick={sendGuestCode} disabled={guestBusy} className="bg-orange-500 hover:bg-orange-600">
+                                            {guestBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Text me a code'}
+                                        </Button>
+                                    </div>
+                                ) : (
+                                    <div className="space-y-3">
+                                        <div className="flex gap-2">
+                                            <Input
+                                                inputMode="numeric"
+                                                autoComplete="one-time-code"
+                                                aria-label="6-digit code"
+                                                maxLength={6}
+                                                placeholder="123456"
+                                                value={guestCode}
+                                                onChange={(e) => setGuestCode(e.target.value.replace(/\D/g, ''))}
+                                                className="flex-1 tracking-widest"
+                                            />
+                                            <Button onClick={verifyCode} disabled={guestBusy} className="bg-orange-500 hover:bg-orange-600">
+                                                {guestBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Show my orders'}
+                                            </Button>
+                                        </div>
+                                        <div className="flex gap-4 text-sm">
+                                            <button type="button" className="text-orange-600 underline" onClick={sendGuestCode} disabled={guestBusy}>Send a new code</button>
+                                            <button type="button" className="text-gray-500 underline" onClick={() => { setCodeSent(false); setGuestCode(''); }}>Use a different number</button>
+                                        </div>
+                                    </div>
+                                )}
+                                <p className="text-xs text-gray-400 mt-3">For your privacy, orders are only shown once you confirm the code sent to your phone.</p>
                             </CardContent>
                         </Card>
                     </div>
@@ -414,7 +444,7 @@ export default function Orders() {
                                      <ArrowLeft className="h-5 w-5" />
                                  </Button>
                              </Link>
-                             <h1 className="text-xl font-bold text-gray-900">{guestOrdersMode ? 'Guest Orders' : 'Your Orders'}</h1>
+                             <h1 className="text-xl font-bold text-gray-900">{!user && guestActive ? 'Guest Orders' : 'Your Orders'}</h1>
                          </div>
                         <div className="flex items-center gap-2">
                             <Button 
@@ -527,17 +557,9 @@ export default function Orders() {
                                             Clear Filters
                                         </Button>
                                     )}
-                                    {guestOrdersMode && (
-                                        <Button 
-                                            variant="ghost" 
-                                            size="sm"
-                                            onClick={() => {
-                                                setGuestOrdersMode(false);
-                                                setGuestPhoneLookup('');
-                                                clearFilters();
-                                            }}
-                                        >
-                                            Back to Login
+                                    {!user && guestActive && (
+                                        <Button variant="ghost" size="sm" onClick={endGuestSession}>
+                                            Sign out of guest orders
                                         </Button>
                                     )}
                                 </div>
