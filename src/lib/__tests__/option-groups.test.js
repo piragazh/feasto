@@ -51,6 +51,6 @@ describe('server pricing with the old empty group', () => {
     it('an extra on the unnamed group is priced, not refused', () => {
         const r = priceSelection(smashBox, { 'Choose A Drink:': 'Pepsi Max 330ml Can', '': ['Add extra Cheese '] }, {});
         expect(r.error).toBeUndefined();
-        expect(Math.round(Number(r.price) * 100)).toBe(1079);
+        expect(r.unit).toBe(10.79);
     });
 });
