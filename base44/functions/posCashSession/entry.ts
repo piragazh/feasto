@@ -344,6 +344,41 @@ Deno.serve(async (req) => {
             return Response.json({ session: signed });
         }
 
+        // ── no_sale ──────────────────────────────────────────────────────────
+        // The drawer opened without a sale. Recorded here, server-side, because
+        // the audit log only accepts service-role writes - the till used to write
+        // a DashboardActivity row whose fields the schema silently dropped, so no
+        // No Sale was ever on record. Also the permission check: a staff member
+        // without drawer.no_sale needs a manager override (posAuthorizeAction,
+        // which records the overridden event itself - so it is not logged twice).
+        if (action === 'no_sale') {
+            const restaurants = await base44.asServiceRole.entities.Restaurant.filter({ id: restaurant_id });
+            if (staff && !roleHas(restaurants?.[0]?.role_permissions, staff.role, 'drawer.no_sale')) {
+                const ovr = await verifyStaffSession(body.override, restaurant_id);
+                const validOverride = ovr && ovr.kind === 'override' && ovr.permission === 'drawer.no_sale';
+                if (!validOverride) {
+                    await audit(base44, {
+                        restaurant_id, action: 'drawer.no_sale', outcome: 'denied', ...who,
+                        staff_role: staff.role, terminal: String(term),
+                        detail: 'Tried to open the drawer without a sale, without permission or a manager override',
+                    });
+                    return Response.json({
+                        error: 'You are not permitted to open the drawer without a sale. Ask a manager to authorise it.',
+                        requires_override: true, permission: 'drawer.no_sale',
+                    }, { status: 403 });
+                }
+                return Response.json({ recorded: true, overridden: true });
+            }
+            const reason = String(body.reason || '').trim().slice(0, 200);
+            await audit(base44, {
+                restaurant_id, action: 'drawer.no_sale', outcome: 'allowed', ...who,
+                staff_role: staff?.role, terminal: String(term),
+                reason: reason || undefined,
+                detail: staff ? 'Drawer opened without a sale' : 'Drawer opened without a sale - no staff signed in, unattributed',
+            });
+            return Response.json({ recorded: true });
+        }
+
         return Response.json({ error: `Unknown action: ${action}` }, { status: 400 });
     } catch (error) {
         console.error('[CASH] error:', error?.message || error);
