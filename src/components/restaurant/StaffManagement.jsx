@@ -36,7 +36,7 @@ import {
     Clock
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
+import { createRecord, deleteRecord, listStaff, updateRecord } from '@/lib/restaurantData';
 
 const ROLE_CONFIG = {
     manager: {
@@ -73,7 +73,7 @@ export default function StaffManagement({ restaurantId }) {
 
     const { data: staffMembers = [], isLoading } = useQuery({
         queryKey: ['staff-members', restaurantId],
-        queryFn: () => base44.entities.StaffMember.filter({ restaurant_id: restaurantId }),
+        queryFn: () => listStaff(restaurantId),
     });
 
     const createMutation = useMutation({

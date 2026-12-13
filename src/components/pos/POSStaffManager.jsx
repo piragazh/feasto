@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
-import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
+import { createRecord, deleteRecord, listStaff, updateRecord } from '@/lib/restaurantData';
 
 const ROLES = [
     { value: 'waiter',        label: 'Waiter',        color: 'bg-blue-500/10 text-blue-400 border-blue-500/30' },
@@ -184,7 +184,7 @@ export default function POSStaffManager({ restaurantId, posTheme = 'dark', curre
 
     const { data: staffList = [] } = useQuery({
         queryKey: ['pos-staff', restaurantId],
-        queryFn: () => base44.entities.StaffMember.filter({ restaurant_id: restaurantId }),
+        queryFn: () => listStaff(restaurantId),
         enabled: !!restaurantId,
     });
 

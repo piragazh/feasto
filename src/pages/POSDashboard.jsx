@@ -49,6 +49,7 @@ import { allowedTabs, landingTab, canUse } from '@/lib/pos-tab-access';
 import { PERMISSIONS } from '@/lib/posPermissions';
 import { clearStaffSession } from '@/lib/posStaffSession';
 import { formatMoney } from '@/lib/money';
+import { listStaff } from '@/lib/restaurantData';
 
 /**
  * Isolated clock.
@@ -188,7 +189,8 @@ export default function POSDashboard() {
                 else if (maxPos === 1) setPosNumber(1);
 
                 // Load staff for login
-                const staff = await base44.entities.StaffMember.filter({ restaurant_id: r.id, is_active: true });
+                // Staff for the sign-in screen, without PIN data (restaurantData).
+                const staff = await listStaff(r.id, { activeOnly: true }).catch(() => []);
                 setStaffList(staff || []);
                 if (staff && staff.length > 0) setShowStaffLogin(true);
             } else {

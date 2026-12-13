@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { base44 } from '@/api/base44Client';
 import KitchenDisplaySystem from '@/components/kds/KitchenDisplaySystem';
 import { UtensilsCrossed, LogOut, RefreshCw } from 'lucide-react';
+import { myStaffRecords } from '@/lib/restaurantData';
 
 // The screen a kitchen tablet opens on. It must get itself to a working board
 // with nobody touching it: not signed in -> the login page -> straight back
@@ -62,7 +63,7 @@ export default function KitchenDisplay() {
                 const managers = await base44.entities.RestaurantManager.filter({ user_email: user.email, is_active: true }).catch(() => []);
                 allowed = managers.flatMap(m => m.restaurant_ids || []);
                 if (allowed.length === 0) {
-                    const staff = await base44.entities.StaffMember.filter({ email: user.email, is_active: true }).catch(() => []);
+                    const staff = await myStaffRecords().catch(() => []);
                     allowed = staff.map(s => s.restaurant_id).filter(Boolean);
                 }
                 // No manager or staff record (an owner, say): leave it to the

@@ -7,7 +7,7 @@ import { labourSummary, workedMinutes, entryPay, rateInForce, isForgottenClockOu
 import { sumRevenue } from '@/lib/pos-money-logic';
 import { roleHasPermission, PERMISSIONS } from '@/lib/posPermissions';
 import { useMoney } from '@/lib/MoneyContext';
-import { createRecord } from '@/lib/restaurantData';
+import { createRecord, listPayRates, listStaff } from '@/lib/restaurantData';
 
 /**
  * Labour report: hours, cost and labour as a percentage of sales.
@@ -62,11 +62,11 @@ export default function POSLabourReport({ restaurantId, restaurant, activeStaffM
     const entriesQ = useQuery({ queryKey: ['labour-entries', restaurantId], enabled,
         queryFn: () => base44.entities.TimeEntry.filter({ restaurant_id: restaurantId }, '-clock_in', 2000) });
     const ratesQ = useQuery({ queryKey: ['labour-rates', restaurantId], enabled,
-        queryFn: () => base44.entities.StaffPayRate.filter({ restaurant_id: restaurantId }) });
+        queryFn: () => listPayRates(restaurantId) });
     const ordersQ = useQuery({ queryKey: ['labour-orders', restaurantId], enabled,
         queryFn: () => base44.entities.Order.filter({ restaurant_id: restaurantId }, '-created_date', 3000) });
     const staffQ = useQuery({ queryKey: ['labour-staff', restaurantId], enabled,
-        queryFn: () => base44.entities.StaffMember.filter({ restaurant_id: restaurantId }) });
+        queryFn: () => listStaff(restaurantId) });
 
     const loading = entriesQ.isLoading || ratesQ.isLoading || ordersQ.isLoading;
     const failed = entriesQ.isError || ratesQ.isError || ordersQ.isError;
