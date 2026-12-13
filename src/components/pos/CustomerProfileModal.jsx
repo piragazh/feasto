@@ -5,6 +5,7 @@ import { X, User, MapPin, Star, Plus, Trash2, Edit2, Check, Clock, ShoppingBag }
 import { format } from 'date-fns';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { updateRecord } from '@/lib/restaurantData';
 
 export default function CustomerProfileModal({ customer, onClose, onUpdated, isDark, restaurantId }) {
     const v2 = usePosV2();
@@ -51,7 +52,7 @@ export default function CustomerProfileModal({ customer, onClose, onUpdated, isD
         }
         setSaving(true);
         try {
-            await base44.entities.Customer.update(customer.id, {
+            await updateRecord('Customer', customer.id, {
                 full_name: form.full_name,
                 phone_number: form.phone_number,
                 email: form.email,

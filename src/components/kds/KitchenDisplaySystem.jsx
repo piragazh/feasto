@@ -15,6 +15,7 @@ import KDSPanels from '@/components/kds/KDSPanels';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { UtensilsCrossed, Volume2, VolumeX, Maximize, RefreshCw, Clock, LogOut, ListOrdered, RotateCcw, CalendarClock, Settings2, MonitorSmartphone, Check } from 'lucide-react';
+import { updateRecord } from '@/lib/restaurantData';
 
 // ── Staying connected ─────────────────────────────────────────────────────
 // The live connection is the main feed. It can die without any sign - a Wi-Fi
@@ -436,7 +437,7 @@ export default function KitchenDisplaySystem({ restaurant }) {
         setBoard(isOnKitchenBoard(optimistic) ? [...rest, optimistic] : rest);
         setBusy(b => ({ ...b, [order.id]: true }));
         try {
-            await base44.entities.Order.update(order.id, update);
+            await updateRecord('Order', order.id, update);
             return true;
         } catch {
             touchedRef.current.set(order.id, Date.now());

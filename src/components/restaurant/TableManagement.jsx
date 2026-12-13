@@ -11,6 +11,7 @@ import { Plus, Trash2, Grid3x3, LayoutGrid, Info, ChevronRight, QrCode } from 'l
 import { Dialog as QRDialog, DialogContent as QRDialogContent, DialogHeader as QRDialogHeader, DialogTitle as QRDialogTitle } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { Switch } from '@/components/ui/switch';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 const GRID_SIZE = 20; // snap to 20px grid
 const TABLE_W = 90;
@@ -62,12 +63,12 @@ export default function TableManagement({ restaurantId }) {
     });
 
     const updateMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.RestaurantTable.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('RestaurantTable', id, data),
         onSuccess: () => queryClient.invalidateQueries({ queryKey: ['restaurant-tables', restaurantId] }),
     });
 
     const deleteMutation = useMutation({
-        mutationFn: (id) => base44.entities.RestaurantTable.delete(id),
+        mutationFn: (id) => deleteRecord('RestaurantTable', id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['restaurant-tables', restaurantId] });
             toast.success('Table deleted');
@@ -75,7 +76,7 @@ export default function TableManagement({ restaurantId }) {
     });
 
     const createMutation = useMutation({
-        mutationFn: (data) => base44.entities.RestaurantTable.create(data),
+        mutationFn: (data) => createRecord('RestaurantTable', data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['restaurant-tables', restaurantId] });
             setAddOpen(false);

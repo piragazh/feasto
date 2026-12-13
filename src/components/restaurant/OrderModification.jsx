@@ -14,6 +14,7 @@ import { Edit2, XCircle, AlertCircle, MessageSquare, Minus, Plus } from 'lucide-
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { useMoney } from '@/lib/MoneyContext';
+import { updateRecord } from '@/lib/restaurantData';
 
 export default function OrderModification({ restaurantId }) {
     const { money } = useMoney();
@@ -37,7 +38,7 @@ export default function OrderModification({ restaurantId }) {
         mutationFn: async ({ orderId, reason }) => {
             const order = activeOrders.find(o => o.id === orderId);
             
-            await base44.entities.Order.update(orderId, {
+            await updateRecord('Order', orderId, {
                 status: 'cancelled',
                 rejection_reason: reason,
                 status_history: [

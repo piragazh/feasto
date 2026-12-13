@@ -204,7 +204,7 @@ function LiveOrdersSection({ restaurantId }) {
                 status, timestamp: new Date().toISOString(), note: rejection_reason || ''
             }];
             // Cash handed over on collection / delivery is recorded as paid.
-            await base44.entities.Order.update(orderId, { status, status_history: statusHistory, rejection_reason, ...cashSettledOnCompletion(order, status) });
+            await updateRecord('Order', orderId, { status, status_history: statusHistory, rejection_reason, ...cashSettledOnCompletion(order, status) });
             // Customer update: sent server-side by the status-change workflow (notifyDispatch),
             // on the restaurant's chosen channel and wording.
         },

@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import CustomerProfileModal from './CustomerProfileModal';
 import { useRegionCountry } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { createRecord } from '@/lib/restaurantData';
 
 const COLLECTION_TIMES = ['ASAP', '10 min', '15 min', '20 min', '25 min', '30 min', '45 min', '1 hour'];
 
@@ -206,7 +207,7 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
         const fullAddress = newAddressLine ? `${newAddressLine}, ${newPostcode}` : newPostcode;
         setDeliveryAddress(fullAddress);
         try {
-            const newCustomer = await base44.entities.Customer.create({
+            const newCustomer = await createRecord('Customer', {
                 phone_number: customerPhone,
                 full_name: customerName,
                 delivery_address: fullAddress,

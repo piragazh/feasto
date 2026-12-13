@@ -25,6 +25,7 @@ import { PERMISSIONS } from '@/lib/posPermissions';
 import { formatMoney } from '@/lib/money';
 import { printOrderTicket } from '@/lib/printUtils';
 import { orderSourceKey, sourceCounts } from '@/lib/order-source';
+import { updateRecord } from '@/lib/restaurantData';
 
 export default function POSOrderQueue({ restaurantId, posTheme = 'dark', restaurant, activeStaffMember, terminal = null }) {
     const isDark = posTheme === 'dark';
@@ -197,7 +198,7 @@ function SourceBadge({ order }) {
             } else {
                 return; // a different live order owns this table; leave it alone
             }
-            await base44.entities.RestaurantTable.update(table.id, patch);
+            await updateRecord('RestaurantTable', table.id, patch);
         } catch (e) {
             // Non-blocking: the order status change is what matters, and staff
             // can always reset a table manually from the floor plan.
@@ -253,7 +254,7 @@ function SourceBadge({ order }) {
                 // Non-card or non-cancelled: use regular status update. For a kiosk
                 // order both status fields are written - writing only `status` left
                 // a collected kiosk order on the kitchen board forever.
-                await base44.entities.Order.update(orderId, statusUpdateFor(order, { status: newStatus }));
+                await updateRecord('Order', orderId, statusUpdateFor(order, { status: newStatus }));
                 await releaseTableIfFinished(order, newStatus);
                 toast.success('Order status updated');
                 // Accepting an online / kiosk / phone order prints its ticket, as

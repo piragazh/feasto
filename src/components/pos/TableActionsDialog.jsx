@@ -16,6 +16,7 @@ import { useMoney } from '@/lib/MoneyContext';
 import { usePosStaff } from '@/lib/PosStaffContext';
 import usePermissionGate from '@/lib/usePermissionGate';
 import { PERMISSIONS } from '@/lib/posPermissions';
+import { updateRecord } from '@/lib/restaurantData';
 
 export default function TableActionsDialog({ open, onClose, table, tables, onRefresh, tableOrders: passedOrders }) {
     const v2 = usePosV2();
@@ -56,7 +57,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
     const handleSaveNotes = async () => {
         setLoading(true);
         try {
-            await base44.entities.RestaurantTable.update(table.id, { notes });
+            await updateRecord('RestaurantTable', table.id, { notes });
             toast.success('Notes saved!');
             onRefresh();
             onClose();
@@ -75,7 +76,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
         try {
             // Freeing a table ends the party sat at it (stops the table timer).
             const patch = newStatus === 'available' ? { status: newStatus, ...SEATING_RESET } : { status: newStatus };
-            await base44.entities.RestaurantTable.update(table.id, patch);
+            await updateRecord('RestaurantTable', table.id, patch);
             toast.success(`Table status updated to ${newStatus}!`);
             onRefresh();
         } catch (error) {
@@ -112,8 +113,8 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
             const otherPatch = { merged_with: [...new Set([...otherMerged, table.id])] };
             if (otherTable?.current_order_id) otherPatch.status = 'occupied';
 
-            await base44.entities.RestaurantTable.update(table.id, thisPatch);
-            await base44.entities.RestaurantTable.update(selectedTableToMerge, otherPatch);
+            await updateRecord('RestaurantTable', table.id, thisPatch);
+            await updateRecord('RestaurantTable', selectedTableToMerge, otherPatch);
 
             toast.success('Tables merged successfully!');
             onRefresh();
@@ -135,7 +136,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
             // no order on it, and the only way back is resetting it by hand.
             const unmergePatch = { merged_with: [] };
             if (!table.current_order_id) unmergePatch.status = 'available';
-            await base44.entities.RestaurantTable.update(table.id, unmergePatch);
+            await updateRecord('RestaurantTable', table.id, unmergePatch);
 
             // Clear references in other tables
             for (const mergedTableId of mergedWith) {
@@ -144,7 +145,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                     const updatedMerged = (mergedTable.merged_with || []).filter(id => id !== table.id);
                     const otherUnmergePatch = { merged_with: updatedMerged };
                     if (!mergedTable.current_order_id) otherUnmergePatch.status = 'available';
-                    await base44.entities.RestaurantTable.update(mergedTableId, otherUnmergePatch);
+                    await updateRecord('RestaurantTable', mergedTableId, otherUnmergePatch);
                 }
             }
 
@@ -161,7 +162,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
     const handleAssignServer = async () => {
         setLoading(true);
         try {
-            await base44.entities.RestaurantTable.update(table.id, { assigned_server: assignedServer });
+            await updateRecord('RestaurantTable', table.id, { assigned_server: assignedServer });
             toast.success('Server assigned!');
             onRefresh();
             onClose();
@@ -177,7 +178,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
         try {
             // If table is merged, unmerge first
             const mergedWith = table.merged_with || [];
-            await base44.entities.RestaurantTable.update(table.id, {
+            await updateRecord('RestaurantTable', table.id, {
                 merged_with: []
             });
 
@@ -186,7 +187,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                 const mergedTable = tables.find(t => t.id === mergedTableId);
                 if (mergedTable) {
                     const updatedMerged = (mergedTable.merged_with || []).filter(id => id !== table.id);
-                    await base44.entities.RestaurantTable.update(mergedTableId, {
+                    await updateRecord('RestaurantTable', mergedTableId, {
                         merged_with: updatedMerged
                     });
                 }
@@ -212,13 +213,13 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                 const mergedTable = tables.find(t => t.id === mergedTableId);
                 if (mergedTable) {
                     const updatedMerged = (mergedTable.merged_with || []).filter(id => id !== table.id);
-                    await base44.entities.RestaurantTable.update(mergedTableId, {
+                    await updateRecord('RestaurantTable', mergedTableId, {
                         merged_with: updatedMerged
                     });
                 }
             }
 
-            await base44.entities.RestaurantTable.update(table.id, {
+            await updateRecord('RestaurantTable', table.id, {
                 status: 'available',
                 notes: '',
                 merged_with: [],

@@ -9,6 +9,7 @@ import { applyPaletteToDocument, DEFAULT_PALETTE } from '@/lib/posThemes';
 import { MoneyProvider } from '@/lib/MoneyContext';
 import { formatMoney } from '@/lib/money';
 import { usableOptionGroups } from '@/lib/option-groups';
+import { updateRecord } from '@/lib/restaurantData';
 
 /**
  * Waiter App — table-side ordering on a phone or iPad.
@@ -179,7 +180,7 @@ export default function WaiterApp() {
             return;
         }
         try {
-            await base44.entities.RestaurantTable.update(tbl.id, {
+            await updateRecord('RestaurantTable', tbl.id, {
                 status,
                 ...(status === 'available' ? { current_order_id: null } : {}),
             });
@@ -243,7 +244,7 @@ export default function WaiterApp() {
             if (!data?.order && !data?.id) throw new Error('The order was not created');
 
             try {
-                await base44.entities.RestaurantTable.update(table.id, { status: 'occupied' });
+                await updateRecord('RestaurantTable', table.id, { status: 'occupied' });
             } catch { /* non-blocking - the order is what matters */ }
 
             toast.success(`Sent to kitchen — ${table.table_number}`);

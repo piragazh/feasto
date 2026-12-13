@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { PosScreenHeader, PosCard, PosButton, PosBadge, PosEmpty, PosSectionLabel } from './POSUIKit';
 import { tablesForParty, seatPatch, SEATING_RESET, OPEN_TABLE_STATUSES, isOpenTableOrder } from '@/lib/pos-table-logic';
+import { updateRecord } from '@/lib/restaurantData';
 
 const QUOTES = [5, 10, 15, 20, 30, 45];
 const waitedMinutes = (iso, now) => Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000) || 0);
@@ -145,7 +146,7 @@ export default function POSWaitlist({ posTheme = 'dark', restaurantId = null, re
                 return;
             }
             const patch = seatPatch({ partySize: entry.party_size, guestName: entry.guest_name, waitlistEntryId: entry.id });
-            await base44.entities.RestaurantTable.update(table.id, patch);
+            await updateRecord('RestaurantTable', table.id, patch);
             await base44.entities.WaitlistEntry.update(entry.id, {
                 status: 'seated', seated_at: new Date().toISOString(), table_id: table.id, table_number: table.table_number,
             });
@@ -162,7 +163,7 @@ export default function POSWaitlist({ posTheme = 'dark', restaurantId = null, re
 
     const markClean = async (table) => {
         try {
-            await base44.entities.RestaurantTable.update(table.id, { status: 'available', current_order_id: null, ...SEATING_RESET });
+            await updateRecord('RestaurantTable', table.id, { status: 'available', current_order_id: null, ...SEATING_RESET });
             toast.success(`${table.table_number} is ready`);
             refetchTables();
         } catch (e) {

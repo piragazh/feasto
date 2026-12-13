@@ -6,6 +6,7 @@ import { Settings, Users } from 'lucide-react';
 import TableActionsDialog from './TableActionsDialog';
 import { useMoney } from '@/lib/MoneyContext';
 import { tableAmountDue } from '@/lib/pos-table-logic';
+import { updateRecord } from '@/lib/restaurantData';
 
 export default function FloorPlanView({ tables, tableOrders, onRefresh, onTableClick }) {
     const { money } = useMoney();
@@ -81,7 +82,7 @@ export default function FloorPlanView({ tables, tableOrders, onRefresh, onTableC
         const y = e.clientY - rect.top - dragOffset.y;
 
         try {
-            await base44.entities.RestaurantTable.update(isDragging, {
+            await updateRecord('RestaurantTable', isDragging, {
                 position: {
                     x: Math.max(0, Math.min(x, rect.width - 120)),
                     y: Math.max(0, Math.min(y, rect.height - 120))

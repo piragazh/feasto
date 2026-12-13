@@ -19,6 +19,7 @@ import SeatTableDialog from './SeatTableDialog';
 import { usePosStaff } from '@/lib/PosStaffContext';
 import usePermissionGate from '@/lib/usePermissionGate';
 import { PERMISSIONS } from '@/lib/posPermissions';
+import { updateRecord } from '@/lib/restaurantData';
 
 const TABLE_W = 90;
 const TABLE_H = 90;
@@ -105,7 +106,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
         enabled: editLayout,
         onDrop: async (id, position) => {
             try {
-                await base44.entities.RestaurantTable.update(id, { position });
+                await updateRecord('RestaurantTable', id, { position });
                 await refetchTables();
             } catch (e) {
                 toast.error('Could not save the table position: ' + (e?.message || 'unknown error'));
@@ -177,14 +178,14 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     const moveOrderToTable = async (order, destTable) => {
         setMoving(true);
         try {
-            await base44.entities.Order.update(order.id, {
+            await updateRecord('Order', order.id, {
                 table_id: destTable.id,
                 table_number: destTable.table_number,
             });
 
             const remainingOnSource = getTableOrders(order.table_id).filter(o => o.id !== order.id);
             if (remainingOnSource.length === 0) {
-                await base44.entities.RestaurantTable.update(order.table_id, {
+                await updateRecord('RestaurantTable', order.table_id, {
                     status: 'available',
                     current_order_id: null,
                 });
@@ -192,7 +193,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                 // Source still has orders - keep it occupied but drop a stale pointer.
                 const src = tables.find(t => t.id === order.table_id);
                 if (src?.current_order_id === order.id) {
-                    await base44.entities.RestaurantTable.update(order.table_id, {
+                    await updateRecord('RestaurantTable', order.table_id, {
                         current_order_id: remainingOnSource[0].id,
                     });
                 }
@@ -200,7 +201,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
 
             const destPatch = { status: 'occupied' };
             if (!destTable.current_order_id) destPatch.current_order_id = order.id;
-            await base44.entities.RestaurantTable.update(destTable.id, destPatch);
+            await updateRecord('RestaurantTable', destTable.id, destPatch);
 
             toast.success(`Moved to ${destTable.table_number}`);
             setMovingOrder(null);
@@ -255,11 +256,11 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
             // could detect an order completed without being paid for.
             const patch = { status: 'delivered' };
             if (isUnpaid(order)) patch.payment_status = 'payment_confirmed';
-            await base44.entities.Order.update(order.id, patch);
+            await updateRecord('Order', order.id, patch);
         }
         // Free the table — mark as needs_cleaning so staff can reset it
         try {
-            await base44.entities.RestaurantTable.update(viewingTable.id, {
+            await updateRecord('RestaurantTable', viewingTable.id, {
                 status: 'needs_cleaning',
                 current_order_id: null,
                 ...SEATING_RESET,
@@ -499,7 +500,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                             const left = getTableOrders(viewingTable.id).filter(o => o.id !== voidingOrder.id);
                             if (left.length === 0) {
                                 try {
-                                    await base44.entities.RestaurantTable.update(viewingTable.id, {
+                                    await updateRecord('RestaurantTable', viewingTable.id, {
                                         status: 'available',
                                         current_order_id: null,
                                     });

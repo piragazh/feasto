@@ -36,6 +36,7 @@ import { isItemAvailableNow, scheduledPrice } from '@/lib/pos-schedule-logic';
 import { getRestaurantTimeZone } from '@/lib/region';
 import { useMoney } from '@/lib/MoneyContext';
 import { menuThumb, precacheMenuImages } from '@/lib/menuImages';
+import { updateRecord } from '@/lib/restaurantData';
 
 /** The sales screen in the new POS design - the same keys as the classic t. */
 export const T_V2 = {
@@ -548,7 +549,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                 }
                 throw err;
             }
-            await base44.entities.RestaurantTable.update(table.id, { status: 'occupied', current_order_id: created.id });
+            await updateRecord('RestaurantTable', table.id, { status: 'occupied', current_order_id: created.id });
             toast.success(`Order added to ${table.table_number}!`);
             onClearCart();
             setSelectedTable(null);
@@ -576,7 +577,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                 try {
                     // Record the payment, not just fulfilment - see POSTablesView.
                     for (const order of ordersForTable) {
-                        await base44.entities.Order.update(order.id, {
+                        await updateRecord('Order', order.id, {
                             status: 'delivered',
                             payment_status: 'payment_confirmed',
                         });

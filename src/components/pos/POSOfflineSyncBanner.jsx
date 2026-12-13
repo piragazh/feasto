@@ -6,6 +6,7 @@ import { WifiOff, RefreshCw, AlertTriangle, X } from 'lucide-react';
 import { toast } from 'sonner';
 import POSConfirmDialog from './POSConfirmDialog';
 import { useMoney } from '@/lib/MoneyContext';
+import { updateRecord } from '@/lib/restaurantData';
 
 // Shared sync state so header indicator and banner stay in sync
 const listeners = new Set();
@@ -138,7 +139,7 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
             const statusUpdates = await getAllPendingStatusUpdates();
             for (const update of statusUpdates) {
                 try {
-                    await base44.entities.Order.update(update.order_id, { status: update.status });
+                    await updateRecord('Order', update.order_id, { status: update.status });
                     await markStatusUpdateSynced(update.offline_id);
                     synced++;
                 } catch {
@@ -161,7 +162,7 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
                     const result = await base44.functions.invoke('posCreateOrder', orderData);
                     if (result?.data?.order) {
                         // Link the real order to the table
-                        await base44.entities.RestaurantTable.update(table_id, {
+                        await updateRecord('RestaurantTable', table_id, {
                             status: 'occupied',
                             current_order_id: result.data.order.id,
                         });

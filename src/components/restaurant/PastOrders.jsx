@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { useMoney } from '@/lib/MoneyContext';
+import { updateRecord } from '@/lib/restaurantData';
 
 export default function PastOrders({ restaurantId }) {
     const { money, prefix } = useMoney();
@@ -38,7 +39,7 @@ export default function PastOrders({ restaurantId }) {
 
     const refundMutation = useMutation({
         mutationFn: ({ orderId, refundedItems, refundAmount, reason }) => 
-            base44.entities.Order.update(orderId, { 
+            updateRecord('Order', orderId, { 
                 status: 'refunded',
                 refunded_items: refundedItems,
                 refund_amount: refundAmount,
@@ -54,7 +55,7 @@ export default function PastOrders({ restaurantId }) {
 
     const undoRefundMutation = useMutation({
         mutationFn: ({ orderId, originalStatus }) => 
-            base44.entities.Order.update(orderId, { 
+            updateRecord('Order', orderId, { 
                 status: originalStatus || 'delivered',
                 refunded_items: null,
                 refund_amount: null,
@@ -69,7 +70,7 @@ export default function PastOrders({ restaurantId }) {
 
     const rejectRefundMutation = useMutation({
         mutationFn: ({ orderId, rejectionReason, originalStatus }) => 
-            base44.entities.Order.update(orderId, { 
+            updateRecord('Order', orderId, { 
                 status: originalStatus || 'delivered',
                 refund_request_type: null,
                 refund_requested_items: null,
