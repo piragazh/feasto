@@ -105,6 +105,9 @@ function missingRequired(menuItem, customizations) {
     const empty = (v) => v == null || v === '' || (Array.isArray(v) && v.length === 0);
     const missing = [];
     for (const group of menuItem?.customization_options || []) {
+        // A group with nothing in it can't be chosen from, so it is never
+        // "missing" (the ordering screens don't show it - option-groups.js).
+        if (!Array.isArray(group?.options) || group.options.length === 0) continue;
         const picked = picks[group.name];
         if (group.required && empty(picked)) { missing.push(String(group.name || '').replace(/\s*:+\s*$/, '') || 'an option'); continue; }
         if (group.type !== 'meal_upgrade' || empty(picked)) continue;
