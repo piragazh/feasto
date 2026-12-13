@@ -29,8 +29,12 @@ export default function POSHeaderV2({
     isOnline, isSyncing, pendingCount, menuAge, pendingOnlineCount = 0,
     cartCount = 0, cartTotal = 0, isDark, onToggleTheme, canSwitchTill, onSwitchTill,
     onCustomerDisplay, onKiosk, staff, onSwitchStaff, onSignOut, onClassicDesign,
-    printerStatus, clock,
+    printerStatus, clock, allowedTabs = null,
 }) {
+    // Only the screens this staff member may open (src/lib/pos-tab-access.js).
+    const mayOpen = (id) => !allowedTabs || allowedTabs.has(id);
+    const primaryNav = PRIMARY_NAV.filter(n => mayOpen(n.id));
+    const moreNav = MORE_NAV.filter(n => mayOpen(n.id));
     const { money } = useMoney();
     const nav = navState(activeTab);
     const status = tillStatus({ isOnline, isSyncing, pendingCount });
@@ -94,7 +98,7 @@ export default function POSHeaderV2({
 
             {/* Primary navigation + More */}
             <nav aria-label="POS sections" className="flex items-center gap-0.5">
-                {PRIMARY_NAV.map(n => {
+                {primaryNav.map(n => {
                     const Icon = NAV_ICON[n.id];
                     const on = nav.activePrimary === n.id;
                     const badge = n.id === 'queue' && pendingOnlineCount > 0;
@@ -126,7 +130,7 @@ export default function POSHeaderV2({
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-64">
                         <DropdownMenuLabel>Screens</DropdownMenuLabel>
-                        {MORE_NAV.map(n => (
+                        {moreNav.map(n => (
                             <DropdownMenuItem key={n.id} onSelect={() => onTab(n.id)} className="h-11 text-base font-semibold">
                                 {n.label}{activeTab === n.id && <span className="ml-auto text-xs text-accent-600 font-bold">Open</span>}
                             </DropdownMenuItem>
