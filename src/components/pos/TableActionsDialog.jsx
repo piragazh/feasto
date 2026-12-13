@@ -324,6 +324,8 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                     </div>
                 </DialogContent>
             </Dialog>
+            {overrideDialog}
+            </>
         );
     }
 
@@ -488,5 +490,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                 </div>
             </DialogContent>
         </Dialog>
+        {overrideDialog}
+        </>
     );
 }
