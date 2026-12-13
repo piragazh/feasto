@@ -75,7 +75,7 @@ export default function TableItemOptions({ item, money, onAdd, onClose }) {
         const title = clean(g.name) || (g.type === 'multiple' ? 'Add extras' : 'Choose one');
         const max = g.type === 'multiple' ? (Number(g.max_quantity) || null) : null;
         const value = picks[keyName];
-        const needed = tried && missing.includes(clean(g.name) || (isMealSub ? 'a meal choice' : 'a choice'));
+        const needed = tried && missing.includes(clean(g.name) || (isMealSub ? 'a meal option' : 'an option'));
         return (
             <section className="space-y-2">
                 <div className="flex items-center gap-2">

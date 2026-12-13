@@ -117,13 +117,13 @@ function missingRequired(menuItem, customizations) {
     const missing = [];
     for (const group of menuItem?.customization_options || []) {
         const picked = picks[group.name];
-        if (group.required && empty(picked)) { missing.push(String(group.name || '').replace(/\s*:+\s*$/, '') || 'a choice'); continue; }
+        if (group.required && empty(picked)) { missing.push(String(group.name || '').replace(/\s*:+\s*$/, '') || 'an option'); continue; }
         if (group.type !== 'meal_upgrade' || empty(picked)) continue;
         const opt = (group.options || []).find(o => o.label === picked);
         if (!opt || isOwnChoice(opt)) continue;
         for (const sub of group.meal_customizations || opt.meal_customizations || []) {
             if (sub.required && empty(picks[`${group.name}_meal_${sub.name}`])) {
-                missing.push(String(sub.name || '').replace(/\s*:+\s*$/, '') || 'a meal choice');
+                missing.push(String(sub.name || '').replace(/\s*:+\s*$/, '') || 'a meal option');
             }
         }
     }

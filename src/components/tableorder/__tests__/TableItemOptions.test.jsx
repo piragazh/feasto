@@ -18,7 +18,7 @@ describe('QR option sheet', () => {
         expect(html).toContain('£1.80');
         expect(html).not.toContain('£2.25');
         expect(html).toContain('Required');
-        expect(html).toMatch(/Choose a choice|Choose /);
+        expect(html).toContain('Choose an option');
         expect(html).not.toContain('Add · £0.00');
     });
     it('a meal item starts on its own, with no drink needed', () => {
