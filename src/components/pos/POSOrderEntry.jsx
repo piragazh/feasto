@@ -111,8 +111,12 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     // default): without it the manager override is asked for first. Every way
     // into the payment screen - Charge, Enter, quick sale, a table's bill -
     // goes through this one setter.
-    const { activeStaffMember } = usePosStaff();
-    const { guard: guardPayment, overrideDialog: paymentOverrideDialog } = usePermissionGate({ restaurant, activeStaffMember, terminal });
+    const { activeStaffMember, restaurant: staffRestaurant } = usePosStaff();
+    // restaurant (below) is not declared yet here; the role permissions come
+    // from the same record either way.
+    const { guard: guardPayment, overrideDialog: paymentOverrideDialog } = usePermissionGate({
+        restaurant: restaurantProp || staffRestaurant, activeStaffMember, terminal,
+    });
     const setShowPayment = (open, beforeOpen) => {
         if (!open) { setShowPaymentRaw(false); return; }
         guardPayment(PERMISSIONS.PAYMENT_TAKE, () => { beforeOpen?.(); setShowPaymentRaw(true); }, { label: 'take payment' });
