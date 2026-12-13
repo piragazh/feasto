@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Switch } from "@/components/ui/switch";
 import { Plus, Edit, Trash2, ChevronLeft, ChevronRight, Image as ImageIcon, Sparkles, Wand2, RefreshCw, Copy, Clipboard } from 'lucide-react';
 import { toast } from 'sonner';
+import { duplicateGroupNames } from '@/lib/option-groups';
 import ScheduleWindowsEditor from './ScheduleWindowsEditor';
 import { AllergensSection, NutritionSection, SubcategorySection } from './MenuItemAdvancedFields';
 import AIFoodImageEnhancer from './AIFoodImageEnhancer';
@@ -635,6 +636,14 @@ CRITICAL REQUIREMENTS:
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        // Choices are stored by option-group NAME, so two groups with the same
+        // name (or two with no name) share one slot and one choice overwrites
+        // the other - an extra could be lost from the order and not charged.
+        const dupes = duplicateGroupNames(formData.customization_options);
+        if (dupes.length) {
+            toast.error(`Two option groups have the same name (${dupes.join(', ')}). Give each group its own name, e.g. "Drink" and "Extras".`, { duration: 8000 });
+            return;
+        }
         // Drop incomplete time windows before saving. The pricing logic already
         // ignores a blank price (it used to read '' as £0 and give the item away),
         // but nothing half-entered should reach the database at all - defence in
