@@ -183,7 +183,8 @@ export default function TrackOrder() {
             <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
                 <Card className="max-w-md w-full">
                     <CardContent className="text-center py-8">
-                        <p className="text-gray-600 mb-4">Order not found</p>
+                        <p className="text-gray-600 mb-2">We couldn't show this order.</p>
+                        <p className="text-sm text-gray-500 mb-4">Sign in with the account you ordered with, or, if you ordered as a guest, open My Orders and confirm your mobile number with a texted code.</p>
                         <Link to={createPageUrl('Orders')}>
                             <Button>View My Orders</Button>
                         </Link>

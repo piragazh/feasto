@@ -66,7 +66,9 @@ export default function TableOrder() {
             const [restaurants, items, tables] = await Promise.all([
                 base44.entities.Restaurant.filter({ id: restaurantId }),
                 base44.entities.MenuItem.filter({ restaurant_id: restaurantId, is_available: true }),
-                base44.entities.RestaurantTable.filter({ id: tableId, restaurant_id: restaurantId }),
+                // The table list is closed to visitors: the server returns this table's number and state.
+                base44.functions.invoke('restaurantData', { action: 'table_info', restaurant_id: restaurantId, table_id: tableId })
+                    .then(r => { const t = (r?.data ?? r)?.table; return t ? [t] : []; }).catch(() => []),
             ]);
 
             const r = restaurants?.[0];
