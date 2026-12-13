@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+/**
+ * check-restaurant-data.mjs - runs the real restaurantData function against an
+ * in-memory database and checks who may read and change what.
+ *
+ * restaurantData is the only way the browser writes menu items, coupons, staff
+ * and pay rates (those tables are admin-write only), so it IS the access
+ * control: a manager of one restaurant must never reach another, a stranger
+ * must reach nothing, and a PIN must only ever be stored as a hash that
+ * posVerifyStaffPin can check.
+ *
+ * The function is bundled as-is; only the SDK import is swapped for a fake client.
+ */
+import { build } from 'esbuild';
+import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+globalThis.Deno ||= { env: { get: () => undefined } };
+
+async function load(fn) {
+    const out = path.join(os.tmpdir(), `rd-${fn}-${process.pid}.mjs`);
+    await build({
+        entryPoints: [path.join(root, `base44/functions/${fn}/entry.ts`)],
+        bundle: true, format: 'esm', platform: 'node', logLevel: 'error', outfile: out,
+        plugins: [{ name: 'fake-sdk', setup(b) {
+            b.onResolve({ filter: /^npm:@base44\/sdk/ }, () => ({ path: 'fake-sdk', namespace: 'fake' }));
+            b.onLoad({ filter: /.*/, namespace: 'fake' }, () => ({ contents: 'export const createClientFromRequest = () => globalThis.__client;' }));
+        } }],
+    });
+    let handler;
+    globalThis.Deno.serve = (h) => { handler = h; };
+    await import(pathToFileURL(out).href);
+    return handler;
+}
+
+let tables = {};
+let n = 0;
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const T = (name) => {
+    const rows = (tables[name] ||= []);
+    return {
+        filter: async (q = {}) => clone(rows.filter(x => Object.entries(q).every(([k, v]) => x[k] === v))),
+        create: async (d) => { const row = { id: `${name}${++n}`, ...clone(d) }; rows.push(row); return clone(row); },
+        bulkCreate: async (arr) => Promise.all(arr.map(d => T(name).create(d))),
+        update: async (id, p) => { const r = rows.find(x => x.id === id); Object.assign(r, clone(p)); return clone(r); },
+        delete: async (id) => { const i = rows.findIndex(x => x.id === id); if (i >= 0) rows.splice(i, 1); },
+    };
+};
+const entities = new Proxy({}, { get: (_, k) => T(k) });
+const as = (user) => { globalThis.__client = { auth: { me: async () => user }, asServiceRole: { entities }, entities }; };
+
+function seed() {
+    tables = {
+        RestaurantManager: [{ id: 'rm1', user_email: 'mgr@r1.test', restaurant_ids: ['r1'], is_active: true },
+                            { id: 'rm2', user_email: 'old@r1.test', restaurant_ids: ['r1'], is_active: false }],
+        MenuItem: [{ id: 'mi1', restaurant_id: 'r1', name: 'Burger', price: 5 }, { id: 'mi2', restaurant_id: 'r2', name: 'Pizza', price: 9 }],
+        StaffMember: [{ id: 's1', restaurant_id: 'r1', full_name: 'Alice', role: 'cashier', email: 'alice@r1.test', is_active: true, pin_hash: 'x'.repeat(64), pin_salt: 'aa', pin: null },
+                      { id: 's2', restaurant_id: 'r2', full_name: 'Bob', role: 'manager', is_active: true, pin_hash: 'y'.repeat(64), pin_salt: 'bb' }],
+        Coupon: [{ id: 'c1', restaurant_id: 'r1', code: 'R1TEN' }, { id: 'c2', restaurant_id: null, code: 'EVERYWHERE' }],
+        StaffPayRate: [{ id: 'p1', restaurant_id: 'r1', staff_id: 's1', hourly_rate: 11.44 }],
+    };
+}
+
+const handler = await load('restaurantData');
+const call = async (body) => {
+    const res = await handler(new Request('http://x', { method: 'POST', body: JSON.stringify(body) }));
+    return { status: res.status, body: await res.json() };
+};
+
+const checks = [];
+const ck = (name, ok, detail = '') => { checks.push(!!ok); console.log(`  ${ok ? '✓' : '✗'}  ${name}${detail ? ' ' + detail : ''}`); };
+const ADMIN = { email: 'owner@mealdrop.test', role: 'admin' };
+const MGR = { email: 'mgr@r1.test', role: 'user' };
+const STRANGER = { email: 'someone@x.test', role: 'user' };
+const EX_MGR = { email: 'old@r1.test', role: 'user' };
+const PIN_FIELDS = ['pin', 'pin_hash', 'pin_salt'];
+
+// ── nobody signed in / strangers / former managers ──────────────────────────
+seed(); as(null);
+ck('not signed in -> 401', (await call({ action: 'list_staff', restaurant_id: 'r1' })).status === 401);
+as(STRANGER);
+ck('stranger cannot list staff', (await call({ action: 'list_staff', restaurant_id: 'r1' })).status === 403);
+ck('stranger cannot change a menu price', (await call({ action: 'write', entity: 'MenuItem', op: 'update', id: 'mi1', data: { price: 0 } })).status === 403
+    && tables.MenuItem[0].price === 5);
+ck('stranger cannot create a coupon', (await call({ action: 'write', entity: 'Coupon', op: 'create', data: { restaurant_id: 'r1', code: 'FREE', discount_value: 100 } })).status === 403);
+as(EX_MGR);
+ck('a deactivated manager has no access', (await call({ action: 'write', entity: 'MenuItem', op: 'update', id: 'mi1', data: { price: 1 } })).status === 403);
+
+// ── a manager of r1 ─────────────────────────────────────────────────────────
+seed(); as(MGR);
+{ const r = await call({ action: 'list_staff', restaurant_id: 'r1' });
+  const s = r.body.staff || [];
+  ck('manager lists their own staff', r.status === 200 && s.length === 1 && s[0].id === 's1');
+  ck('staff list carries no PIN data', s.every(x => PIN_FIELDS.every(f => !(f in x))) && s[0].has_pin === true); }
+ck('manager cannot list another restaurant\'s staff', (await call({ action: 'list_staff', restaurant_id: 'r2' })).status === 403);
+ck('manager updates their own menu item',
+    (await call({ action: 'write', entity: 'MenuItem', op: 'update', id: 'mi1', data: { price: 6, id: 'hack', created_by: 'x' } })).status === 200
+    && tables.MenuItem[0].price === 6 && tables.MenuItem[0].id === 'mi1' && !tables.MenuItem[0].created_by);
+ck('manager cannot touch another restaurant\'s item', (await call({ action: 'write', entity: 'MenuItem', op: 'update', id: 'mi2', data: { price: 0 } })).status === 403
+    && tables.MenuItem[1].price === 9);
+ck('manager cannot move an item to another restaurant', (await call({ action: 'write', entity: 'MenuItem', op: 'update', id: 'mi1', data: { restaurant_id: 'r2' } })).status === 403
+    && tables.MenuItem[0].restaurant_id === 'r1');
+ck('manager cannot delete another restaurant\'s item', (await call({ action: 'write', entity: 'MenuItem', op: 'delete', id: 'mi2' })).status === 403 && tables.MenuItem.length === 2);
+ck('bulk import refused whole if one item is for another restaurant',
+    (await call({ action: 'write', entity: 'MenuItem', op: 'bulkCreate', items: [{ restaurant_id: 'r1', name: 'A' }, { restaurant_id: 'r2', name: 'B' }] })).status === 403
+    && tables.MenuItem.length === 2);
+ck('bulk import into their own restaurant', (await call({ action: 'write', entity: 'MenuItem', op: 'bulkCreate', items: [{ restaurant_id: 'r1', name: 'A' }, { restaurant_id: 'r1', name: 'B' }] })).body.count === 2);
+ck('manager cannot create a coupon for every restaurant', (await call({ action: 'write', entity: 'Coupon', op: 'create', data: { code: 'ALL50' } })).status === 403);
+ck('manager cannot edit a global coupon', (await call({ action: 'write', entity: 'Coupon', op: 'update', id: 'c2', data: { discount_value: 99 } })).status === 403);
+ck('manager edits their own coupon', (await call({ action: 'write', entity: 'Coupon', op: 'update', id: 'c1', data: { discount_value: 15 } })).status === 200);
+ck('other tables are not reachable through this function',
+    (await call({ action: 'write', entity: 'RestaurantManager', op: 'create', data: { user_email: 'mgr@r1.test', restaurant_ids: ['r2'] } })).status === 400
+    && tables.RestaurantManager.length === 2);
+ck('pay rates: own restaurant only', (await call({ action: 'list_pay_rates', restaurant_id: 'r1' })).body.rates?.length === 1
+    && (await call({ action: 'list_pay_rates', restaurant_id: 'r2' })).status === 403);
+
+// ── PINs ────────────────────────────────────────────────────────────────────
+{ const r = await call({ action: 'write', entity: 'StaffMember', op: 'create', data: { restaurant_id: 'r1', full_name: 'Cat', role: 'waiter', pin: '4821', pin_hash: 'forged' } });
+  const row = tables.StaffMember.find(x => x.full_name === 'Cat');
+  const expect = crypto.pbkdf2Sync('4821', row?.pin_salt || '', 100000, 32, 'sha256').toString('hex');
+  ck('new PIN stored only as a salted hash', !!row && row.pin == null && row.pin_hash === expect && row.pin_hash !== 'forged' && /^[0-9a-f]{32}$/.test(row.pin_salt));
+  ck('and the reply carries no PIN data', r.status === 200 && PIN_FIELDS.every(f => !(f in r.body.record)) && r.body.record.has_pin === true); }
+ck('bad PIN refused', (await call({ action: 'write', entity: 'StaffMember', op: 'update', id: 's1', data: { pin: '12a4' } })).status === 400);
+{ await call({ action: 'write', entity: 'StaffMember', op: 'update', id: 's1', data: { full_name: 'Alice B', pin: '' } });
+  ck('blank PIN on edit keeps the current one', tables.StaffMember[0].pin_hash === 'x'.repeat(64) && tables.StaffMember[0].full_name === 'Alice B'); }
+{ await call({ action: 'write', entity: 'StaffMember', op: 'update', id: 's1', data: { pin_hash: 'z'.repeat(64), pin_locked_until: null } });
+  ck('a PIN hash sent from the browser is ignored', tables.StaffMember[0].pin_hash === 'x'.repeat(64)); }
+ck('manager cannot give themselves staff in another restaurant',
+    (await call({ action: 'write', entity: 'StaffMember', op: 'create', data: { restaurant_id: 'r2', full_name: 'Mole', role: 'manager', pin: '0000' } })).status === 403);
+{ const src = fs.readFileSync(path.join(root, 'base44/functions/posVerifyStaffPin/entry.ts'), 'utf8');
+  ck('same PBKDF2 settings as posVerifyStaffPin (sign-in can verify it)', /PBKDF2_ITERATIONS = 100000/.test(src) && /hash: 'SHA-256'/.test(src) && /key, 256/.test(src)); }
+
+// ── my_staff and admin ──────────────────────────────────────────────────────
+seed(); as({ email: 'alice@r1.test', role: 'user' });
+{ const r = await call({ action: 'my_staff' });
+  ck('my_staff: only the caller\'s own record, without PIN data', r.body.staff?.length === 1 && r.body.staff[0].id === 's1' && !('pin_hash' in r.body.staff[0])); }
+as(ADMIN);
+ck('admin reaches any restaurant', (await call({ action: 'list_staff', restaurant_id: 'r2' })).body.staff?.length === 1
+    && (await call({ action: 'write', entity: 'Coupon', op: 'create', data: { code: 'PLATFORM' } })).status === 200);
+
+const good = checks.filter(Boolean).length;
+console.log(`\n  ${good}/${checks.length} correct`);
+if (good !== checks.length) process.exit(1);
