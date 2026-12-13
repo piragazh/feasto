@@ -1,10 +1,12 @@
 import { describe, it, vi, beforeAll, afterAll, afterEach } from 'vitest';
 import React from 'react';
 import { fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { fx } from './mockbase44.js';
 import { makeRestaurant, makeData, staff, verifyStaffPin, restaurantData } from './fixtures.js';
 import { problems, setCase, installConsole, mount, flush, crashed, buttonByText, cleanup } from './harness.jsx';
 vi.mock('@/api/base44Client', async () => { const m = await import('./mockbase44.js'); return { base44: m.base44, default: m.base44 }; });
+vi.mock('@/lib/AuthContext', async (orig) => { const m = await orig(); const { fx: f } = await import('./mockbase44.js'); return { ...m, useAuth: () => ({ user: f.user, isLoadingAuth: false, isAuthenticated: !!f.user }) }; });
 
 const results = [];
 const LOCKED = ['MenuItem', 'Coupon', 'StaffMember', 'StaffPayRate', 'Order', 'RestaurantTable', 'Customer', 'Promotion', 'MealDeal', 'DeliveryZone', 'NotificationTemplate', 'RestaurantMessage', 'SharedFile', 'Screen', 'ScreenCommandLog', 'MediaFile', 'PromotionalContent', 'MediaWallContent', 'MediaWallPlaylist', 'LayoutTemplate', 'WidgetConfiguration', 'WidgetLayout'];
@@ -300,6 +302,44 @@ describe('money tables: promotions, meal deals, delivery zones', () => {
     const mod = await import(`@/components/restaurant/${file}.jsx`);
     const r = mount(<mod.default restaurantId="r1" restaurant={makeRestaurant()} />, { restaurant: makeRestaurant() }); await flush(150, 3);
     note(`${label} screen mounts`, !crashed(r.container));
+  }, 20000);
+});
+
+describe('order and table data without an account', () => {
+  const GUEST_ORDER = { id: 'o1', restaurant_id: 'r1', restaurant_name: 'Tilbury Chicken', status: 'preparing', total: 12.5, subtotal: 12.5,
+    items: [{ name: 'Wings', quantity: 1, price: 12.5 }], created_date: new Date().toISOString(), order_type: 'delivery', delivery_address: '1 High St' };
+  it('guest Orders page: texted code, then their orders - never reads the order table', async () => {
+    reset({ user: null }); setCase('guest orders');
+    fx.fn.guestOrders = (a) => (a.action === 'request_code' ? { sent: true }
+      : a.action === 'verify_code' ? { token: 'a'.repeat(64), expires_at: new Date(Date.now() + 3600e3).toISOString(), orders: [GUEST_ORDER] }
+      : a.action === 'list' ? { orders: [GUEST_ORDER] } : {});
+    const mod = await import('@/pages/Orders.jsx');
+    const r = mount(<MemoryRouter><mod.default /></MemoryRouter>, { restaurant: makeRestaurant() }); await flush(150, 2);
+    note('guest Orders page mounts', !crashed(r.container));
+    const phone = r.container.querySelector('input[aria-label="Mobile number"]');
+    note('asks for the mobile number (no lookup by phone alone)', !!phone && !!buttonByText(r.container, 'Text me a code'));
+    fireEvent.change(phone, { target: { value: '07700 900123' } });
+    fireEvent.click(buttonByText(r.container, 'Text me a code')); await flush(150, 2);
+    const req = fx.calls.find(c => c[0] === 'invoke' && c[1] === 'guestOrders' && c[2]?.action === 'request_code');
+    note('a code is requested from the server', req?.[2]?.phone === '07700 900123');
+    const codeBox = r.container.querySelector('input[aria-label="6-digit code"]');
+    fireEvent.change(codeBox, { target: { value: '123456' } });
+    fireEvent.click(buttonByText(r.container, 'Show my orders')); await flush(200, 3);
+    note('after the code, their order is shown', (r.container.textContent || '').includes('Tilbury Chicken'));
+    note('the order table is never read from the browser', !fx.calls.some(c => c[0] === 'read' && c[1] === 'Order'));
+  }, 20000);
+  it('QR table page asks the server for the table', async () => {
+    reset({ user: null }); setCase('qr table');
+    const base = fx.fn.restaurantData;
+    fx.fn.restaurantData = (a) => (a.action === 'table_info' ? { table: { id: 't1', restaurant_id: 'r1', table_number: '7', status: 'available', is_active: true } } : base(a));
+    window.history.pushState({}, '', '/TableOrder?restaurant_id=r1&table_id=t1');
+    const mod = await import('@/pages/TableOrder.jsx');
+    const r = mount(<MemoryRouter><mod.default /></MemoryRouter>, { restaurant: makeRestaurant() }); await flush(200, 3);
+    note('QR page mounts', !crashed(r.container));
+    note('table looked up through restaurantData table_info', fx.calls.some(c => c[0] === 'invoke' && c[1] === 'restaurantData' && c[2]?.action === 'table_info' && c[2]?.table_id === 't1'));
+    note('the table list is never read from the browser', !fx.calls.some(c => c[0] === 'read' && c[1] === 'RestaurantTable'));
+    note('shows the table number', (r.container.textContent || '').includes('7'));
+    window.history.pushState({}, '', '/');
   }, 20000);
 });
 
