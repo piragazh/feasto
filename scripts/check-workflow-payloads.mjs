@@ -71,6 +71,16 @@ for (const [fn, name, direct] of [
       if (t?.call !== 'invoke_backend_function') continue;
       n++;
       const args = JSON.stringify(t.with?.args || {});
+      // Sweeps take no record on purpose: the record only STARTS the workflow,
+      // the function then scans for everything due (unpaid kiosk orders past
+      // their limit; Uber pushes waiting for a retry). Each must still be the
+      // sweep form, so a record-specific call can't slip through here empty.
+      const SWEEPS = {
+        expireUnpaidKioskOrders: (a) => Object.keys(a).length === 0,
+        uberEatsPushStatus: (a) => a.sweep === true,
+      };
+      const sweep = SWEEPS[t.with?.function_name];
+      if (sweep && sweep(t.with?.args || {})) continue;
       if (!legacy && !args.includes('.trigger.entity_id')) bad.push(`${wf.name} -> ${t.with?.function_name}`);
     }
   }
