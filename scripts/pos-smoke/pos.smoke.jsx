@@ -7,7 +7,7 @@ import { problems, setCase, installConsole, mount, flush, crashed, buttonByText,
 vi.mock('@/api/base44Client', async () => { const m = await import('./mockbase44.js'); return { base44: m.base44, default: m.base44 }; });
 
 const results = [];
-const LOCKED = ['MenuItem', 'Coupon', 'StaffMember', 'StaffPayRate', 'Order', 'RestaurantTable', 'Customer', 'Promotion', 'MealDeal', 'DeliveryZone'];
+const LOCKED = ['MenuItem', 'Coupon', 'StaffMember', 'StaffPayRate', 'Order', 'RestaurantTable', 'Customer', 'Promotion', 'MealDeal', 'DeliveryZone', 'NotificationTemplate', 'RestaurantMessage', 'SharedFile'];
 const READ_LOCKED = ['StaffMember', 'StaffPayRate', 'Coupon', 'Customer'];
 const directHits = [];   // browser writes/reads that would be refused once the tables are locked
 const admin = { id: 'u1', email: 'owner@example.com', role: 'admin', full_name: 'Owner' };
@@ -295,7 +295,7 @@ describe('stage 3: orders, tables, customers and coupons go through restaurantDa
 });
 
 describe('money tables: promotions, meal deals, delivery zones', () => {
-  for (const [file, label] of [['PromotionManagement', 'promotions'], ['MealDealsManagement', 'meal deals'], ['DeliveryZoneManagement', 'delivery zones']]) it(label, async () => {
+  for (const [file, label] of [['PromotionManagement', 'promotions'], ['MealDealsManagement', 'meal deals'], ['DeliveryZoneManagement', 'delivery zones'], ['NotificationTemplateEditor', 'message templates'], ['ReviewsManagement', 'reviews'], ['SharedFilesViewer', 'shared files'], ['RestaurantMessages', 'restaurant messages']]) it(label, async () => {
     reset({ user: manager }); setCase(label);
     const mod = await import(`@/components/restaurant/${file}.jsx`);
     const r = mount(<mod.default restaurantId="r1" restaurant={makeRestaurant()} />, { restaurant: makeRestaurant() }); await flush(150, 3);

@@ -199,6 +199,23 @@ ck('manager cannot change another restaurant\'s delivery fee', (await call({ act
     && tables.DeliveryZone[0].delivery_fee === 2.5);
 ck('manager adds a delivery zone to their own restaurant', (await call({ action: 'write', entity: 'DeliveryZone', op: 'create', data: { restaurant_id: 'r1', name: 'RM18', delivery_fee: 2 } })).status === 200);
 
+// ── templates, restaurant messages, reviews, shared files ──────────────────
+seed(); as(MGR);
+tables.NotificationTemplate = [{ id: 'nt2', restaurant_id: 'r2', template_text: 'Hi' }];
+tables.RestaurantMessage = [{ id: 'rmsg1', restaurant_id: 'r1', is_read: false }, { id: 'rmsg2', restaurant_id: 'r2', is_read: false }];
+tables.Review = [{ id: 'rv1', restaurant_id: 'r1', rating: 2 }, { id: 'rv2', restaurant_id: 'r2', rating: 1 }];
+tables.SharedFile = [{ id: 'sf1', title: 'Menu template', download_count: 3 }];
+ck('manager edits their own message templates only', (await call({ action: 'write', entity: 'NotificationTemplate', op: 'create', data: { restaurant_id: 'r1', template_text: 'Ready!' } })).status === 200
+    && (await call({ action: 'write', entity: 'NotificationTemplate', op: 'update', id: 'nt2', data: { template_text: 'x' } })).status === 403);
+ck('manager marks their own platform message read, not another restaurant\'s', (await call({ action: 'write', entity: 'RestaurantMessage', op: 'update', id: 'rmsg1', data: { is_read: true } })).status === 200
+    && (await call({ action: 'write', entity: 'RestaurantMessage', op: 'delete', id: 'rmsg2' })).status === 403);
+ck('restaurants cannot send platform messages', (await call({ action: 'write', entity: 'RestaurantMessage', op: 'create', data: { restaurant_id: 'r1' } })).status === 400);
+ck('manager replies to their own reviews only', (await call({ action: 'write', entity: 'Review', op: 'update', id: 'rv1', data: { restaurant_reply: 'Sorry' } })).status === 200
+    && (await call({ action: 'write', entity: 'Review', op: 'update', id: 'rv2', data: { moderation_status: 'hidden' } })).status === 403);
+ck('restaurants cannot delete or write reviews through the server route', (await call({ action: 'write', entity: 'Review', op: 'delete', id: 'rv1' })).status === 400
+    && (await call({ action: 'write', entity: 'Review', op: 'create', data: { restaurant_id: 'r1', rating: 5 } })).status === 400);
+ck('shared-file download counted', (await call({ action: 'count_shared_file_download', id: 'sf1' })).status === 200 && tables.SharedFile[0].download_count === 4);
+
 const good = checks.filter(Boolean).length;
 console.log(`\n  ${good}/${checks.length} correct`);
 if (good !== checks.length) process.exit(1);
