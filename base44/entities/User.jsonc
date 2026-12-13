@@ -89,6 +89,45 @@
       "type": "boolean",
       "default": false,
       "description": "User has opted out of promotional SMS/WhatsApp"
+    },
+    "restaurant_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Restaurants this account manages. Set only by the server from RestaurantManager records (restaurantData sync); order and table access rules trust it, so users cannot change it.",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "collaborator_role": "editor"
+          }
+        }
+      }
+    },
+    "driver_record_id": {
+      "type": "string",
+      "description": "This account's Driver record. Set only by the server; the order access rule trusts it.",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "collaborator_role": "editor"
+          }
+        }
+      }
+    },
+    "driver_restaurant_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Restaurants this account drives for. Set only by the server; the order access rule trusts it.",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "collaborator_role": "editor"
+          }
+        }
+      }
     }
   },
   "required": [

@@ -41,6 +41,9 @@
  *                           | Screen | MediaFile | PromotionalContent | MediaWallContent | MediaWallPlaylist
  *                           | LayoutTemplate | WidgetConfiguration | WidgetLayout
  *   count_shared_file_download { id }  - a restaurant opened a shared file
+ *   table_info      { restaurant_id, table_id }  - public: a QR table's number and state
+ *   sync_my_access  {}                 - copy my manager/driver access onto my account
+ *   sync_access     { email }          - admin: the same for another account
  *                   op:     create | update | delete | bulkCreate (MenuItem, Screen)
  *                   Order: update only (orders are created by the order functions)
  *
@@ -139,6 +142,25 @@ async function pinFields(rawPin) {
 
 const deny = (msg = 'You do not manage this restaurant') => Response.json({ error: msg }, { status: 403 });
 
+const sameList = (a, b) => {
+    const x = [...new Set(a || [])].sort(), y = [...new Set(b || [])].sort();
+    return x.length === y.length && x.every((v, i) => v === y[i]);
+};
+
+/** Copy an account's restaurants (active manager records) and driver record onto its user. */
+async function syncAccess(db, u) {
+    const emails = [...new Set([u.email, String(u.email || '').toLowerCase()].filter(Boolean))];
+    const managers = (await Promise.all(emails.map(e => db.RestaurantManager.filter({ user_email: e }).catch(() => [])))).flat();
+    const restaurant_ids = [...new Set(managers.filter(m => m.is_active !== false).flatMap(m => m.restaurant_ids || []))].sort();
+    const drivers = (await Promise.all(emails.map(e => db.Driver.filter({ email: e }).catch(() => [])))).flat();
+    const d = drivers[0] || null;
+    const want = { restaurant_ids, driver_record_id: d ? d.id : null, driver_restaurant_ids: d ? [...new Set(d.restaurant_ids || [])].sort() : [] };
+    const changed = !sameList(u.restaurant_ids, want.restaurant_ids) || (u.driver_record_id || null) !== want.driver_record_id
+        || !sameList(u.driver_restaurant_ids, want.driver_restaurant_ids);
+    if (changed) await db.User.update(u.id, want);
+    return { synced: true, changed, ...want };
+}
+
 Deno.serve(async (req) => {
     if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 });
     try {
@@ -166,8 +188,36 @@ Deno.serve(async (req) => {
             return Response.json({ coupons: found.filter(Boolean).map(c => pick(c, PUBLIC_COUPON_FIELDS)) });
         }
 
+        // ── public: the table a QR code points at (table number and state only) ──
+        // The QR ordering page is used without an account, and the table list is
+        // closed to browsers, so it asks here.
+        if (action === 'table_info') {
+            const rid = typeof body.restaurant_id === 'string' ? body.restaurant_id : '';
+            const tid = typeof body.table_id === 'string' ? body.table_id : '';
+            if (!rid || !tid) return Response.json({ table: null });
+            const t = (await db.RestaurantTable.filter({ id: tid, restaurant_id: rid }))?.[0];
+            if (!t || t.is_active === false) return Response.json({ table: null });
+            return Response.json({ table: { id: t.id, restaurant_id: t.restaurant_id, table_number: t.table_number, status: t.status, is_active: t.is_active !== false } });
+        }
+
         const user = await base44.auth.me().catch(() => null);
         if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+
+        // ── the account's own restaurant / driver access list ────────────────
+        // Order and table read rules trust user.restaurant_ids, driver_record_id and
+        // driver_restaurant_ids. Users cannot edit those fields; only this does,
+        // copying them from the admin-managed RestaurantManager and Driver records.
+        if (action === 'sync_my_access') {
+            return Response.json(await syncAccess(db, user));
+        }
+        if (action === 'sync_access') {
+            if (user.role !== 'admin') return deny('Admins only');
+            const email = typeof body.email === 'string' ? body.email.trim() : '';
+            if (!email) return Response.json({ error: 'email is required' }, { status: 400 });
+            const target = (await db.User.filter({ email }))?.[0] || (await db.User.filter({ email: email.toLowerCase() }))?.[0];
+            if (!target) return Response.json({ synced: false, reason: 'no account yet' });
+            return Response.json(await syncAccess(db, target));
+        }
 
         // Restaurants this caller may change. null = all (admin).
         let scope = null;
