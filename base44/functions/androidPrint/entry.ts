@@ -92,13 +92,14 @@ const PRINTER_SUBS = {
 /** One character -> the bytes the printer should get (1 byte, or an ASCII spelling). */
 function printerChar(ch) {
     const code = ch.codePointAt(0);
-    if (code === 0x0A || code === 0x0D || code === 0x09 || (code >= 0x20 && code < 0x7F)) return [code];
+    // ASCII and control bytes pass through as they are: ESC/POS commands built
+    // as strings (ESC @, GS V ...) must reach the printer unchanged.
+    if (code < 0x7F) return [code];
     if (CP437[ch] != null) return [CP437[ch]];
     if (PRINTER_SUBS[ch] != null) return Array.from(PRINTER_SUBS[ch], c => c.charCodeAt(0));
     // é written as e + accent, etc: keep the letter, drop the accent.
     const base = ch.normalize('NFD').replace(/[̀-ͯ]/g, '');
     if (base && base !== ch && base.length === 1 && base.charCodeAt(0) < 0x7F) return [base.charCodeAt(0)];
-    if (code < 0x20) return [];                 // other control characters: drop
     return code > 0xFFFF ? [] : [0x3F];         // emoji: drop; anything else: "?"
 }
 

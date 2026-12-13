@@ -33,6 +33,7 @@ ck('accents map to code page 437 (Café -> 43 61 66 82)', hex(encodePrinterText(
 ck('characters outside the page are spelled out (€5, “x”, –)', String.fromCharCode(...encodePrinterText('€5 “x” –')) === 'EUR5 "x" -');
 ck('emoji are dropped, not printed as junk', String.fromCharCode(...encodePrinterText('Hot 🌶 wings')) === 'Hot  wings');
 ck('Rs prices are untouched', String.fromCharCode(...encodePrinterText('Rs 1,250.00')) === 'Rs 1,250.00');
+ck('ESC/POS commands written as strings pass through unchanged', hex(encodePrinterText('\x1B@\x1DV\x41\x00')) === '1b 40 1d 56 41 00');
 ck('job start: leave Chinese mode, select code page 437', hex(new Uint8Array(PRINTER_TEXT_INIT)) === '1c 2e 1b 74 00');
 
 const good = checks.filter(Boolean).length;
