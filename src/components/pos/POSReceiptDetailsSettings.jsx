@@ -21,8 +21,9 @@ export default function POSReceiptDetailsSettings({ restaurantId, restaurant }) 
     const save = async () => {
         setSaving(true);
         try {
-            const res = await saveRestaurantSettings(restaurantId, { vat_number: vat });
-            const saved = res?.restaurant?.vat_number ?? vat.trim().toUpperCase();
+            // Same clean-up the server applies (updateRestaurantSettings).
+            const saved = vat.toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 20);
+            await saveRestaurantSettings(restaurantId, { vat_number: saved });
             setVat(saved);
             setSavedVat(saved);
             toast.success(saved ? `VAT number ${saved} will print on receipts` : 'VAT number removed from receipts');
@@ -46,7 +47,7 @@ export default function POSReceiptDetailsSettings({ restaurantId, restaurant }) 
                     <span className="text-sm font-semibold">VAT number</span>
                     <Input value={vat} onChange={(e) => setVat(e.target.value)} placeholder="e.g. GB123456789" maxLength={20} className="h-11 mt-1 text-base" />
                 </label>
-                <Button type="button" className="h-11" disabled={saving || vat.trim().toUpperCase() === savedVat} onClick={save}>{saving ? 'Saving…' : 'Save'}</Button>
+                <Button type="button" className="h-11" disabled={saving || vat.toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim() === savedVat} onClick={save}>{saving ? 'Saving…' : 'Save'}</Button>
             </CardContent>
         </Card>
     );
