@@ -13,6 +13,7 @@ import TakeoverScreen, { isTakeoverActive } from './TakeoverScreen';
 import AdSlide, { isAdPlayable, adNeedsMenu, adCouponId } from './AdSlide';
 import { measureDrawing } from './screenResolution';
 import { offerImageUrls } from './offerLogic';
+import { lookupCouponsByIds } from '@/lib/restaurantData';
 
 // --- localStorage cache helpers ---
 // The cache stores RAW records; schedules are applied at display time so an
@@ -295,8 +296,8 @@ export default function ScreenDisplay({ restaurantId, screenName, embedded = fal
     const { data: queriedCoupons } = useQuery({
         queryKey: ['screen-ad-coupons', restaurantId, adCouponIds.join(',')],
         queryFn: async () => {
-            const rows = await Promise.all(adCouponIds.map(id => base44.entities.Coupon.filter({ id }).catch(() => [])));
-            const data = rows.flat();
+            // Public lookup by id (a screen may run without an account).
+            const data = await lookupCouponsByIds(adCouponIds).catch(() => []);
             writeCache(`coupons_${restaurantId}`, data);
             return data;
         },

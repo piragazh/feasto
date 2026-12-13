@@ -19,6 +19,7 @@ import {
     advertisableCoupons, isPlatformCoupon, couponExpiry, describeCoupon, adEligibleItems, pickCategoryItems, buildContentRecord,
 } from './aiAdLogic';
 import { AiAllowanceBadge, useAiAllowance, useRefreshAllowance, allowanceUsedUp, generateAiPictures } from './aiAllowance';
+import { listCoupons } from '@/lib/restaurantData';
 
 /**
  * AI ad generator for Screen Studio.
@@ -115,12 +116,9 @@ export default function AIContentGenerator({
         queryKey: ['coupons-ai', restaurantId],
         // This restaurant's own coupons plus MealDrop-wide ones (no restaurant set).
         queryFn: async () => {
-            const [own, platform] = await Promise.all([
-                base44.entities.Coupon.filter({ restaurant_id: restaurantId }),
-                base44.entities.Coupon.filter({ restaurant_id: null }).catch(() => []),
-            ]);
+            const all = await listCoupons(restaurantId, { includeGlobal: true });
             const seen = new Set();
-            return [...own, ...platform].filter(c => c && !seen.has(c.id) && seen.add(c.id));
+            return all.filter(c => c && !seen.has(c.id) && seen.add(c.id));
         },
         enabled: !!restaurantId,
     });

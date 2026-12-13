@@ -13,7 +13,7 @@ import { toast } from 'sonner';
 import CampaignComposer from '@/components/crm/CampaignComposer';
 import ClearExpiredCouponsButton from '@/components/coupons/ClearExpiredCouponsButton';
 import { useMoney } from '@/lib/MoneyContext';
-import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
+import { createRecord, deleteRecord, listCoupons, updateRecord } from '@/lib/restaurantData';
 
 const DISCOUNT_TYPES = [
     { value: 'percentage', label: '% Off', icon: Percent, color: 'text-blue-600', bgColor: 'bg-blue-50' },
@@ -64,7 +64,7 @@ export default function CouponsManagement({ restaurantId, restaurantName }) {
 
     const { data: coupons = [] } = useQuery({
         queryKey: ['restaurant-coupons', restaurantId],
-        queryFn: () => base44.entities.Coupon.filter({ restaurant_id: restaurantId }),
+        queryFn: () => listCoupons(restaurantId),
     });
 
     const logAudit = (action, resource_id, before_value, after_value) => {

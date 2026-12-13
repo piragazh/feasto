@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Tag, Loader2, Check, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useMoney } from '@/lib/MoneyContext';
+import { lookupCouponByCode } from '@/lib/restaurantData';
 
 export default function CouponInput({ restaurantId, subtotal, onCouponApply }) {
     const { money } = useMoney();
@@ -24,7 +25,7 @@ export default function CouponInput({ restaurantId, subtotal, onCouponApply }) {
         if (!code.trim()) { toast.error('Please enter a coupon code'); return; }
         setIsValidating(true);
         try {
-            const coupons = await base44.entities.Coupon.filter({ code: code.toUpperCase().trim() });
+            const coupons = await lookupCouponByCode(code.toUpperCase().trim());
             if (coupons.length === 0) { toast.error('Invalid coupon code'); setIsValidating(false); return; }
 
             const coupon = coupons[0];

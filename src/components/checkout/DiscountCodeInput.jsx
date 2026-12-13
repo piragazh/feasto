@@ -17,6 +17,7 @@ import { toast } from 'sonner';
 import { isWithinInterval } from 'date-fns';
 import { useEffect } from 'react';
 import { useMoney } from '@/lib/MoneyContext';
+import { lookupCouponByCode } from '@/lib/restaurantData';
 
 const MAX_COUPONS = 3; // Must match server MAX_COUPONS_PER_ORDER
 
@@ -58,7 +59,9 @@ export default function DiscountCodeInput({ restaurantId, subtotal, cartItems = 
 
         try {
             // Try coupon first
-            const coupons = await base44.entities.Coupon.filter({ code: upperCode });
+            // Looked up on the server by exact code: the Coupon table is closed to
+            // browsers so nobody can list every code (restaurantData lookup_coupon).
+            const coupons = await lookupCouponByCode(upperCode);
             if (coupons.length > 0) {
                 await validateCoupon(coupons[0]);
                 setIsValidating(false);

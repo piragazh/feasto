@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import CustomerProfileModal from './CustomerProfileModal';
 import { useRegionCountry } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
-import { createRecord } from '@/lib/restaurantData';
+import { createRecord, findCustomers } from '@/lib/restaurantData';
 
 const COLLECTION_TIMES = ['ASAP', '10 min', '15 min', '20 min', '25 min', '30 min', '45 min', '1 hour'];
 
@@ -86,7 +86,7 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
         if (!phone || phone.length < 5) return;
         setSearching(true);
         try {
-            const customers = await base44.entities.Customer.filter({ phone_number: phone, restaurant_id: restaurantId });
+            const customers = await findCustomers(restaurantId, { phone });
             if (customers.length > 0) {
                 const customer = customers[0];
                 const defaultAddr = customer.saved_addresses?.find(a => a.is_default)?.address || customer.delivery_address || '';
@@ -116,7 +116,7 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
             // to the server - meaning this only ever searches the most recent
             // 500 customers. Acceptable for a single site; if a restaurant grows
             // past that, a dedicated search function would be needed.
-            const customers = await base44.entities.Customer.filter({ restaurant_id: restaurantId }, '-created_date', 500);
+            const customers = await findCustomers(restaurantId, { limit: 500 });
             const matches = customers.filter(c =>
                 c.delivery_address?.toLowerCase().includes(postcode.toLowerCase().replace(/\s/g, ''))
                 || c.delivery_address?.toLowerCase().includes(postcode.toLowerCase())
