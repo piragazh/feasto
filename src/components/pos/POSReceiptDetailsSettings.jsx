@@ -14,19 +14,26 @@ import { toast } from 'sonner';
  */
 export default function POSReceiptDetailsSettings({ restaurantId, restaurant }) {
     const [vat, setVat] = useState(restaurant?.vat_number || '');
+    const [phone, setPhone] = useState(restaurant?.phone || '');
+    const [savedPhone, setSavedPhone] = useState(restaurant?.phone || '');
     const [savedVat, setSavedVat] = useState(restaurant?.vat_number || '');
     const [saving, setSaving] = useState(false);
     useEffect(() => { setVat(restaurant?.vat_number || ''); setSavedVat(restaurant?.vat_number || ''); }, [restaurant?.vat_number]);
+    useEffect(() => { setPhone(restaurant?.phone || ''); setSavedPhone(restaurant?.phone || ''); }, [restaurant?.phone]);
+    const cleanVat = (v) => v.toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 20);
+    const cleanPhone = (v) => v.replace(/[^0-9+() -]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    const dirty = cleanVat(vat) !== savedVat || cleanPhone(phone) !== savedPhone;
 
     const save = async () => {
         setSaving(true);
         try {
             // Same clean-up the server applies (updateRestaurantSettings).
-            const saved = vat.toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 20);
-            await saveRestaurantSettings(restaurantId, { vat_number: saved });
-            setVat(saved);
-            setSavedVat(saved);
-            toast.success(saved ? `VAT number ${saved} will print on receipts` : 'VAT number removed from receipts');
+            const saved = cleanVat(vat);
+            const savedTel = cleanPhone(phone);
+            await saveRestaurantSettings(restaurantId, { vat_number: saved, phone: savedTel });
+            setVat(saved); setSavedVat(saved);
+            setPhone(savedTel); setSavedPhone(savedTel);
+            toast.success('Receipt details saved - they print on the next receipt');
         } catch (e) {
             toast.error('Could not save: ' + (e?.message || 'unknown error'));
         } finally {
@@ -39,15 +46,19 @@ export default function POSReceiptDetailsSettings({ restaurantId, restaurant }) 
             <CardHeader>
                 <CardTitle className="flex items-center gap-2"><ReceiptText className="h-5 w-5" /> Receipt Details</CardTitle>
                 <CardDescription>
-                    If the restaurant is VAT-registered, add its VAT number so it prints on customer receipts. Leave empty if not registered.
+                    The shop phone number and, if the restaurant is VAT-registered, its VAT number - both print on customer receipts. Leave VAT empty if not registered.
                 </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-wrap items-end gap-2">
-                <label className="flex-1 min-w-[220px]">
+                <label className="flex-1 min-w-[200px]">
+                    <span className="text-sm font-semibold">Shop phone (on receipts)</span>
+                    <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="e.g. 01375 123456" maxLength={24} inputMode="tel" className="h-11 mt-1 text-base" />
+                </label>
+                <label className="flex-1 min-w-[200px]">
                     <span className="text-sm font-semibold">VAT number</span>
                     <Input value={vat} onChange={(e) => setVat(e.target.value)} placeholder="e.g. GB123456789" maxLength={20} className="h-11 mt-1 text-base" />
                 </label>
-                <Button type="button" className="h-11" disabled={saving || vat.toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim() === savedVat} onClick={save}>{saving ? 'Saving…' : 'Save'}</Button>
+                <Button type="button" className="h-11" disabled={saving || !dirty} onClick={save}>{saving ? 'Saving…' : 'Save'}</Button>
             </CardContent>
         </Card>
     );

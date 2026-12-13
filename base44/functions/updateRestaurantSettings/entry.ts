@@ -107,7 +107,6 @@ const ALLOWED_FIELDS = new Set([
     'qr_ordering_enabled',
     'kds_stations',
     'vat_number',
-    'phone',
 ]);
 
 // ── Brand Studio validation ──────────────────────────────────────────────────
