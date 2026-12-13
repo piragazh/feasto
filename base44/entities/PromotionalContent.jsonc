@@ -44,7 +44,7 @@
         "menu_widget",
         "order_board"
       ],
-      "description": "Widget type \u2014 used when media_type is 'widget'"
+      "description": "Widget type — used when media_type is 'widget'"
     },
     "widget_config_id": {
       "type": "string",
@@ -249,13 +249,27 @@
           "items": {
             "type": "object",
             "properties": {
-              "name": { "type": "string" },
-              "detail": { "type": "string" },
-              "price": { "type": "string" },
-              "unit": { "type": "string" },
-              "offer": { "type": "string" },
-              "was": { "type": "string" },
-              "image_url": { "type": "string" }
+              "name": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "price": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              },
+              "offer": {
+                "type": "string"
+              },
+              "was": {
+                "type": "string"
+              },
+              "image_url": {
+                "type": "string"
+              }
             }
           }
         }
@@ -265,5 +279,22 @@
   "required": [
     "restaurant_id",
     "media_type"
-  ]
+  ],
+  "rls": {
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
 }
