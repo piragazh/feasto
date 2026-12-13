@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Check, X, ChevronRight, ChevronLeft } from 'lucide-react';
@@ -237,6 +237,8 @@ export default function POSItemCustomizationV2({ item, open, onClose, onConfirm,
     return (
         <Dialog open={open} onOpenChange={onClose}>
             <DialogContent hideClose className={`${bg} border ${divider} p-0 flex flex-col ${v2 ? 'max-w-2xl pos-sheet' : 'max-w-lg'} w-full max-h-[90dvh]`}>
+                {/* Named for screen readers; the visible heading is the item name below. */}
+                <DialogTitle className="sr-only">{item?.name || 'Item options'}</DialogTitle>
 
                 {/* Header */}
                 <div className={`flex items-center justify-between px-5 py-4 border-b ${divider} flex-shrink-0`}>

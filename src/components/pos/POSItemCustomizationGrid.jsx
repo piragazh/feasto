@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Check, X } from 'lucide-react';
@@ -134,6 +134,8 @@ export default function POSItemCustomizationGrid({ item, open, onClose, onConfir
     return (
         <Dialog open={open} onOpenChange={onClose}>
             <DialogContent hideClose className={`${bg} border ${divider} p-0 flex flex-col max-w-xl w-full max-h-[90dvh]`}>
+                {/* Named for screen readers; the visible heading is the item name below. */}
+                <DialogTitle className="sr-only">{item?.name || 'Item options'}</DialogTitle>
                 {/* Header */}
                 <div className={`flex items-center justify-between px-5 py-4 border-b ${divider} flex-shrink-0`}>
                     <div>

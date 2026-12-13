@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Check, X, ChevronRight, ChevronLeft } from 'lucide-react';
@@ -169,6 +169,8 @@ export default function POSItemCustomizationFullscreen({ item, open, onClose, on
     return (
         <Dialog open={open} onOpenChange={onClose}>
             <DialogContent hideClose className={`${bg} border-0 p-0 flex flex-col w-full h-full max-w-full max-h-full rounded-none`} style={{ width: '100vw', height: '100vh', maxWidth: '100vw', maxHeight: '100vh' }}>
+                {/* Named for screen readers; the visible heading is the item name below. */}
+                <DialogTitle className="sr-only">{item?.name || 'Item options'}</DialogTitle>
 
                 {/* Top bar */}
                 <div className={`flex items-center justify-between px-6 py-4 border-b ${divider} flex-shrink-0`}>
