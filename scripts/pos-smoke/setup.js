@@ -1,0 +1,25 @@
+import 'fake-indexeddb/auto';
+import { vi } from 'vitest';
+window.matchMedia = window.matchMedia || ((q) => ({ matches: false, media: q, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return false; } }));
+globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+globalThis.IntersectionObserver = class { constructor(cb) { this.cb = cb; } observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } };
+Element.prototype.scrollIntoView = Element.prototype.scrollIntoView || function () {};
+Element.prototype.scrollTo = Element.prototype.scrollTo || function () {};
+Element.prototype.hasPointerCapture = Element.prototype.hasPointerCapture || (() => false);
+Element.prototype.setPointerCapture = Element.prototype.setPointerCapture || (() => {});
+Element.prototype.releasePointerCapture = Element.prototype.releasePointerCapture || (() => {});
+window.scrollTo = () => {};
+window.open = vi.fn(() => null);
+window.print = vi.fn();
+HTMLCanvasElement.prototype.getContext = () => null;
+URL.createObjectURL = URL.createObjectURL || (() => 'blob:x');
+URL.revokeObjectURL = URL.revokeObjectURL || (() => {});
+class FakeAudio { constructor() { this.currentTime = 0; this.destination = {}; this.state = 'running'; } createOscillator() { return { connect() {}, start() {}, stop() {}, frequency: { setValueAtTime() {}, value: 0 }, type: 'sine' }; } createGain() { return { connect() {}, gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {}, linearRampToValueAtTime() {}, value: 1 } }; } resume() { return Promise.resolve(); } close() { return Promise.resolve(); } }
+window.AudioContext = FakeAudio; window.webkitAudioContext = FakeAudio;
+window.HTMLMediaElement.prototype.play = () => Promise.resolve();
+window.HTMLMediaElement.prototype.pause = () => {};
+globalThis.Audio = class { constructor() {} play() { return Promise.resolve(); } pause() {} };
+Object.defineProperty(navigator, 'vibrate', { value: () => true, configurable: true });
+if (!window.speechSynthesis) window.speechSynthesis = { speak() {}, cancel() {}, getVoices: () => [] };
+globalThis.SpeechSynthesisUtterance = globalThis.SpeechSynthesisUtterance || class { constructor(t) { this.text = t; } };
+if (!globalThis.Notification) globalThis.Notification = class { static permission = 'denied'; static requestPermission() { return Promise.resolve('denied'); } };
