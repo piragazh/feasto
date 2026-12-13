@@ -315,7 +315,7 @@ describe('order and table data without an account', () => {
       : a.action === 'list' ? { orders: [GUEST_ORDER] } : {});
     const mod = await import('@/pages/Orders.jsx');
     const r = mount(<MemoryRouter><mod.default /></MemoryRouter>, { restaurant: makeRestaurant() }); await flush(150, 2);
-    note('guest Orders page mounts', !crashed(r.container));
+    note('guest Orders page mounts', !crashed(r.container), (r.container.textContent || '').replace(/\s+/g, ' ').slice(0, 300));
     const phone = r.container.querySelector('input[aria-label="Mobile number"]');
     note('asks for the mobile number (no lookup by phone alone)', !!phone && !!buttonByText(r.container, 'Text me a code'));
     fireEvent.change(phone, { target: { value: '07700 900123' } });
