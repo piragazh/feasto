@@ -58,6 +58,9 @@ export function restaurantData(fx) {
     if (a.action === 'list_staff') return { staff: (fx.data.StaffMember || []).filter(s => s.restaurant_id === a.restaurant_id && (!a.active_only || s.is_active)).map(strip) };
     if (a.action === 'my_staff') return { staff: [] };
     if (a.action === 'list_pay_rates') return { rates: [] };
+    if (a.action === 'list_coupons') return { coupons: (fx.data.Coupon || []).filter(c => c.restaurant_id === a.restaurant_id || (a.include_global && !c.restaurant_id)) };
+    if (a.action === 'lookup_coupon') return { coupons: (fx.data.Coupon || []).filter(c => (a.code && c.code === String(a.code).trim().toUpperCase()) || (a.ids || []).includes(c.id)) };
+    if (a.action === 'find_customers') return { customers: (fx.data.Customer || []).filter(c => c.restaurant_id === a.restaurant_id && (!a.phone || c.phone_number === a.phone)) };
     if (a.action === 'write') return { record: { id: a.id || 'w1', ...(a.data || {}), has_pin: !!a.data?.pin }, records: a.items || [], count: (a.items || []).length };
     return { error: 'unknown' };
   };

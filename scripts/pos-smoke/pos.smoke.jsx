@@ -7,7 +7,8 @@ import { problems, setCase, installConsole, mount, flush, crashed, buttonByText,
 vi.mock('@/api/base44Client', async () => { const m = await import('./mockbase44.js'); return { base44: m.base44, default: m.base44 }; });
 
 const results = [];
-const LOCKED = ['MenuItem', 'Coupon', 'StaffMember', 'StaffPayRate'];
+const LOCKED = ['MenuItem', 'Coupon', 'StaffMember', 'StaffPayRate', 'Order', 'RestaurantTable', 'Customer'];
+const READ_LOCKED = ['StaffMember', 'StaffPayRate', 'Coupon', 'Customer'];
 const directHits = [];   // browser writes/reads that would be refused once the tables are locked
 const admin = { id: 'u1', email: 'owner@example.com', role: 'admin', full_name: 'Owner' };
 const manager = { id: 'u2', email: 'tilbury@example.com', role: 'user', full_name: 'Tilbury' };
@@ -15,12 +16,12 @@ beforeAll(() => { installConsole(); });
 afterEach(() => {
   for (const c of fx.calls) {
     if (['create', 'update', 'delete', 'bulkCreate'].includes(c[0]) && LOCKED.includes(c[1])) directHits.push(`${c[0]} ${c[1]}`);
-    if (c[0] === 'read' && ['StaffMember', 'StaffPayRate'].includes(c[1])) directHits.push(`read ${c[1]}`);
+    if (c[0] === 'read' && READ_LOCKED.includes(c[1])) directHits.push(`read ${c[1]}`);
   }
   cleanup(); localStorage.clear(); sessionStorage.clear(); document.documentElement.removeAttribute('data-pos-v2');
 });
 afterAll(async () => {
-  results.push({ name: 'no browser write to menu/coupon/staff/pay-rate tables, no browser read of staff or pay rates', ok: directHits.length === 0, extra: [...new Set(directHits)].join(', ') });
+  results.push({ name: 'no browser write to menu/coupon/staff/pay-rate/order/table/customer tables, no browser read of staff, pay rates, coupons or customers', ok: directHits.length === 0, extra: [...new Set(directHits)].join(', ') });
   const fs = await import('node:fs'); fs.writeFileSync('/tmp/pos-smoke-out.json', JSON.stringify({ results, problems }, null, 1));
 });
 function reset(over = {}) {
@@ -249,6 +250,47 @@ describe('menu, coupons and staff are written through restaurantData', () => {
     const { default: POSLabourReport } = await import('@/components/pos/POSLabourReport.jsx');
     const r = mount(<POSLabourReport restaurantId="r1" restaurant={makeRestaurant()} activeStaffMember={staff[3]} posTheme="dark" />, { restaurant: makeRestaurant() }); await flush(150, 3);
     note('labour report mounts, pay rates via restaurantData', !crashed(r.container) && invokes('restaurantData').some(c => c[2].action === 'list_pay_rates'));
+  }, 30000);
+});
+
+describe('stage 3: orders, tables, customers and coupons go through restaurantData', () => {
+  it('KDS bump saves through restaurantData', async () => {
+    reset({ user: manager }); setCase('kds bump');
+    const { default: KDS } = await import('@/components/kds/KitchenDisplaySystem.jsx');
+    const r = mount(<KDS restaurant={makeRestaurant()} />, { restaurant: makeRestaurant() }); await flush(150, 3);
+    note('KDS warms restaurantData on open', invokes('restaurantData').some(c => c[2].warmup));
+    const bump = [...document.querySelectorAll('button')].find(b => /^(Start|Accept|Bump|Ready|Preparing|Mark ready|Done)/i.test(b.textContent.trim()));
+    if (bump) { fireEvent.click(bump); await flush(150, 2); }
+    const w = invokes('restaurantData').find(c => c[2].action === 'write');
+    note('KDS: ticket change -> restaurantData Order update', !crashed(r.container) && w?.[2]?.entity === 'Order' && w?.[2]?.op === 'update', `bump=${bump?.textContent?.trim()?.slice(0, 20)} ${JSON.stringify(w?.[2] || {}).slice(0, 100)}`);
+  }, 30000);
+  it('seating a table saves through restaurantData', async () => {
+    reset({ user: manager }); setCase('seat');
+    const { default: SeatTableDialog } = await import('@/components/pos/SeatTableDialog.jsx');
+    mount(<SeatTableDialog open onClose={() => {}} table={makeData().RestaurantTable[1]} onSeated={() => {}} onStartOrder={() => {}} isDark />, { restaurant: makeRestaurant(), staff: staff[3] }); await flush(100, 2);
+    const go = [...document.querySelectorAll('[role="dialog"] button')].reverse().find(b => /^Seat/i.test(b.textContent.trim()) && !b.disabled);
+    if (go) { fireEvent.click(go); await flush(150, 2); }
+    const w = invokes('restaurantData').find(c => c[2].action === 'write');
+    note('seat table -> restaurantData RestaurantTable update', w?.[2]?.entity === 'RestaurantTable' && w?.[2]?.op === 'update' && w?.[2]?.id === 't2', `go=${!!go}`);
+  }, 30000);
+  it('guest checkout coupon lookup', async () => {
+    reset({ user: null }); setCase('checkout coupon');
+    const { default: DiscountCodeInput } = await import('@/components/checkout/DiscountCodeInput.jsx');
+    const r = mount(<DiscountCodeInput restaurantId="r1" subtotal={20} cartItems={[]} appliedCoupons={[]} onCouponApply={() => {}} onPromotionApply={() => {}} appliedPromotions={[]} />, { restaurant: makeRestaurant() }); await flush(80, 1);
+    const input = document.querySelector('input'); if (input) fireEvent.change(input, { target: { value: 'ten' } });
+    const apply = [...document.querySelectorAll('button')].find(b => /Apply/i.test(b.textContent)); if (apply) { fireEvent.click(apply); await flush(150, 2); }
+    const l = invokes('restaurantData').find(c => c[2].action === 'lookup_coupon');
+    note('checkout: coupon looked up by code on the server', !crashed(r.container) && l?.[2]?.code === 'TEN', `input=${!!input} apply=${!!apply}`);
+  }, 30000);
+  it('phone order: customer lookup', async () => {
+    reset({ user: manager }); setCase('phone lookup');
+    fx.data.Customer = [{ id: 'cu1', restaurant_id: 'r1', phone_number: '07700900000', name: 'Jo Bloggs', delivery_address: '2 Dock Rd' }];
+    const { default: PhoneOrderDialog } = await import('@/components/pos/PhoneOrderDialog.jsx');
+    const r = mount(<PhoneOrderDialog open onClose={() => {}} orderType="phone_collection" onOrderTypeChange={() => {}} isDark restaurantId="r1" onDetailsChange={() => {}} />, { restaurant: makeRestaurant(), staff: staff[3] }); await flush(80, 1);
+    const tel = [...document.querySelectorAll('input')].find(i => i.type === 'tel' || /phone/i.test(i.placeholder || '') || /07/.test(i.placeholder || ''));
+    if (tel) { fireEvent.change(tel, { target: { value: '07700900000' } }); fireEvent.blur(tel); await flush(700, 2); }
+    const l = invokes('restaurantData').find(c => c[2].action === 'find_customers');
+    note('phone order: customer found through restaurantData', !crashed(r.container) && !!l, `tel=${!!tel}`);
   }, 30000);
 });
 
