@@ -143,6 +143,11 @@ export function buildReceiptBytes(order, restaurant, config, openCashDrawer = fa
     if (restaurant?.phone && restaurant.phone !== 'null' && !isCompact) {
         add(`Tel: ${restaurant.phone}\n`);
     }
+    // A VAT-registered business must show its VAT number on a VAT receipt.
+    // Printed whenever the restaurant has one set (POS Settings, Receipt details).
+    if (restaurant?.vat_number && !isKitchen) {
+        add(`VAT No: ${String(restaurant.vat_number).slice(0, 24)}\n`);
+    }
     if (config.header_text) {
         blank();
         add(`${config.header_text}\n`);

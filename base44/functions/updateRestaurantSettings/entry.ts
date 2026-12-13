@@ -106,6 +106,7 @@ const ALLOWED_FIELDS = new Set([
     'quick_sale_items',
     'qr_ordering_enabled',
     'kds_stations',
+    'vat_number',
 ]);
 
 // ── Brand Studio validation ──────────────────────────────────────────────────
@@ -416,6 +417,12 @@ Deno.serve(async (req) => {
                     ...history,
                 ].slice(0, BRANDING_HISTORY_LIMIT);
             }
+        }
+
+        // VAT number: printed on receipts, so letters, digits and spaces only.
+        if ('vat_number' in safeUpdates) {
+            const v = String(safeUpdates.vat_number ?? '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 20);
+            safeUpdates.vat_number = v;
         }
 
         // Kitchen stations: a short, clean list (mirrors normaliseStations in

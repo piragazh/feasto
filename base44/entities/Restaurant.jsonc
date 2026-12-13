@@ -569,6 +569,10 @@
       "description": "POS accent colour palette key (see src/lib/posThemes.js). Applies to every till at this restaurant.",
       "default": "orange"
     },
+    "vat_number": {
+      "type": "string",
+      "description": "The restaurant's VAT registration number, printed on receipts when set (e.g. GB123456789). Leave empty if not VAT-registered."
+    },
     "kds_stations": {
       "type": "array",
       "description": "Kitchen display stations (Kitchen, Parcel counter, Cocktail bar...). Each kitchen screen picks one. Lines are routed by menu category and optionally order type; lines no station claims go to the default station. See src/lib/kds-stations.js.",
@@ -589,7 +593,9 @@
         "standard",
         "compact",
         "menu_focus",
-        "cart_focus"
+        "cart_focus",
+        "retail",
+        "category"
       ],
       "default": "standard"
     },
