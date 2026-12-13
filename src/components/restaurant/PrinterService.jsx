@@ -1,4 +1,5 @@
 import { formatMoney } from '@/lib/money';
+import { PRINTER_TEXT_INIT, encodePrinterText } from '@/lib/printer-text';
 // Bluetooth Thermal Printer Service
 // Supports dual printers (A/B), heartbeat monitoring, auto-reconnect
 
@@ -269,6 +270,7 @@ export class PrinterService {
         }
 
         await this.sendCommand(cmd.init);
+        await this.sendCommand(new Uint8Array(PRINTER_TEXT_INIT));
         await this.sendCommand(cmd.alignCenter);
 
         if (config.show_logo && restaurant?.logo_url) {
@@ -415,8 +417,10 @@ export class PrinterService {
 
     async sendCommand(command) {
         if (!this.characteristic) throw new Error('Printer not connected');
-        const encoder = new TextEncoder();
-        const data = command instanceof Uint8Array ? command : encoder.encode(command);
+        // Code page 437, one byte per character - UTF-8 printed "£" as two
+        // wrong characters (see src/lib/printer-text.js).
+        const data = command instanceof Uint8Array ? command
+            : Array.isArray(command) ? new Uint8Array(command) : encodePrinterText(command);
         const chunkSize = 512;
         for (let i = 0; i < data.length; i += chunkSize) {
             const chunk = data.slice(i, Math.min(i + chunkSize, data.length));
@@ -471,6 +475,7 @@ export class PrinterService {
         const cmd = this.getCommands();
         const now = new Date().toLocaleString();
         await this.sendCommand(cmd.init);
+        await this.sendCommand(new Uint8Array(PRINTER_TEXT_INIT));
         await this.sendCommand(cmd.alignCenter);
         await this.sendCommand(cmd.boldOn);
         await this.sendCommand(cmd.doubleHeight);
