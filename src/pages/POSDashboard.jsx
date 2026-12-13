@@ -47,6 +47,7 @@ import { MoneyProvider } from '@/lib/MoneyContext';
 import { PosStaffProvider } from '@/lib/PosStaffContext';
 import { allowedTabs, landingTab, canUse } from '@/lib/pos-tab-access';
 import { PERMISSIONS } from '@/lib/posPermissions';
+import { clearStaffSession } from '@/lib/posStaffSession';
 import { formatMoney } from '@/lib/money';
 
 /**
@@ -335,6 +336,14 @@ export default function POSDashboard() {
         if (!tabAccess.has(activeTab)) setActiveTab(landingTab(tabAccess));
     }, [tabAccess, activeTab]);
     const goToTab = (tab) => { if (tabAccess.has(tab)) setActiveTab(tab); };
+    // Hand the till over: the previous person's signed session goes with them,
+    // so nothing the next person does (even signing in offline, which issues
+    // no new session) is recorded under their name.
+    const switchStaff = () => {
+        if (restaurant?.id) clearStaffSession(restaurant.id);
+        setActiveStaffMember(null);
+        setShowStaffLogin(true);
+    };
 
     const ORDER_TYPES = [
         { id: 'takeaway', label: 'Takeaway' },
@@ -470,7 +479,7 @@ export default function POSDashboard() {
                     }}
                     onKiosk={() => window.open(createPageUrl('KioskDashboard') + `?restaurant_id=${restaurant.id}`, '_blank')}
                     staff={activeStaffMember}
-                    onSwitchStaff={() => setShowStaffLogin(true)}
+                    onSwitchStaff={switchStaff}
                     onSignOut={() => base44.auth.logout()}
                     onClassicDesign={() => writeNewDesign(false)}
                     printerStatus={<POSPrinterStatus restaurant={restaurant} isDark={isDark} />}
@@ -599,7 +608,7 @@ export default function POSDashboard() {
 
                         {activeStaffMember && (
                             <button 
-                                onClick={() => setShowStaffLogin(true)}
+                                onClick={switchStaff}
                                 aria-label={`Switch staff member. Currently: ${activeStaffMember.full_name}`}
                                 className={`flex items-center gap-2 px-3 h-11 ${POS_RADIUS.control} border ${POS_TRANSITION} ${POS_FOCUS} ${t.iconBtn}`}>
                                 <div className={`w-6 h-6 rounded-full bg-accent-500 flex items-center justify-center text-white ${POS_TEXT.micro} flex-shrink-0`} aria-hidden="true">
