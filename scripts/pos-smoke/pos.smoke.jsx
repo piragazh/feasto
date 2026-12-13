@@ -7,7 +7,7 @@ import { problems, setCase, installConsole, mount, flush, crashed, buttonByText,
 vi.mock('@/api/base44Client', async () => { const m = await import('./mockbase44.js'); return { base44: m.base44, default: m.base44 }; });
 
 const results = [];
-const LOCKED = ['MenuItem', 'Coupon', 'StaffMember', 'StaffPayRate', 'Order', 'RestaurantTable', 'Customer'];
+const LOCKED = ['MenuItem', 'Coupon', 'StaffMember', 'StaffPayRate', 'Order', 'RestaurantTable', 'Customer', 'Promotion', 'MealDeal', 'DeliveryZone'];
 const READ_LOCKED = ['StaffMember', 'StaffPayRate', 'Coupon', 'Customer'];
 const directHits = [];   // browser writes/reads that would be refused once the tables are locked
 const admin = { id: 'u1', email: 'owner@example.com', role: 'admin', full_name: 'Owner' };
@@ -292,6 +292,15 @@ describe('stage 3: orders, tables, customers and coupons go through restaurantDa
     const l = invokes('restaurantData').find(c => c[2].action === 'find_customers');
     note('phone order: customer found through restaurantData', !crashed(r.container) && !!l, `tel=${!!tel}`);
   }, 30000);
+});
+
+describe('money tables: promotions, meal deals, delivery zones', () => {
+  for (const [file, label] of [['PromotionManagement', 'promotions'], ['MealDealsManagement', 'meal deals'], ['DeliveryZoneManagement', 'delivery zones']]) it(label, async () => {
+    reset({ user: manager }); setCase(label);
+    const mod = await import(`@/components/restaurant/${file}.jsx`);
+    const r = mount(<mod.default restaurantId="r1" restaurant={makeRestaurant()} />, { restaurant: makeRestaurant() }); await flush(150, 3);
+    note(`${label} screen mounts`, !crashed(r.container));
+  }, 20000);
 });
 
 describe('screens still mount (both designs)', () => {

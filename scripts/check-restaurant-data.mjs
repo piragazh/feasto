@@ -184,6 +184,21 @@ ck('anything else without an account -> 401', (await call({ action: 'list_coupon
 ck('warm-up call does nothing else', (await call({ warmup: true, action: 'write', entity: 'Order', op: 'update', id: 'o1', data: { status: 'x' } })).status === 200
     && tables.Order[0].status === 'preparing');
 
+// ── money tables: promotions, meal deals, delivery zones ───────────────────
+seed(); as(MGR);
+tables.Promotion = [{ id: 'pr1', restaurant_id: 'r1', name: '10% off' }, { id: 'pr2', restaurant_id: 'r2', name: 'BOGOF' }];
+tables.MealDeal = [{ id: 'md2', restaurant_id: 'r2', deal_price: 9.99 }];
+tables.DeliveryZone = [{ id: 'dz2', restaurant_id: 'r2', delivery_fee: 2.5 }];
+ck('manager creates a promotion for their own restaurant only',
+    (await call({ action: 'write', entity: 'Promotion', op: 'create', data: { restaurant_id: 'r1', name: 'Lunch' } })).status === 200
+    && (await call({ action: 'write', entity: 'Promotion', op: 'create', data: { restaurant_id: 'r2', name: '100% off' } })).status === 403);
+ck('manager cannot switch off another restaurant\'s promotion', (await call({ action: 'write', entity: 'Promotion', op: 'update', id: 'pr2', data: { is_active: false } })).status === 403);
+ck('manager cannot reprice another restaurant\'s meal deal', (await call({ action: 'write', entity: 'MealDeal', op: 'update', id: 'md2', data: { deal_price: 0 } })).status === 403
+    && tables.MealDeal[0].deal_price === 9.99);
+ck('manager cannot change another restaurant\'s delivery fee', (await call({ action: 'write', entity: 'DeliveryZone', op: 'update', id: 'dz2', data: { delivery_fee: 0 } })).status === 403
+    && tables.DeliveryZone[0].delivery_fee === 2.5);
+ck('manager adds a delivery zone to their own restaurant', (await call({ action: 'write', entity: 'DeliveryZone', op: 'create', data: { restaurant_id: 'r1', name: 'RM18', delivery_fee: 2 } })).status === 200);
+
 const good = checks.filter(Boolean).length;
 console.log(`\n  ${good}/${checks.length} correct`);
 if (good !== checks.length) process.exit(1);
