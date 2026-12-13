@@ -63,7 +63,14 @@ function PinPad({ onDigit, onBackspace, onSubmit, pin, isDark }) {
     );
 }
 
-export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, onSkip }) {
+/**
+ * Staff sign-in. Once a restaurant has staff, signing in is required: there is
+ * no "continue as manager" any more - it skipped the PIN entirely and every
+ * action after it ran with no permission check and no name on it. A forgotten
+ * PIN is reset by a manager in Restaurant Dashboard → Staff (outside the POS,
+ * behind the restaurant account's own login), so nobody is locked out.
+ */
+export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }) {
     /**
      * Login mode.
      *
@@ -84,10 +91,36 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
 
     const activeStaff = staffList.filter(s => s.is_active);
 
-    const handleSelect = (staff) => {
-        setSelected(staff);
+    /**
+     * Picking a name from the list. The server decides whether a PIN is
+     * needed: the list used to log anyone straight in when the record's old
+     * plaintext `pin` field was empty - and that field is cleared for everyone
+     * once their PIN is moved to the secure hash, so after the migration the
+     * list let anyone in as anyone, manager included, with no PIN at all.
+     *
+     * Staff with no PIN set at all are still let in (and the server records
+     * it); everyone else gets the PIN pad.
+     */
+    const handleSelect = async (staff) => {
         setPin('');
         setError('');
+        if (verifying) return;
+        setVerifying(true);
+        try {
+            const result = await base44.functions.invoke('posVerifyStaffPin', { staff_id: staff.id });
+            const data = result?.data ?? result;
+            if (data?.valid) {
+                saveStaffSession(data.staff?.restaurant_id || staff.restaurant_id, data.session, data.session_expires, data.staff);
+                onLogin(data.staff || staff);
+                return;
+            }
+        } catch {
+            // "PIN required" (400), locked, or offline: the PIN pad handles all
+            // three - online it verifies with the server, offline with the cache.
+        } finally {
+            setVerifying(false);
+        }
+        setSelected(staff);
     };
 
     const handleDigit = (d) => {
@@ -170,11 +203,6 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
 
     const verifyPin = async (p = pin) => {
         if (!selected || verifying) return;
-        // No PIN set on the staff record — allow login without verification
-        if (!selected.pin) {
-            onLogin(selected);
-            return;
-        }
         setVerifying(true);
         setError('');
 
@@ -373,22 +401,17 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
                         >
                             Pick from a list instead
                         </button>
-                        {onSkip && (
-                            <button onClick={onSkip} className={`text-xs underline ${t.skip}`}>
-                                Continue as manager
-                            </button>
-                        )}
                     </div>
+                    <p className={`${t.sub} text-xs text-center mt-3`}>
+                        Forgotten your number or PIN? A manager can reset it in Restaurant Dashboard → Staff.
+                    </p>
                 </div>
             ) : !selected ? (
                 /* Staff picker */
                 <div className="w-full max-w-2xl">
                     {activeStaff.length === 0 ? (
                         <div className="text-center py-12">
-                            <p className={`${t.sub} text-sm`}>No active staff members found.</p>
-                            <button onClick={onSkip} className={`mt-4 text-xs underline ${t.skip}`}>
-                                Continue as manager
-                            </button>
+                            <p className={`${t.sub} text-sm`}>No active staff members found. A manager can add staff in Restaurant Dashboard → Staff.</p>
                         </div>
                     ) : (
                         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
@@ -414,8 +437,8 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin, 
                         </div>
                     )}
                     <div className="text-center mt-6">
-                        <button onClick={onSkip} className={`text-xs ${t.skip} transition-colors`}>
-                            Skip — continue without logging in
+                        <button onClick={() => { setMode('number'); setError(''); }} className={`text-xs underline ${t.skip}`}>
+                            Use my staff number instead
                         </button>
                     </div>
                 </div>
