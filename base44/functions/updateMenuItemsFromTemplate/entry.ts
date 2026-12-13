@@ -15,6 +15,17 @@ Deno.serve(async (req) => {
             return Response.json({ error: 'restaurant_id is required' }, { status: 400 });
         }
 
+        // Only this restaurant's managers (or an admin). There was no check at
+        // all: any signed-in account could rewrite any restaurant's options.
+        // Menu items are written with the service role because the MenuItem
+        // table only accepts admin writes from the browser.
+        if (user.role !== 'admin') {
+            const managers = await base44.asServiceRole.entities.RestaurantManager.filter({ user_email: user.email, is_active: true });
+            if (!(managers || []).some(m => (m.restaurant_ids || []).includes(restaurant_id))) {
+                return Response.json({ error: 'You do not manage this restaurant' }, { status: 403 });
+            }
+        }
+
         // Get restaurant details
         const restaurants = await base44.entities.Restaurant.filter({ id: restaurant_id });
         const restaurant = restaurants[0];
@@ -24,7 +35,7 @@ Deno.serve(async (req) => {
         }
 
         // Get all menu items for this restaurant
-        const menuItems = await base44.entities.MenuItem.filter({ restaurant_id });
+        const menuItems = await base44.asServiceRole.entities.MenuItem.filter({ restaurant_id });
 
         let updatedCount = 0;
         const templates = restaurant.custom_option_templates || [];
@@ -117,7 +128,7 @@ Deno.serve(async (req) => {
 
             // Update the item if changes were made
             if (needsUpdate) {
-                await base44.entities.MenuItem.update(item.id, {
+                await base44.asServiceRole.entities.MenuItem.update(item.id, {
                     customization_options: updatedCustomizations
                 });
                 updatedCount++;
