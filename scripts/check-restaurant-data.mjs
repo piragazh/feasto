@@ -216,6 +216,47 @@ ck('restaurants cannot delete or write reviews through the server route', (await
     && (await call({ action: 'write', entity: 'Review', op: 'create', data: { restaurant_id: 'r1', rating: 5 } })).status === 400);
 ck('shared-file download counted', (await call({ action: 'count_shared_file_download', id: 'sf1' })).status === 200 && tables.SharedFile[0].download_count === 4);
 
+// ── Screen Studio: screens, media, ads, playlists, templates, widgets ──────
+seed(); as(MGR);
+tables.Screen = [{ id: 'sc1', restaurant_id: 'r1', screen_name: 'Main Screen' }, { id: 'sc2', restaurant_id: 'r2', screen_name: 'Main Screen' }];
+tables.LayoutTemplate = [{ id: 'lt0', restaurant_id: null, name: 'Platform split' }, { id: 'lt1', restaurant_id: 'r1', name: 'My layout' }];
+ck('manager adds an ad to their own screen', (await call({ action: 'write', entity: 'PromotionalContent', op: 'create', data: { restaurant_id: 'r1', screen_name: 'Main Screen', title: 'Wings' } })).status === 200);
+ck('manager cannot add an ad to another restaurant', (await call({ action: 'write', entity: 'PromotionalContent', op: 'create', data: { restaurant_id: 'r2', screen_name: 'Main Screen' } })).status === 403);
+ck('manager renames their own screen, not another', (await call({ action: 'write', entity: 'Screen', op: 'update', id: 'sc1', data: { orientation: 'portrait' } })).status === 200
+    && (await call({ action: 'write', entity: 'Screen', op: 'update', id: 'sc2', data: { pending_command: 'reload' } })).status === 403);
+ck('manager provisions a media wall (bulk screens) for their own restaurant only', (await call({ action: 'write', entity: 'Screen', op: 'bulkCreate', items: [{ restaurant_id: 'r1', screen_name: 'Wall 1' }, { restaurant_id: 'r1', screen_name: 'Wall 2' }] })).status === 200
+    && (await call({ action: 'write', entity: 'Screen', op: 'bulkCreate', items: [{ restaurant_id: 'r1', screen_name: 'W3' }, { restaurant_id: 'r2', screen_name: 'W4' }] })).status === 403);
+ck('manager edits their own layout, not a platform template', (await call({ action: 'write', entity: 'LayoutTemplate', op: 'update', id: 'lt1', data: { name: 'Mine' } })).status === 200
+    && (await call({ action: 'write', entity: 'LayoutTemplate', op: 'delete', id: 'lt0' })).status === 403
+    && (await call({ action: 'write', entity: 'LayoutTemplate', op: 'create', data: { name: 'Sneaky global' } })).status === 403);
+for (const e of ['MediaFile', 'MediaWallContent', 'MediaWallPlaylist', 'WidgetConfiguration', 'WidgetLayout']) {
+    const r = await call({ action: 'write', entity: e, op: 'create', data: { restaurant_id: 'r1' } });
+    const x = await call({ action: 'write', entity: e, op: 'create', data: { restaurant_id: 'r2' } });
+    ck(`${e}: own restaurant yes, other restaurant no`, r.status === 200 && x.status === 403);
+}
+ck('the command log is not writable through this route', (await call({ action: 'write', entity: 'ScreenCommandLog', op: 'create', data: { restaurant_id: 'r1' } })).status === 400);
+as(STRANGER);
+ck('a stranger cannot add screen content', (await call({ action: 'write', entity: 'PromotionalContent', op: 'create', data: { restaurant_id: 'r1' } })).status === 403);
+
+// ── screenDevice: legacy URL-mode screens check in through the server ─────
+const sd = await load('screenDevice');
+const sdCall = async (body) => { const res = await sd(new Request('http://x', { method: 'POST', body: JSON.stringify(body) })); return { status: res.status, body: await res.json() }; };
+seed(); as(null);
+tables.Screen = [{ id: 'sc1', restaurant_id: 'r1', screen_name: 'Main Screen', pending_command: 'reload', command_timestamp: '2026-12-13T10:00:00Z', heartbeat_interval: 60 },
+                 { id: 'sc2', restaurant_id: 'r1', screen_name: 'Paired One' }];
+tables.ScreenDeviceSession = [{ id: 'ds1', screen_id: 'sc2', status: 'paired' }];
+tables.ScreenCommandLog = [{ id: 'cl1', screen_id: 'sc1', command: 'reload', status: 'pending', created_date: '2026-12-13T10:00:00Z' }];
+const hb = await sdCall({ action: 'legacy_heartbeat', screen_id: 'sc1', device_info: { user_agent: 'TV', resolution: '1920x1080', drawing: '1920x1080' } });
+const sc1 = tables.Screen[0];
+ck('URL-mode screen checks in without signing in (5-minute interval recorded)', hb.status === 200 && !!sc1.last_heartbeat && sc1.heartbeat_interval === 300 && sc1.screen_info?.mode === 'url');
+ck('the check-in cannot touch the command slot or other fields', sc1.pending_command === 'reload' && sc1.restaurant_id === 'r1');
+ck('a paired screen cannot be checked in through the URL-mode route', (await sdCall({ action: 'legacy_heartbeat', screen_id: 'sc2' })).status === 409 && !tables.Screen[1].last_heartbeat);
+ck('unknown screen refused', (await sdCall({ action: 'legacy_heartbeat', screen_id: 'nope' })).status === 404);
+ck('wrong command is not cleared', (await sdCall({ action: 'legacy_ack', screen_id: 'sc1', command: 'clear_cache' })).body.status === 'nothing_pending' && sc1.pending_command === 'reload');
+const ack = await sdCall({ action: 'legacy_ack', screen_id: 'sc1', command: 'reload' });
+ck('the pending command is cleared once and its log marked executed', ack.body.status === 'ok' && sc1.pending_command === null && tables.ScreenCommandLog[0].status === 'executed');
+ck('a second ack finds nothing to run', (await sdCall({ action: 'legacy_ack', screen_id: 'sc1', command: 'reload' })).body.status === 'nothing_pending');
+
 const good = checks.filter(Boolean).length;
 console.log(`\n  ${good}/${checks.length} correct`);
 if (good !== checks.length) process.exit(1);
