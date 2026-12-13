@@ -1,47 +1,42 @@
 import React, { useState } from 'react';
 import { DoorOpen, Loader2, AlertTriangle } from 'lucide-react';
-import { toast } from 'sonner';
-import { openCashDrawer } from '@/lib/printUtils';
-import { base44 } from '@/api/base44Client';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import useNoSale from '@/lib/useNoSale';
 
 /**
- * No Sale Button — opens the cash drawer without a sale and logs the action.
- * Shows a confirmation dialog before proceeding.
+ * No Sale Button — opens the cash drawer without a sale. Asks to confirm, then
+ * checks the permission (manager override when the role lacks it) and records
+ * it in the POS audit log - see useNoSale.
+ *
+ * variant="icon": the small drawer button in the top bar (POSPrinterStatus).
+ * It used to open the drawer straight away with no confirmation and no record;
+ * it now goes through exactly the same steps as this button.
  */
-export default function POSNoSaleButton({ restaurant, isDark, t }) {
+export default function POSNoSaleButton({ restaurant, isDark, t, variant = 'block', iconClassName = '' }) {
     const [showConfirm, setShowConfirm] = useState(false);
     const v2 = usePosV2();
-    const [loading, setLoading] = useState(false);
+    const { requestNoSale, overrideDialog, loading } = useNoSale(restaurant);
 
-    const handleConfirm = async () => {
-        setLoading(true);
-        try {
-            // 1. Open the cash drawer
-            await openCashDrawer(restaurant);
-
-            // 2. Log the no-sale action
-            const user = await base44.auth.me().catch(() => null);
-            await base44.entities.DashboardActivity.create({
-                user_email: user?.email || 'unknown',
-                action: 'POS_NO_SALE',
-                resource_type: 'Restaurant',
-                resource_id: restaurant?.id || null,
-                details: JSON.stringify({ description: 'No Sale — cash drawer opened', timestamp: new Date().toISOString() }),
-                severity: 'warning',
-            }).catch(() => {}); // Non-blocking — don't fail if logging fails
-
-            toast.success('Cash drawer opened (No Sale logged)');
-        } catch (e) {
-            toast.error('Failed to open cash drawer: ' + (e?.message || 'Unknown error'));
-        } finally {
-            setLoading(false);
-            setShowConfirm(false);
-        }
+    const handleConfirm = () => {
+        // Close the confirmation first: the manager override (when needed)
+        // opens its own dialog.
+        setShowConfirm(false);
+        requestNoSale();
     };
 
     return (
         <>
+            {variant === 'icon' ? (
+                <button
+                    onClick={() => setShowConfirm(true)}
+                    disabled={loading}
+                    aria-label="Open cash drawer (No Sale)"
+                    title="No Sale — open cash drawer"
+                    className={`flex items-center justify-center w-11 h-11 rounded-xl border transition-all ${iconClassName}`}
+                >
+                    <DoorOpen className={`h-4 w-4 ${loading ? 'animate-pulse text-amber-400' : isDark ? 'text-gray-400' : 'text-gray-600'}`} />
+                </button>
+            ) : (
             <button
                 onClick={() => setShowConfirm(true)}
                 className={`w-full flex items-center justify-center gap-1.5 h-11 rounded-xl text-xs font-semibold border transition-colors ${
@@ -53,6 +48,8 @@ export default function POSNoSaleButton({ restaurant, isDark, t }) {
                 <DoorOpen className="h-3.5 w-3.5" />
                 No Sale
             </button>
+            )}
+            {overrideDialog}
 
             {/* Confirmation (new design): the sheet layout used by every POS
                 confirmation - large title and message, 56px actions, amber
@@ -65,7 +62,7 @@ export default function POSNoSaleButton({ restaurant, isDark, t }) {
                             <p id="pos-nosale-title" className="text-xl font-extrabold text-pos-text">Open the cash drawer?</p>
                         </div>
                         <p className="text-base font-medium text-pos-muted mb-6">
-                            The drawer opens without a sale. This is recorded in the activity log.
+                            The drawer opens without a sale. This is recorded against your name in the POS audit log.
                         </p>
                         <div className="flex gap-3">
                             <button onClick={() => setShowConfirm(false)} disabled={loading}
@@ -91,7 +88,7 @@ export default function POSNoSaleButton({ restaurant, isDark, t }) {
                             <p className="font-bold text-sm">Open Cash Drawer?</p>
                         </div>
                         <p className={`text-xs mb-4 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-                            This will open the cash drawer without a sale. The action will be recorded in the activity log.
+                            This will open the cash drawer without a sale. It is recorded against your name in the POS audit log.
                         </p>
                         <div className="flex gap-2">
                             <button
