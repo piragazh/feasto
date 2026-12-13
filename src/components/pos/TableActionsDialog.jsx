@@ -13,6 +13,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useQuery } from '@tanstack/react-query';
 import { OPEN_TABLE_STATUSES, isOpenTableOrder, canClearTable, RELEASING_TABLE_STATUSES, SEATING_RESET } from '@/lib/pos-table-logic';
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosStaff } from '@/lib/PosStaffContext';
+import usePermissionGate from '@/lib/usePermissionGate';
+import { PERMISSIONS } from '@/lib/posPermissions';
 
 export default function TableActionsDialog({ open, onClose, table, tables, onRefresh, tableOrders: passedOrders }) {
     const v2 = usePosV2();
@@ -45,6 +48,10 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
     const [selectedTableToMerge, setSelectedTableToMerge] = useState('');
     const [assignedServer, setAssignedServer] = useState(table?.assigned_server || '');
     const [loading, setLoading] = useState(false);
+    // Merge, unmerge and split need table.merge (managers by default); other
+    // roles get the manager override.
+    const { activeStaffMember, restaurant, terminal } = usePosStaff();
+    const { guard, overrideDialog } = usePermissionGate({ restaurant, activeStaffMember, terminal });
 
     const handleSaveNotes = async () => {
         setLoading(true);
@@ -293,8 +300,8 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                                 <>
                                     <p className="text-sm font-semibold text-pos-muted mb-2">Merged with {mergedNames}</p>
                                     <div className="grid grid-cols-2 gap-2">
-                                        <PosButton variant="secondary" size="lg" icon={X} onClick={handleUnmergeTables} disabled={loading}>Unmerge</PosButton>
-                                        <PosButton variant="secondary" size="lg" icon={Split} onClick={handleSplitTable} disabled={loading}>Split</PosButton>
+                                        <PosButton variant="secondary" size="lg" icon={X} onClick={() => guard(PERMISSIONS.TABLE_MERGE, handleUnmergeTables, { label: 'unmerge tables' })} disabled={loading}>Unmerge</PosButton>
+                                        <PosButton variant="secondary" size="lg" icon={Split} onClick={() => guard(PERMISSIONS.TABLE_MERGE, handleSplitTable, { label: 'split tables' })} disabled={loading}>Split</PosButton>
                                     </div>
                                 </>
                             ) : (
@@ -309,7 +316,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                                             ))}
                                         </SelectContent>
                                     </Select>
-                                    <PosButton variant="secondary" size="lg" icon={Combine} onClick={handleMergeTables} disabled={loading || !selectedTableToMerge}>Merge</PosButton>
+                                    <PosButton variant="secondary" size="lg" icon={Combine} onClick={() => guard(PERMISSIONS.TABLE_MERGE, handleMergeTables, { label: 'merge tables' })} disabled={loading || !selectedTableToMerge}>Merge</PosButton>
                                 </div>
                             )}
                         </section>
@@ -426,7 +433,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                                 </p>
                                 <div className="grid grid-cols-2 gap-2">
                                     <Button
-                                        onClick={handleUnmergeTables}
+                                        onClick={() => guard(PERMISSIONS.TABLE_MERGE, handleUnmergeTables, { label: 'unmerge tables' })}
                                         disabled={loading}
                                         className="bg-red-600 hover:bg-red-700"
                                     >
@@ -434,7 +441,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                                         Unmerge
                                     </Button>
                                     <Button
-                                        onClick={handleSplitTable}
+                                        onClick={() => guard(PERMISSIONS.TABLE_MERGE, handleSplitTable, { label: 'split tables' })}
                                         disabled={loading}
                                         className="bg-accent-600 hover:bg-accent-700"
                                     >
@@ -458,7 +465,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                                     </SelectContent>
                                 </Select>
                                 <Button
-                                    onClick={handleMergeTables}
+                                    onClick={() => guard(PERMISSIONS.TABLE_MERGE, handleMergeTables, { label: 'merge tables' })}
                                     disabled={loading || !selectedTableToMerge}
                                     className="w-full bg-purple-600 hover:bg-purple-700"
                                 >
