@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Minus, Plus, Users, UtensilsCrossed, Sparkles, LogOut } from 'lucide-react';
 import { toast } from 'sonner';
-import { base44 } from '@/api/base44Client';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { PosButton, PosSectionLabel } from './POSUIKit';
 import { seatPatch, SEATING_RESET, minutesSeated, formatSeated } from '@/lib/pos-table-logic';
