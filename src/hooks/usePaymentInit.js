@@ -48,8 +48,19 @@ async function initializeStripe() {
 }
 
 // ── Generate fresh session key ────────────────────────────────────────────────
+// The key also proves, after a dropped connection, that this checkout placed the
+// order (guestOrders checkout_status), so the random part comes from the secure
+// generator. Same shape as before: ps_<time>_<random>.
 function generateSessionKey() {
-    return `ps_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    let rand = '';
+    try {
+        const a = new Uint8Array(8);
+        crypto.getRandomValues(a);
+        rand = Array.from(a, b => b.toString(16).padStart(2, '0')).join('');
+    } catch {
+        rand = Math.random().toString(36).slice(2, 9) + Math.random().toString(36).slice(2, 9);
+    }
+    return `ps_${Date.now()}_${rand}`;
 }
 
 // ── Hook ──────────────────────────────────────────────────────────────────────
