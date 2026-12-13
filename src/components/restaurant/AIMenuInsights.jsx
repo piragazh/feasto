@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sparkles, TrendingUp, DollarSign, Users, Loader2, CheckCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import { updateRecord } from '@/lib/restaurantData';
+import { createRecord, updateRecord } from '@/lib/restaurantData';
 
 export default function AIMenuInsights({ restaurantId }) {
     const [insights, setInsights] = useState(null);
@@ -175,7 +175,7 @@ Be specific, data-driven, and actionable.`,
         }).filter(Boolean);
 
         if (items.length > 0) {
-            await base44.entities.MealDeal.create({
+            await createRecord('MealDeal', {
                 restaurant_id: restaurantId,
                 name: combo.name,
                 description: combo.reasoning,

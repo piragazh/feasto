@@ -15,6 +15,7 @@ import { Plus, Edit, Trash2, TrendingUp, Percent, DollarSign, Gift, Truck, Calen
 import { format, isAfter, isBefore, isWithinInterval } from 'date-fns';
 import { toast } from 'sonner';
 import { useMoney } from '@/lib/MoneyContext';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 export default function PromotionManagement({ restaurantId }) {
     const { money, prefix, symbol } = useMoney();
@@ -57,7 +58,7 @@ export default function PromotionManagement({ restaurantId }) {
     });
 
     const createPromotionMutation = useMutation({
-        mutationFn: (data) => base44.entities.Promotion.create({ ...data, restaurant_id: restaurantId }),
+        mutationFn: (data) => createRecord('Promotion', { ...data, restaurant_id: restaurantId }),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['promotions', restaurantId] });
             toast.success('Promotion created successfully');
@@ -66,7 +67,7 @@ export default function PromotionManagement({ restaurantId }) {
     });
 
     const updatePromotionMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.Promotion.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('Promotion', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['promotions', restaurantId] });
             toast.success('Promotion updated');
@@ -75,7 +76,7 @@ export default function PromotionManagement({ restaurantId }) {
     });
 
     const deletePromotionMutation = useMutation({
-        mutationFn: (id) => base44.entities.Promotion.delete(id),
+        mutationFn: (id) => deleteRecord('Promotion', id),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['promotions', restaurantId] });
             toast.success('Promotion deleted');

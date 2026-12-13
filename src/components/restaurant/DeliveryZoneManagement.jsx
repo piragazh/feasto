@@ -26,6 +26,7 @@ import { milesToDisplay, displayToMiles, distanceLabels } from '@/lib/distance';
 import 'leaflet/dist/leaflet.css';
 import '@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css';
 import '@geoman-io/leaflet-geoman-free';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 function GeomanControl({ onDrawn, editingZone, mapKey }) {
     const map = useMap();
@@ -144,7 +145,7 @@ export default function DeliveryZoneManagement({ restaurantId, restaurantLocatio
     const zones = rawZones;
 
     const createZoneMutation = useMutation({
-        mutationFn: (data) => base44.entities.DeliveryZone.create(data),
+        mutationFn: (data) => createRecord('DeliveryZone', data),
         onSuccess: () => {
             queryClient.invalidateQueries(['delivery-zones']);
             toast.success('Delivery zone created');
@@ -153,7 +154,7 @@ export default function DeliveryZoneManagement({ restaurantId, restaurantLocatio
     });
 
     const updateZoneMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.DeliveryZone.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('DeliveryZone', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries(['delivery-zones']);
             toast.success('Delivery zone updated');
@@ -162,7 +163,7 @@ export default function DeliveryZoneManagement({ restaurantId, restaurantLocatio
     });
 
     const deleteZoneMutation = useMutation({
-        mutationFn: (id) => base44.entities.DeliveryZone.delete(id),
+        mutationFn: (id) => deleteRecord('DeliveryZone', id),
         onSuccess: () => {
             queryClient.invalidateQueries(['delivery-zones']);
             toast.success('Delivery zone deleted');
@@ -171,7 +172,7 @@ export default function DeliveryZoneManagement({ restaurantId, restaurantLocatio
 
     const toggleZoneMutation = useMutation({
         mutationFn: ({ id, is_active }) => 
-            base44.entities.DeliveryZone.update(id, { is_active }),
+            updateRecord('DeliveryZone', id, { is_active }),
         onSuccess: () => {
             queryClient.invalidateQueries(['delivery-zones']);
         },

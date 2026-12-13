@@ -36,6 +36,7 @@
  *                   coupons asked for, by exact code or id, never a list
  *   write           { entity, op, id?, data?, items? }
  *                   entity: MenuItem | Coupon | StaffMember | StaffPayRate | Order | RestaurantTable | Customer
+ *                           | Promotion | MealDeal | DeliveryZone
  *                   op:     create | update | delete | bulkCreate (MenuItem only)
  *                   Order: update only (orders are created by the order functions)
  *
@@ -55,6 +56,10 @@ const OPS = {
     Order:           ['update'],
     RestaurantTable: ['create', 'update', 'delete'],
     Customer:        ['create', 'update'],
+    // Money set by the restaurant: discounts, bundle prices and delivery fees.
+    Promotion:       ['create', 'update', 'delete'],
+    MealDeal:        ['create', 'update', 'delete'],
+    DeliveryZone:    ['create', 'update', 'delete'],
 };
 // What a public coupon lookup may return: enough for the checkout's own checks
 // and a screen's coupon advert, nothing about who used it.

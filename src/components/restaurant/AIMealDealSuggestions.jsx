@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Sparkles, Loader2, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { useMoney } from '@/lib/MoneyContext';
+import { createRecord } from '@/lib/restaurantData';
 
 export default function AIMealDealSuggestions({ restaurantId }) {
     const { money, prefix } = useMoney();
@@ -24,7 +25,7 @@ export default function AIMealDealSuggestions({ restaurantId }) {
     });
 
     const createDealMutation = useMutation({
-        mutationFn: (data) => base44.entities.MealDeal.create({ ...data, restaurant_id: restaurantId }),
+        mutationFn: (data) => createRecord('MealDeal', { ...data, restaurant_id: restaurantId }),
         onSuccess: () => {
             queryClient.invalidateQueries(['meal-deals']);
             toast.success('Meal deal created from AI suggestion');

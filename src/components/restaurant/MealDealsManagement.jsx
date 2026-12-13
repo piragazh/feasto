@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { Plus, Edit, Trash2, Zap, Pizza, Coffee, UtensilsCrossed, Users, ShoppingBag, Star } from 'lucide-react';
 import { toast } from 'sonner';
 import { useMoney } from '@/lib/MoneyContext';
+import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
 
 const DEAL_TEMPLATES = [
     {
@@ -114,7 +115,7 @@ export default function MealDealsManagement({ restaurantId }) {
     }, [menuItems, restaurant]);
 
     const createMutation = useMutation({
-        mutationFn: (data) => base44.entities.MealDeal.create({ ...data, restaurant_id: restaurantId }),
+        mutationFn: (data) => createRecord('MealDeal', { ...data, restaurant_id: restaurantId }),
         onSuccess: () => {
             queryClient.invalidateQueries(['meal-deals']);
             toast.success('Combo deal created!');
@@ -123,7 +124,7 @@ export default function MealDealsManagement({ restaurantId }) {
     });
 
     const updateMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.MealDeal.update(id, data),
+        mutationFn: ({ id, data }) => updateRecord('MealDeal', id, data),
         onSuccess: () => {
             queryClient.invalidateQueries(['meal-deals']);
             toast.success('Combo deal updated!');
@@ -132,7 +133,7 @@ export default function MealDealsManagement({ restaurantId }) {
     });
 
     const deleteMutation = useMutation({
-        mutationFn: (id) => base44.entities.MealDeal.delete(id),
+        mutationFn: (id) => deleteRecord('MealDeal', id),
         onSuccess: () => {
             queryClient.invalidateQueries(['meal-deals']);
             toast.success('Deal deleted');
