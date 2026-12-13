@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Input } from "@/components/ui/input";
 import { toast } from 'sonner';
+import { syncAccessFor } from '@/lib/staffAccess';
 
 export default function AssignOwnerDialog({ open, onClose, restaurant, users = [] }) {
     const [assignmentType, setAssignmentType] = useState('existing');
@@ -55,6 +56,8 @@ export default function AssignOwnerDialog({ open, onClose, restaurant, users = [
                     restaurant_ids: [restaurantId],
                 });
             }
+            // Their order/table access follows straight away.
+            await syncAccessFor(userToAssign.email);
         },
         onMutate: async ({ userId, restaurantId }) => {
             // Optimistic update: update UI immediately
@@ -134,6 +137,8 @@ export default function AssignOwnerDialog({ open, onClose, restaurant, users = [
                         restaurant_ids: updatedRestaurantIds,
                     });
                 }
+                // Their order/table access ends straight away.
+                await syncAccessFor(manager[0].user_email);
             }
         },
         onSuccess: () => {

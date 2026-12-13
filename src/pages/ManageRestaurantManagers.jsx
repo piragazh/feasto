@@ -12,6 +12,7 @@ import { Plus, Trash2, UserCheck, Building } from 'lucide-react';
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
 import { createPageUrl } from '@/utils/index.ts';
+import { syncAccessFor } from '@/lib/staffAccess';
 
 export default function ManageRestaurantManagers() {
     const navigate = useNavigate();
@@ -43,12 +44,15 @@ export default function ManageRestaurantManagers() {
             await base44.users.inviteUser(data.email, 'user');
             
             // Create restaurant manager entry
-            return base44.entities.RestaurantManager.create({
+            const created = await base44.entities.RestaurantManager.create({
                 user_email: data.email,
                 full_name: data.full_name,
                 restaurant_ids: data.restaurant_ids,
                 is_active: true
             });
+            // Order/table access (if they already have an account; otherwise on first sign-in)
+            await syncAccessFor(data.email);
+            return created;
         },
         onSuccess: () => {
             queryClient.invalidateQueries(['restaurant-managers']);
@@ -61,7 +65,12 @@ export default function ManageRestaurantManagers() {
     });
 
     const deleteManagerMutation = useMutation({
-        mutationFn: (id) => base44.entities.RestaurantManager.delete(id),
+        mutationFn: async (id) => {
+            const rec = (await base44.entities.RestaurantManager.filter({ id }))?.[0];
+            await base44.entities.RestaurantManager.delete(id);
+            // Their order/table access ends straight away.
+            if (rec?.user_email) await syncAccessFor(rec.user_email);
+        },
         onSuccess: () => {
             queryClient.invalidateQueries(['restaurant-managers']);
             toast.success('Manager removed');

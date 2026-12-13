@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { syncAccessFor } from '@/lib/staffAccess';
 
 export default function EnhancedDriverManagement() {
     const [showAddDialog, setShowAddDialog] = useState(false);
@@ -79,7 +80,7 @@ export default function EnhancedDriverManagement() {
             // Invite user
             await base44.users.inviteUser(data.email, 'user');
             // Create driver profile
-            return base44.entities.Driver.create({
+            const created = await base44.entities.Driver.create({
                 email: data.email,
                 full_name: data.full_name,
                 phone: data.phone,
@@ -89,6 +90,8 @@ export default function EnhancedDriverManagement() {
                 total_deliveries: 0,
                 rating: 5.0
             });
+            await syncAccessFor(data.email);
+            return created;
         },
         onSuccess: () => {
             queryClient.invalidateQueries(['drivers']);
@@ -102,7 +105,13 @@ export default function EnhancedDriverManagement() {
     });
 
     const updateDriverMutation = useMutation({
-        mutationFn: ({ id, data }) => base44.entities.Driver.update(id, data),
+        mutationFn: async ({ id, data }) => {
+            const updated = await base44.entities.Driver.update(id, data);
+            // Which restaurants' orders the driver can see follows straight away.
+            const email = updated?.email || (await base44.entities.Driver.filter({ id }))?.[0]?.email;
+            await syncAccessFor(email);
+            return updated;
+        },
         onSuccess: () => {
             queryClient.invalidateQueries(['drivers']);
             toast.success('Driver updated');
@@ -110,7 +119,11 @@ export default function EnhancedDriverManagement() {
     });
 
     const deleteDriverMutation = useMutation({
-        mutationFn: (id) => base44.entities.Driver.delete(id),
+        mutationFn: async (id) => {
+            const rec = (await base44.entities.Driver.filter({ id }))?.[0];
+            await base44.entities.Driver.delete(id);
+            if (rec?.email) await syncAccessFor(rec.email);
+        },
         onSuccess: () => {
             queryClient.invalidateQueries(['drivers']);
             toast.success('Driver removed');
