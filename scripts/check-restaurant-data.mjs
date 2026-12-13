@@ -238,6 +238,39 @@ ck('the command log is not writable through this route', (await call({ action: '
 as(STRANGER);
 ck('a stranger cannot add screen content', (await call({ action: 'write', entity: 'PromotionalContent', op: 'create', data: { restaurant_id: 'r1' } })).status === 403);
 
+// ── QR table lookup and the account access list ───────────────────────────
+seed(); as(null);
+tables.RestaurantTable = [{ id: 't1', restaurant_id: 'r1', table_number: '7', status: 'occupied', guest_name: 'Mrs Smith', party_size: 4, notes: 'birthday', is_active: true },
+                          { id: 't2', restaurant_id: 'r1', table_number: '8', is_active: false }];
+const ti = await call({ action: 'table_info', restaurant_id: 'r1', table_id: 't1' });
+ck('QR page gets a table number without an account', ti.status === 200 && ti.body.table?.table_number === '7');
+ck('...and nothing about who is sitting there', !('guest_name' in ti.body.table) && !('party_size' in ti.body.table) && !('notes' in ti.body.table));
+ck('a table from another restaurant or a switched-off table is not found', (await call({ action: 'table_info', restaurant_id: 'r2', table_id: 't1' })).body.table === null
+    && (await call({ action: 'table_info', restaurant_id: 'r1', table_id: 't2' })).body.table === null);
+ck('sync needs an account', (await call({ action: 'sync_my_access' })).status === 401);
+
+seed();
+tables.User = [{ id: 'u-mgr', email: 'mgr@r1.test', role: 'user' }, { id: 'u-old', email: 'old@r1.test', role: 'user', restaurant_ids: ['r1'] },
+               { id: 'u-drv', email: 'drv@x.test', role: 'user' }, { id: 'u-cust', email: 'someone@x.test', role: 'user' }];
+tables.RestaurantManager.push({ id: 'rm3', user_email: 'mgr@r1.test', restaurant_ids: ['r3'], is_active: true });
+tables.Driver = [{ id: 'd1', email: 'drv@x.test', restaurant_ids: ['r1', 'r2'] }];
+as({ ...tables.User[0] });
+const sm = await call({ action: 'sync_my_access' });
+ck('a manager\'s account gets all their active restaurants', sm.status === 200 && JSON.stringify(tables.User[0].restaurant_ids) === JSON.stringify(['r1', 'r3']));
+as({ ...tables.User[1] });
+await call({ action: 'sync_my_access' });
+ck('a deactivated manager loses their restaurants', JSON.stringify(tables.User[1].restaurant_ids) === '[]');
+as({ ...tables.User[2] });
+await call({ action: 'sync_my_access' });
+ck('a driver\'s account gets their driver record and restaurants', tables.User[2].driver_record_id === 'd1' && JSON.stringify(tables.User[2].driver_restaurant_ids) === JSON.stringify(['r1', 'r2']) && JSON.stringify(tables.User[2].restaurant_ids) === '[]');
+as({ ...tables.User[3] });
+await call({ action: 'sync_my_access' });
+ck('a customer gets nothing', JSON.stringify(tables.User[3].restaurant_ids || []) === '[]' && !tables.User[3].driver_record_id);
+ck('only an admin can sync someone else', (await call({ action: 'sync_access', email: 'mgr@r1.test' })).status === 403);
+tables.User[0].restaurant_ids = ['r9'];
+as(ADMIN);
+ck('admin re-syncs a person after changing their access', (await call({ action: 'sync_access', email: 'mgr@r1.test' })).status === 200 && JSON.stringify(tables.User[0].restaurant_ids) === JSON.stringify(['r1', 'r3']));
+
 // ── screenDevice: legacy URL-mode screens check in through the server ─────
 const sd = await load('screenDevice');
 const sdCall = async (body) => { const res = await sd(new Request('http://x', { method: 'POST', body: JSON.stringify(body) })); return { status: res.status, body: await res.json() }; };
