@@ -14,6 +14,13 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.6';
  *                screen named in the restaurant's kiosk settings, only active
  *                promo content — no heartbeat, no commands.
  *
+ * Legacy URL-mode screens (/MediaScreen?restaurantId=…&screenName=…, no pairing, no login):
+ *   legacy_heartbeat { screen_id, device_info }  check-in (every 5 minutes)
+ *   legacy_ack       { screen_id, command }      the screen took its pending command
+ *   Only screens with no paired device are accepted, and only the check-in
+ *   fields and the single pending-command slot can change. The Screen table is
+ *   closed to browsers, so these screens can no longer write it themselves.
+ *
  * Manager actions (require a logged-in admin or manager of the restaurant):
  *   claim         { code, screen_id }      pair a device to a screen
  *   list          { screen_id }            paired devices for a screen
@@ -385,6 +392,37 @@ Deno.serve(async (req) => {
                 manifest_version: manifest.version,
                 ...(changed ? { manifest } : {}),
             });
+        }
+
+        // ── legacy URL-mode screens ─────────────────────────────────────────
+        if (action === 'legacy_heartbeat' || action === 'legacy_ack') {
+            const screenId = typeof body.screen_id === 'string' ? body.screen_id.slice(0, 64) : '';
+            const screen = screenId ? (await sr.entities.Screen.filter({ id: screenId }))?.[0] : null;
+            if (!screen) return json({ status: 'unknown' }, 404);
+            // A paired screen checks in with its device secret, never here.
+            const paired = await sr.entities.ScreenDeviceSession.filter({ screen_id: screen.id, status: 'paired' });
+            if (paired?.length) return json({ status: 'paired_device' }, 409);
+
+            if (action === 'legacy_heartbeat') {
+                const info = cleanDeviceInfo(body.device_info);
+                await sr.entities.Screen.update(screen.id, {
+                    last_heartbeat: nowIso,
+                    // Health checks judge online/offline against this value
+                    heartbeat_interval: HEARTBEAT_INTERVAL_S,
+                    screen_info: { browser: info.user_agent, resolution: info.resolution, drawing: info.drawing, pixel_ratio: info.pixel_ratio, os: info.platform, app_version: info.app_version, paired: false, mode: 'url' },
+                });
+                return json({ status: 'ok', server_time: nowIso, heartbeat_interval: HEARTBEAT_INTERVAL_S });
+            }
+
+            // legacy_ack: clear the one command slot, so the command runs once
+            const command = typeof body.command === 'string' ? body.command.slice(0, 40) : '';
+            if (!command || screen.pending_command !== command) return json({ status: 'nothing_pending' });
+            await sr.entities.Screen.update(screen.id, { pending_command: null, command_timestamp: null });
+            try {
+                const logs = await sr.entities.ScreenCommandLog.filter({ screen_id: screen.id, command, status: 'pending' }, '-created_date', 1);
+                if (logs?.[0]) await sr.entities.ScreenCommandLog.update(logs[0].id, { status: 'executed', executed_at: nowIso });
+            } catch (e) { console.error('legacy ack log failed', e); }
+            return json({ status: 'ok' });
         }
 
         // ── Manager actions ─────────────────────────────────────────────────

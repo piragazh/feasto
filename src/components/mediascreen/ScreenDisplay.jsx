@@ -11,13 +11,16 @@ import { filterActiveContent, filterActivePlaylists, clearScreenCache, notExpire
 import { useScreenManifest } from './ScreenManifestContext';
 import TakeoverScreen, { isTakeoverActive } from './TakeoverScreen';
 import AdSlide, { isAdPlayable, adNeedsMenu, adCouponId } from './AdSlide';
-import { measureDrawing } from './screenResolution';
+import { callScreenApi, getDeviceInfo } from '@/lib/screenDevice';
 import { offerImageUrls } from './offerLogic';
 import { lookupCouponsByIds } from '@/lib/restaurantData';
 
 // --- localStorage cache helpers ---
 // The cache stores RAW records; schedules are applied at display time so an
 // offline / cold start can never play expired or not-yet-started content.
+// Legacy URL-mode check-in, same pace as paired screens (function runs cost credits)
+const LEGACY_HEARTBEAT_MS = 5 * 60 * 1000;
+
 const CACHE_VERSION = 'v1';
 const cacheKey = (key) => `screen_cache_${CACHE_VERSION}_${key}`;
 
@@ -370,17 +373,11 @@ export default function ScreenDisplay({ restaurantId, screenName, embedded = fal
     useEffect(() => {
         if (!screen?.id || paired || preview) return;
 
+        // Checks in through the server (the Screen table is closed to browsers),
+        // every 5 minutes like a paired screen, to keep function runs low.
         const sendHeartbeat = async () => {
             try {
-                await base44.entities.Screen.update(screen.id, {
-                    last_heartbeat: new Date().toISOString(),
-                    screen_info: {
-                        browser: navigator.userAgent.split(' ').slice(-2).join(' '),
-                        resolution: `${window.screen.width}x${window.screen.height}`,
-                        ...measureDrawing(),
-                        os: navigator.platform
-                    }
-                });
+                await callScreenApi({ action: 'legacy_heartbeat', screen_id: screen.id, device_info: getDeviceInfo() });
             } catch (error) {
                 console.error('Heartbeat failed:', error);
             }
@@ -390,7 +387,7 @@ export default function ScreenDisplay({ restaurantId, screenName, embedded = fal
 
         heartbeatIntervalRef.current = setInterval(() => {
             if (isOnline) sendHeartbeat();
-        }, 60000);
+        }, LEGACY_HEARTBEAT_MS);
 
         return () => {
             if (heartbeatIntervalRef.current) {
@@ -419,29 +416,10 @@ export default function ScreenDisplay({ restaurantId, screenName, embedded = fal
                 if (currentScreen?.pending_command) {
                     const command = currentScreen.pending_command;
 
-                    // Clear the command so it doesn't run twice
-                    await base44.entities.Screen.update(screen.id, {
-                        pending_command: null,
-                        command_timestamp: null
-                    });
-
-                    // Mark the matching command log as executed
-                    try {
-                        const logs = await base44.entities.ScreenCommandLog.filter({
-                            screen_id: screen.id,
-                            command: command,
-                            status: 'pending'
-                        }, '-created_date', 1);
-
-                        if (logs[0]) {
-                            await base44.entities.ScreenCommandLog.update(logs[0].id, {
-                                status: 'executed',
-                                executed_at: new Date().toISOString()
-                            });
-                        }
-                    } catch (logError) {
-                        console.error('Failed to update command log:', logError);
-                    }
+                    // Clear the command (and mark its log executed) on the server
+                    // first, so it can't run twice. If that fails, nothing runs.
+                    const ack = await callScreenApi({ action: 'legacy_ack', screen_id: screen.id, command });
+                    if (ack?.status !== 'ok') return;
 
                     switch (command) {
                         case 'refresh_content':
