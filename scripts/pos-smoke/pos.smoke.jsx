@@ -288,7 +288,7 @@ describe('stage 3: orders, tables, customers and coupons go through restaurantDa
     const { default: PhoneOrderDialog } = await import('@/components/pos/PhoneOrderDialog.jsx');
     const r = mount(<PhoneOrderDialog open onClose={() => {}} orderType="phone_collection" onOrderTypeChange={() => {}} isDark restaurantId="r1" onDetailsChange={() => {}} />, { restaurant: makeRestaurant(), staff: staff[3] }); await flush(80, 1);
     const tel = [...document.querySelectorAll('input')].find(i => i.type === 'tel' || /phone/i.test(i.placeholder || '') || /07/.test(i.placeholder || ''));
-    if (tel) { fireEvent.change(tel, { target: { value: '07700900000' } }); fireEvent.blur(tel); await flush(700, 2); }
+    if (tel) { fireEvent.change(tel, { target: { value: '07700900000' } }); await flush(40, 1); fireEvent.keyDown(tel, { key: 'Enter' }); await flush(200, 2); }
     const l = invokes('restaurantData').find(c => c[2].action === 'find_customers');
     note('phone order: customer found through restaurantData', !crashed(r.container) && !!l, `tel=${!!tel}`);
   }, 30000);
