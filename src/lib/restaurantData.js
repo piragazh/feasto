@@ -41,3 +41,22 @@ export const myStaffRecords = async () => (await call({ action: 'my_staff' })).s
 
 export const listPayRates = async (restaurantId) =>
     (await call({ action: 'list_pay_rates', restaurant_id: restaurantId })).rates || [];
+
+/** A restaurant's coupons (managers), optionally with the platform-wide ones. */
+export const listCoupons = async (restaurantId, { includeGlobal = false } = {}) =>
+    (await call({ action: 'list_coupons', restaurant_id: restaurantId, include_global: includeGlobal })).coupons || [];
+
+/** Public: the coupon(s) with exactly this code - for the checkout. No account needed. */
+export const lookupCouponByCode = async (code) =>
+    (await call({ action: 'lookup_coupon', code })).coupons || [];
+
+/** Public: specific coupons by id - for a screen's coupon advert. */
+export const lookupCouponsByIds = async (ids) =>
+    (await call({ action: 'lookup_coupon', ids })).coupons || [];
+
+/** The till's customer lookup (phone orders). */
+export const findCustomers = async (restaurantId, { phone, limit } = {}) =>
+    (await call({ action: 'find_customers', restaurant_id: restaurantId, phone, limit })).customers || [];
+
+/** Wake the function when a till or kitchen screen opens, so the first bump isn't slow. */
+export const warmRestaurantData = () => { base44.functions.invoke('restaurantData', { warmup: true }).catch(() => {}); };
