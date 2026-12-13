@@ -44,6 +44,9 @@ import { PosDesignProvider } from '@/lib/PosDesignContext';
 import { PosScreenHeader } from '@/components/pos/POSUIKit';
 import { toast } from 'sonner';
 import { MoneyProvider } from '@/lib/MoneyContext';
+import { PosStaffProvider } from '@/lib/PosStaffContext';
+import { allowedTabs, landingTab, canUse } from '@/lib/pos-tab-access';
+import { PERMISSIONS } from '@/lib/posPermissions';
 import { formatMoney } from '@/lib/money';
 
 /**
@@ -321,13 +324,25 @@ export default function POSDashboard() {
     const cartSubtotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
     const cartTotal = discount ? Math.max(0, cartSubtotal - discount.amount) : cartSubtotal;
 
+    // Screens this staff member may open (src/lib/pos-tab-access.js). With no
+    // staff set up there is nobody to restrict, so the owner keeps every tab.
+    const rolePermissions = restaurant?.role_permissions;
+    const tabAccess = React.useMemo(() => allowedTabs(activeStaffMember, rolePermissions), [activeStaffMember, rolePermissions]);
+    const can = (permission) => canUse(activeStaffMember, rolePermissions, permission);
+    // Signing in as someone else (or starting a table order) can land on a
+    // screen this person may not open: move them to their own starting screen.
+    useEffect(() => {
+        if (!tabAccess.has(activeTab)) setActiveTab(landingTab(tabAccess));
+    }, [tabAccess, activeTab]);
+    const goToTab = (tab) => { if (tabAccess.has(tab)) setActiveTab(tab); };
+
     const ORDER_TYPES = [
         { id: 'takeaway', label: 'Takeaway' },
         { id: 'phone_collection', label: 'Phone Order' },
         { id: 'dine_in', label: 'Dine In' },
     ];
 
-    const TABS = [
+    const ALL_TABS = [
         { id: 'order-entry', label: 'Orders', icon: ShoppingCart },
         { id: 'queue', label: 'Queue', icon: UtensilsCrossed },
         { id: 'tables', label: 'Tables', icon: Monitor },
@@ -340,6 +355,7 @@ export default function POSDashboard() {
         { id: 'staff', label: 'Staff', icon: UserCog },
         { id: 'settings', label: 'Settings', icon: Settings },
     ];
+    const TABS = ALL_TABS.filter(tab => tabAccess.has(tab.id));
 
     if (accessDenied) return (
         <div className={`min-h-screen ${t.bg} flex items-center justify-center`}>
@@ -401,7 +417,6 @@ export default function POSDashboard() {
                     setActiveStaffMember(staffMember);
                     setShowStaffLogin(false);
                 }}
-                onSkip={() => setShowStaffLogin(false)}
             />
             </PosDesignProvider>
         );
@@ -412,6 +427,7 @@ export default function POSDashboard() {
     return (
         <MoneyProvider restaurant={restaurant}>
         <PosDesignProvider v2={newDesign}>
+        <PosStaffProvider activeStaffMember={activeStaffMember} restaurant={restaurant} terminal={posNumber || 1}>
 <div
             data-pos-root
             data-pos-v2={newDesign ? (isDark ? 'dark' : 'light') : undefined}
@@ -432,7 +448,8 @@ export default function POSDashboard() {
                     restaurant={restaurant}
                     posName={posName}
                     activeTab={activeTab}
-                    onTab={setActiveTab}
+                    onTab={goToTab}
+                    allowedTabs={tabAccess}
                     orderTypes={ORDER_TYPES}
                     orderType={orderType}
                     onOrderType={setOrderType}
@@ -637,7 +654,7 @@ export default function POSDashboard() {
             <main className={`flex-1 min-h-0 p-4 overflow-hidden ${newDesign ? 'bg-pos-ground' : t.bg}`}>
                 {activeTab === 'order-entry' && (
                     <div className="h-full min-h-0 flex flex-col">
-                    <POSSetupNotices restaurant={restaurant} terminal={posNumber || 1} staffCount={staffList.length} onGo={setActiveTab} isDark={isDark} />
+                    <POSSetupNotices restaurant={restaurant} terminal={posNumber || 1} staffCount={staffList.length} onGo={goToTab} isDark={isDark} />
                     <div className="flex-1 min-h-0">
                     <POSOrderEntry
                         restaurantId={restaurant.id} cart={cart} terminal={posNumber}
@@ -687,8 +704,12 @@ export default function POSDashboard() {
                 {activeTab === 'eod' && (
                     <div className="h-full min-h-0 overflow-y-auto space-y-6 pb-4">
                         {newDesign && <PosScreenHeader icon={Sunset} title="End of day" subtitle={`Count and close till ${posNumber || 1}, then print the Z-report`} />}
-                        <POSCashDrawer restaurantId={restaurant.id} terminal={posNumber || 1} posTheme={posTheme} />
-                        <POSEndOfDay restaurantId={restaurant.id} restaurant={restaurant} posTheme={posTheme} />
+                        {(can(PERMISSIONS.PAYMENT_TAKE) || can(PERMISSIONS.EOD_RUN)) && (
+                            <POSCashDrawer restaurantId={restaurant.id} terminal={posNumber || 1} posTheme={posTheme} />
+                        )}
+                        {can(PERMISSIONS.EOD_RUN) && (
+                            <POSEndOfDay restaurantId={restaurant.id} restaurant={restaurant} posTheme={posTheme} />
+                        )}
                     </div>
                 )}
                 {/* Staff tab: the signed-in person's time clock first - clocking in is
@@ -697,7 +718,9 @@ export default function POSDashboard() {
                     <div className="h-full min-h-0 overflow-y-auto space-y-4 pb-4">
                         {newDesign && <PosScreenHeader icon={UserCog} title="Staff" subtitle="Clock in and out, manage the team and see who is working" />}
                         <POSTimeClock restaurantId={restaurant.id} activeStaffMember={activeStaffMember} posTheme={posTheme} />
-                        <POSStaffManager restaurantId={restaurant.id} posTheme={posTheme} currentUser={user} />
+                        {can(PERMISSIONS.STAFF_MANAGE) && (
+                            <POSStaffManager restaurantId={restaurant.id} posTheme={posTheme} currentUser={user} />
+                        )}
                     </div>
                 )}
                 {/* Settings is built on the shared light UI kit (Card, Label, Switch),
@@ -727,6 +750,7 @@ export default function POSDashboard() {
                 )}
             </main>
         </div>
+        </PosStaffProvider>
         </PosDesignProvider>
         </MoneyProvider>
     );
