@@ -171,10 +171,11 @@ ck('manager adds a customer to their own restaurant only', (await call({ action:
   ck('coupon list: own + platform coupons', r.body.coupons?.map(c => c.code).sort().join(',') === 'EVERYWHERE,R1TEN'); }
 ck('coupon list for another restaurant refused', (await call({ action: 'list_coupons', restaurant_id: 'r2' })).status === 403);
 as(null);
-tables.Coupon[0].usage_log = ['someone@x.test'];
+tables.Coupon[0].usage_log = ['someone@x.test']; tables.Coupon[0].created_by = 'owner@r1.test';
 { const r = await call({ action: 'lookup_coupon', code: ' r1ten ' });
   ck('guest checkout: coupon found by exact code without an account', r.status === 200 && r.body.coupons?.length === 1 && r.body.coupons[0].code === 'R1TEN');
-  ck('public lookup returns only checkout fields', !('usage_log' in r.body.coupons[0]) && 'minimum_order' in r.body.coupons[0] === false || !('usage_log' in (r.body.coupons[0] || {}))); }
+  const c = r.body.coupons?.[0] || {};
+  ck('public lookup returns only checkout fields', !('usage_log' in c) && !('created_by' in c) && Object.keys(c).length > 0); }
 ck('public lookup never lists: no code, no ids -> nothing', (await call({ action: 'lookup_coupon' })).body.coupons?.length === 0
     && (await call({ action: 'lookup_coupon', code: '' })).body.coupons?.length === 0);
 ck('screen advert: coupons by id', (await call({ action: 'lookup_coupon', ids: ['c1', 'c2', 'nope'] })).body.coupons?.length === 2);
