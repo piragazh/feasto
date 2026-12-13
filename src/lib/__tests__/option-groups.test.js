@@ -46,3 +46,12 @@ describe('option groups', () => {
         expect(missingRequired(smashBox, {})).toEqual(['Choose A Drink']);
     });
 });
+
+describe('server pricing with the old empty group', async () => {
+    const { priceSelection } = await import('../item-pricing');
+    it('an extra on the unnamed group is priced, not refused', () => {
+        const r = priceSelection(smashBox, { 'Choose A Drink:': 'Pepsi Max 330ml Can', '': ['Add extra Cheese '] }, {});
+        expect(r.error).toBeUndefined();
+        expect(Math.round(r.unitPrice * 100 || r.price * 100 || r.total * 100)).toBe(1079);
+    });
+});

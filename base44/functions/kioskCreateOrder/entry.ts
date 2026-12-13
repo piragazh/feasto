@@ -138,6 +138,11 @@ function priceSelection(menuItem, customizations, itemQuantities) {
     let total = base;
 
     for (const group of menuItem?.customization_options || []) {
+        // An empty group has nothing to price - and it must not read another
+        // group's choice: picks are keyed by NAME, so an empty unnamed group
+        // read the unnamed extras group's list as its own single choice and
+        // refused the whole order ("option ... is no longer available").
+        if (!Array.isArray(group?.options) || group.options.length === 0) continue;
         const picked = picks[group.name];
         if (group.type === 'single' || group.type === 'meal_upgrade') {
             if (picked == null || picked === '') continue;
