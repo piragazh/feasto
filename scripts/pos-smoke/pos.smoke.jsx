@@ -223,9 +223,10 @@ describe('menu, coupons and staff are written through restaurantData', () => {
     reset({ staff, user: manager }); setCase('pos staff edit');
     const { default: POSStaffManager } = await import('@/components/pos/POSStaffManager.jsx');
     mount(<POSStaffManager restaurantId="r1" posTheme="dark" currentUser={manager} canManage />, { restaurant: makeRestaurant(), staff: staff[3] }); await flush(150, 3);
-    const edit = [...document.querySelectorAll('button')].find(b => b.getAttribute('aria-label')?.match(/edit/i) || /^Edit$/.test(b.textContent.trim()) || b.title?.match(/edit/i));
+    const alice = [...document.querySelectorAll('button')].find(b => /Alice Cashier/.test(b.textContent)); if (alice) { fireEvent.click(alice); await flush(80, 2); }
+    const edit = [...document.querySelectorAll('button')].find(b => /^Edit/.test(b.textContent.trim()));
     if (edit) { fireEvent.click(edit); await flush(80, 2); }
-    note('edit staff: PIN field says leave blank to keep', !edit || /leave blank to keep the current PIN/.test(document.body.textContent), `edit=${!!edit}`);
+    note('edit staff: PIN field says leave blank to keep', !!edit && /leave blank to keep the current PIN/.test(document.body.textContent), `alice=${!!alice} edit=${!!edit}`);
   }, 30000);
   it('Restaurant Dashboard staff screen', async () => {
     reset({ staff, user: manager }); setCase('dashboard staff');
