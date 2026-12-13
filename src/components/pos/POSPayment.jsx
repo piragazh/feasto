@@ -25,7 +25,12 @@ import {
     AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useMoney } from '@/lib/MoneyContext';
-import { hasCardPayments } from '@/lib/region';
+import { hasCardPayments, getRestaurantTimeZone } from '@/lib/region';
+import { nextTillNumber, seedTillNumber } from '@/lib/pos-order-number';
+
+// Till order numbers are topped up from the day's saved orders once per till
+// per session, not on every sale (see src/lib/pos-order-number.js).
+const seededTills = new Set();
 
 /**
  * Quick-cash denominations, generated from the amount still owed.
@@ -206,6 +211,16 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
     const handleRemoveCoupon = () => { releaseLoyaltyReward(coupon); setCoupon(null); };
     const loyaltyRewardRef = useRef(null);
     const orderPlacedRef = useRef(false);
+    const orderNumberRef = useRef(null); // this sale's P-023, shared by receipt and save
+    useEffect(() => {
+        if (skipOrderCreation || !restaurantId) return;
+        const key = `${restaurantId}:${terminal ?? 1}`;
+        if (seededTills.has(key)) return;
+        seededTills.add(key);
+        base44.entities.Order.filter({ restaurant_id: restaurantId, order_source: 'pos' }, '-created_date', 100)
+            .then(rows => seedTillNumber({ restaurantId, terminal, timeZone: getRestaurantTimeZone(restaurant), orders: rows }))
+            .catch(() => { seededTills.delete(key); });
+    }, [restaurantId, terminal, skipOrderCreation]); // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => { loyaltyRewardRef.current = coupon?.loyalty ? coupon : null; }, [coupon]);
     useEffect(() => () => {
         // Left the payment screen without completing the sale: return the points.
@@ -366,6 +381,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
         const orderData = {
             restaurant_id: restaurantId,
             restaurant_name: restaurantName || 'POS Order',
+            ...(orderNumberRef.current ? { order_number: orderNumberRef.current } : {}),
             items: cart.map(item => ({
                 menu_item_id: item.menu_item_id || item.id,
                 name: item.name,
@@ -557,9 +573,14 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
         const totalPaidNow = finalPayments.reduce((s, p) => s + p.amount, 0);
         const changeNow = Math.max(0, totalPaidNow - amountDue);
 
+        // This sale's number, on the receipt AND the saved order.
+        orderNumberRef.current = skipOrderCreation ? null
+            : nextTillNumber({ restaurantId, terminal, timeZone: getRestaurantTimeZone(restaurant) });
+
         // Same shape that createOrder builds
         const orderDataForPrint = {
                 restaurant_id: restaurantId,
+                ...(orderNumberRef.current ? { order_number: orderNumberRef.current } : {}),
                 restaurant_name: restaurantName || 'POS Order',
                 items: cart.map(i => ({ menu_item_id: i.menu_item_id || i.id, name: i.name, price: i.price, quantity: i.quantity, customizations: i.customizations || {} })),
                 subtotal: cartSubtotal,
