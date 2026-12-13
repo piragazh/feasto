@@ -35,7 +35,7 @@ describe('the per-till switch', () => {
 
 describe('navigation: no screen is lost', () => {
     const dash = read('pages/POSDashboard.jsx');
-    const tabsBlock = dash.slice(dash.indexOf('const TABS = ['), dash.indexOf('];', dash.indexOf('const TABS = [')));
+    const tabsBlock = dash.slice(dash.indexOf('const ALL_TABS = ['), dash.indexOf('];', dash.indexOf('const ALL_TABS = [')));
     const tabIds = [...tabsBlock.matchAll(/id: '([a-z-]+)'/g)].map(m => m[1]);
     const navIds = [...PRIMARY_NAV, ...MORE_NAV].map(n => n.id);
 
@@ -58,19 +58,19 @@ describe('the new header keeps every classic function', () => {
     const use = dash.slice(dash.indexOf('<POSHeaderV2'), dash.indexOf('/>', dash.indexOf('clock={<POSClock />}')));
     const header = strip(read('components/pos/POSHeaderV2.jsx'));
     const FUNCTIONS = {
-        orderType: /onOrderType=\{setOrderType\}/, tabs: /onTab=\{setActiveTab\}/, offline: /isOnline=\{isOnline\}/,
+        orderType: /onOrderType=\{setOrderType\}/, tabs: /onTab=\{goToTab\}/, tabAccess: /allowedTabs=\{tabAccess\}/, offline: /isOnline=\{isOnline\}/,
         syncing: /isSyncing=\{isSyncing\}/, toSync: /pendingCount=\{pendingCount\}/, menuAge: /menuAge=/,
         queueBadge: /pendingOnlineCount=\{pendingOnlineCount\}/, cart: /cartTotal=\{cartTotal\}/, theme: /onToggleTheme=\{toggleTheme\}/,
         switchTill: /onSwitchTill=\{\(\) => setPosNumber\(null\)\}/, customerDisplay: /CustomerDisplay/, kiosk: /KioskDashboard/,
-        staff: /onSwitchStaff=\{\(\) => setShowStaffLogin\(true\)\}/, signOut: /base44\.auth\.logout\(\)/,
+        staff: /onSwitchStaff=\{switchStaff\}/, signOut: /base44\.auth\.logout\(\)/,
         printer: /<POSPrinterStatus/, clock: /<POSClock/, classic: /onClassicDesign=\{\(\) => writeNewDesign\(false\)\}/,
     };
-    it('REGRESSION GUARD: the dashboard passes all 17 of them', () => {
+    it('REGRESSION GUARD: the dashboard passes all 18 of them', () => {
         const missing = Object.entries(FUNCTIONS).filter(([, re]) => !re.test(use)).map(([k]) => k);
         expect(missing).toEqual([]);
     });
     it('and the header uses each prop it is given', () => {
-        for (const p of ['onOrderType', 'onTab', 'onToggleTheme', 'onSwitchTill', 'onCustomerDisplay', 'onKiosk', 'onSwitchStaff', 'onSignOut', 'onClassicDesign', 'printerStatus', 'clock', 'menuAge', 'pendingOnlineCount', 'cartTotal']) {
+        for (const p of ['onOrderType', 'onTab', 'onToggleTheme', 'onSwitchTill', 'onCustomerDisplay', 'onKiosk', 'onSwitchStaff', 'onSignOut', 'onClassicDesign', 'printerStatus', 'clock', 'menuAge', 'pendingOnlineCount', 'cartTotal', 'allowedTabs']) {
             expect(header.split(p).length - 1, p).toBeGreaterThanOrEqual(2);   // destructured + used
         }
     });
