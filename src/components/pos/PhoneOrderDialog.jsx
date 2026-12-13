@@ -92,7 +92,7 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                 const defaultAddr = customer.saved_addresses?.find(a => a.is_default)?.address || customer.delivery_address || '';
                 setFoundCustomer({ id: customer.id, name: customer.full_name, address: defaultAddr, orderCount: customer.total_orders || 0, savedAddresses: customer.saved_addresses || [], raw: customer });
                 setShowNewCustomerForm(false);
-                setCustomerName(customer.full_name);
+                setCustomerName(customer.full_name || '');
                 if (defaultAddr) setDeliveryAddress(defaultAddr);
                 toast.success(`Found customer — ${customer.total_orders || 0} previous order${customer.total_orders !== 1 ? 's' : ''}`);
             } else {

@@ -284,7 +284,7 @@ describe('stage 3: orders, tables, customers and coupons go through restaurantDa
   }, 30000);
   it('phone order: customer lookup', async () => {
     reset({ user: manager }); setCase('phone lookup');
-    fx.data.Customer = [{ id: 'cu1', restaurant_id: 'r1', phone_number: '07700900000', name: 'Jo Bloggs', delivery_address: '2 Dock Rd' }];
+    fx.data.Customer = [{ id: 'cu1', restaurant_id: 'r1', phone_number: '07700900000', full_name: 'Jo Bloggs', delivery_address: '2 Dock Rd' }];
     const { default: PhoneOrderDialog } = await import('@/components/pos/PhoneOrderDialog.jsx');
     const r = mount(<PhoneOrderDialog open onClose={() => {}} orderType="phone_collection" onOrderTypeChange={() => {}} isDark restaurantId="r1" onDetailsChange={() => {}} />, { restaurant: makeRestaurant(), staff: staff[3] }); await flush(80, 1);
     const tel = [...document.querySelectorAll('input')].find(i => i.type === 'tel' || /phone/i.test(i.placeholder || '') || /07/.test(i.placeholder || ''));
