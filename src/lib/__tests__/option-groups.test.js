@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { usableOptionGroups, withUsableOptions, duplicateGroupNames } from '../option-groups';
-import { missingRequired } from '../item-pricing';
+import { missingRequired, priceSelection } from '../item-pricing';
 
 // The live Tilbury "Smash Box Meal" shape: a drink, an unnamed extras group and
 // an EMPTY unnamed group left behind in the editor.
@@ -47,11 +47,10 @@ describe('option groups', () => {
     });
 });
 
-describe('server pricing with the old empty group', async () => {
-    const { priceSelection } = await import('../item-pricing');
+describe('server pricing with the old empty group', () => {
     it('an extra on the unnamed group is priced, not refused', () => {
         const r = priceSelection(smashBox, { 'Choose A Drink:': 'Pepsi Max 330ml Can', '': ['Add extra Cheese '] }, {});
         expect(r.error).toBeUndefined();
-        expect(Math.round(r.unitPrice * 100 || r.price * 100 || r.total * 100)).toBe(1079);
+        expect(Math.round(Number(r.price) * 100)).toBe(1079);
     });
 });
