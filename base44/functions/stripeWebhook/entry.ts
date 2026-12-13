@@ -137,7 +137,8 @@ async function triggerCompensation(base44, piId, reason, failureCode, metadata) 
     try {
         const refundResponse = await base44.asServiceRole.functions.invoke('refundWithRetry', {
             paymentIntentId: piId,
-            reason: `webhook_compensation_${failureCode}`
+            reason: `webhook_compensation_${failureCode}`,
+            internalKey: Deno.env.get('AI_CORE_API_KEY'),
         });
         refundResult = refundResponse?.data;
         if (refundResult?.success) {
@@ -270,7 +271,8 @@ async function handlePaymentIntentSucceeded(base44, paymentIntent) {
         const response = await base44.asServiceRole.functions.invoke('createIdempotentOrder', {
             paymentIntentId: piId,
             paymentIntentMetadata: metadata,
-            sourceType: 'webhook_recovery'
+            sourceType: 'webhook_recovery',
+            internalKey: Deno.env.get('AI_CORE_API_KEY'),
         });
         result = response?.data;
     } catch (e) {

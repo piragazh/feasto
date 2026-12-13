@@ -178,10 +178,30 @@ async function validatePricingForRecovery(base44, { items, restaurantId, charged
 
 // ── Main Handler ─────────────────────────────────────────────────────────────
 
+// Server-to-server only (13 Dec 2026). The Stripe webhook calls this with the internal key;
+// an admin may also call it. Everyone else is refused - this used to answer anyone.
+function internalCaller(body) {
+    const expected = Deno.env.get('AI_CORE_API_KEY') || '';
+    const key = typeof body?.internalKey === 'string' ? body.internalKey : '';
+    if (!expected || key.length !== expected.length) return false;
+    let diff = 0;
+    for (let i = 0; i < expected.length; i++) diff |= key.charCodeAt(i) ^ expected.charCodeAt(i);
+    return diff === 0;
+}
+async function allowed(base44, body) {
+    if (internalCaller(body)) return true;
+    const user = await base44.auth.me().catch(() => null);
+    return user?.role === 'admin';
+}
+
 Deno.serve(async (req) => {
     try {
         const base44 = createClientFromRequest(req);
-        const { paymentIntentId, paymentIntentMetadata, sourceType, chargedAmountGBP } = await req.json();
+        const body = await req.json().catch(() => ({}));
+        if (!(await allowed(base44, body))) {
+            return Response.json({ error: 'Not allowed', success: false }, { status: 403 });
+        }
+        const { paymentIntentId, paymentIntentMetadata, sourceType, chargedAmountGBP } = body;
 
         if (!paymentIntentId || !paymentIntentMetadata) {
             return Response.json({ error: 'Missing paymentIntentId or metadata', success: false }, { status: 400 });
