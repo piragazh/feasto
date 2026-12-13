@@ -391,7 +391,7 @@ export default function POSStaffManager({ restaurantId, posTheme = 'dark', curre
                                 {isAdmin && (
                                     <div className="flex items-center gap-2">
                                         <Button onClick={() => { setEditingStaff(selectedStaff); setFormOpen(true); }}
-                                            aria-label={`Edit ${selectedStaff.full_name}`} title="Edit" size="sm" className={isDark ? 'bg-white/5 hover:bg-white/10 text-gray-300 border border-white/[0.08]' : 'bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200'}>
+                                            aria-label={`Edit ${selectedStaff.full_name}`} title="Edit" size="sm" className={isDark ? 'h-11 w-11 bg-white/5 hover:bg-white/10 text-gray-300 border border-white/[0.08]' : 'h-11 w-11 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200'}>
                                             <Edit2 className="h-3.5 w-3.5" />
                                         </Button>
                                         <Button onClick={() => toggleActive(selectedStaff)} className="h-11" size="sm"
