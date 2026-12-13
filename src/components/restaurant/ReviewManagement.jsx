@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Star, MessageSquare, Utensils, Clock, User, TrendingUp } from 'lucide-react';
+import { Star, MessageSquare, Utensils, Clock, User } from 'lucide-react';
 import { toast } from 'sonner';
 import moment from 'moment';
 import { updateRecord } from '@/lib/restaurantData';

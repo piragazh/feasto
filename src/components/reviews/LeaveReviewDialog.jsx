@@ -18,7 +18,9 @@ export default function LeaveReviewDialog({ order, open, onClose }) {
             const user = await base44.auth.me();
             return base44.entities.Review.create({
                 ...data,
-                customer_name: user.full_name || user.email
+                customer_name: user.full_name || user.email,
+                // Reviews can only be written under the signed-in customer's own email.
+                customer_email: user.email
             });
         },
         onSuccess: () => {
