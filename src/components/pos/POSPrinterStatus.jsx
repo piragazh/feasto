@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Circle, RefreshCw, CheckCircle2, AlertCircle, DoorOpen } from 'lucide-react';
+import { Circle, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import qzTrayService from '@/lib/qzTrayService';
-import { openCashDrawer } from '@/lib/printUtils';
+import POSNoSaleButton from './POSNoSaleButton';
 import { isNativePrintApp, whenNativePrintReady, listNativePrinters, nativeOpenSettings } from '@/lib/nativePrint';
 
 /**
@@ -34,29 +34,17 @@ function Pill({ t, tone, icon: Icon, spin, label, title, onClick }) {
     );
 }
 
+// The top-bar drawer button is a No Sale: same confirmation, permission check
+// and audit record as the cart's No Sale button (it used to open the drawer
+// silently, with nothing recorded).
 function DrawerButton({ restaurant, t, isDark }) {
-    const [opening, setOpening] = useState(false);
-    const open = async () => {
-        setOpening(true);
-        try {
-            await openCashDrawer(restaurant);
-            toast.success('Cash drawer opened');
-        } catch (e) {
-            toast.error('Could not open drawer: ' + (e?.message || 'printer not connected'));
-        } finally {
-            setOpening(false);
-        }
-    };
     return (
-        <button
-            onClick={open}
-            disabled={opening}
-            aria-label="Open cash drawer"
-            title="Open Cash Drawer"
-            className={`flex items-center justify-center w-11 h-11 rounded-xl border transition-all ${t.pill} ${isDark ? 'hover:bg-white/10' : 'hover:bg-gray-200'}`}
-        >
-            <DoorOpen className={`h-4 w-4 ${opening ? 'animate-pulse text-amber-400' : isDark ? 'text-gray-400' : 'text-gray-600'}`} />
-        </button>
+        <POSNoSaleButton
+            restaurant={restaurant}
+            isDark={isDark}
+            variant="icon"
+            iconClassName={`${t.pill} ${isDark ? 'hover:bg-white/10' : 'hover:bg-gray-200'}`}
+        />
     );
 }
 
