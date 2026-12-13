@@ -210,7 +210,7 @@ describe('menu, coupons and staff are written through restaurantData', () => {
     const { default: POSStaffManager } = await import('@/components/pos/POSStaffManager.jsx');
     const r = mount(<POSStaffManager restaurantId="r1" posTheme="dark" currentUser={manager} canManage />, { restaurant: makeRestaurant(), staff: staff[3] }); await flush(150, 3);
     note('staff list loads through restaurantData', invokes('restaurantData').some(c => c[2].action === 'list_staff') && /Alice/.test(document.body.textContent) && !crashed(r.container));
-    const add = [...document.querySelectorAll('button')].find(b => /Add Staff|Add staff|New staff/i.test(b.textContent)); if (add) { fireEvent.click(add); await flush(80, 2); }
+    const add = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Add'); if (add) { fireEvent.click(add); await flush(80, 2); }
     const inputs = [...document.querySelectorAll('[role="dialog"] input')];
     const byPh = (ph) => inputs.find(i => i.getAttribute('placeholder') === ph);
     if (byPh('Jane Smith')) typeInto(byPh('Jane Smith'), 'Dee New');
@@ -224,7 +224,7 @@ describe('menu, coupons and staff are written through restaurantData', () => {
     const { default: POSStaffManager } = await import('@/components/pos/POSStaffManager.jsx');
     mount(<POSStaffManager restaurantId="r1" posTheme="dark" currentUser={manager} canManage />, { restaurant: makeRestaurant(), staff: staff[3] }); await flush(150, 3);
     const alice = [...document.querySelectorAll('button')].find(b => /Alice Cashier/.test(b.textContent)); if (alice) { fireEvent.click(alice); await flush(80, 2); }
-    const edit = [...document.querySelectorAll('button')].find(b => /^Edit/.test(b.textContent.trim()));
+    const edit = [...document.querySelectorAll('button')].find(b => /^Edit/.test(b.getAttribute('aria-label') || ''));
     if (edit) { fireEvent.click(edit); await flush(80, 2); }
     note('edit staff: PIN field says leave blank to keep', !!edit && /leave blank to keep the current PIN/.test(document.body.textContent), `alice=${!!alice} edit=${!!edit}`);
   }, 30000);
