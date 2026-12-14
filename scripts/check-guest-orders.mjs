@@ -107,6 +107,34 @@ const cs = await call({ action: 'checkout_status', key: 'ps_1765_abcdef012345678
 ck('...with order number and status only', Object.keys(cs.body.order).sort().join() === 'id,order_number,status');
 ck('a short or unknown key finds nothing', (await call({ action: 'checkout_status', key: 'ps_1' })).body.found === false && (await call({ action: 'checkout_status', key: 'ps_0000000000000000000' })).body.found === false);
 
+// ── orders placed on this browser (no code) ─────────────────────────────────
+const recent = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+tables.Order.push(
+    { id: 'o4', restaurant_id: 'r1', restaurant_name: 'PK STORE', customer_phone: '07700900123', status: 'pending', created_date: recent, idempotency_key: 'ps_cash_1797206715772_0123456789abcdef' },
+    { id: 'o5', restaurant_id: 'r1', restaurant_name: 'PK STORE', customer_phone: '07700900123', status: 'pending', created_date: recent, idempotency_key: 'ps_1797206715999_fedcba9876543210' },
+    { id: 'o6', restaurant_id: 'r1', restaurant_name: 'PK STORE', customer_phone: '07700900123', status: 'pending', created_date: recent, idempotency_key: 'ps_cash_1797206716000' },
+    { id: 'o7', restaurant_id: 'r1', restaurant_name: 'PK STORE', customer_phone: '07700900123', status: 'delivered', created_date: '2026-12-01T10:00:00Z', idempotency_key: 'ps_cash_1764583200000_00112233445566aa' });
+const c1 = await call({ action: 'claim_device', key: 'ps_cash_1797206715772_0123456789abcdef' });
+ck('the browser that placed an order can remember it (secret checkout key)', c1.status === 200 && c1.body.device_token?.length === 64);
+const dev = c1.body.device_token;
+const dl = await call({ action: 'device_orders', device_token: dev });
+ck('...and sees that order without a code', dl.body.orders?.map(o => o.id).join() === 'o4');
+ck('...but NOT the other orders on the same number', !dl.body.orders.some(o => ['o1', 'o2', 'o5'].includes(o.id)));
+const c2 = await call({ action: 'claim_device', key: 'ps_1797206715999_fedcba9876543210', device_token: dev });
+ck('a second order from the same browser is added to it', c2.body.device_token === dev && (await call({ action: 'device_orders', device_token: dev })).body.orders.map(o => o.id).sort().join() === 'o4,o5');
+ck('an old-style time-only key cannot be used to remember an order', (await call({ action: 'claim_device', key: 'ps_cash_1797206716000' })).status === 400);
+ck('an order older than 2 hours cannot be claimed', (await call({ action: 'claim_device', key: 'ps_cash_1764583200000_00112233445566aa' })).status === 404);
+ck('a made-up key finds nothing', (await call({ action: 'claim_device', key: 'ps_cash_1797206715772_ffffffffffffffff' })).status === 404);
+ck('tracking works for a remembered order', (await call({ action: 'device_get', device_token: dev, order_id: 'o4' })).body.order?.id === 'o4');
+ck('...but not for any other order', (await call({ action: 'device_get', device_token: dev, order_id: 'o1' })).status === 404);
+ck('a made-up browser token is refused', (await call({ action: 'device_orders', device_token: 'e'.repeat(64) })).status === 401);
+ck('device tokens are stored only as hashes', !JSON.stringify(tables.GuestAccess).includes(dev));
+rec.window_start = new Date(Date.now() - 31 * 60 * 1000).toISOString(); rec.last_sent_at = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+await call({ action: 'request_code', phone: '07700900123' });
+const v30 = await call({ action: 'verify_code', phone: '07700900123', code: codeFromSms() });
+const days = (new Date(v30.body.expires_at).getTime() - Date.now()) / 86400000;
+ck('after the texted code, the browser is remembered for 30 days', v30.status === 200 && days > 29.9 && days <= 30.01);
+
 const good = checks.filter(Boolean).length;
 console.log(`\n  ${good}/${checks.length} correct`);
 process.exit(good === checks.length ? 0 : 1);
