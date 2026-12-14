@@ -26,7 +26,7 @@ import { PullToRefresh } from '@/components/ui/pull-to-refresh';
 import { useSEO } from '@/lib/useSEO';
 import { moneyPrefix } from '@/lib/MoneyContext';
 import { useRestaurantCountries } from '@/lib/useRestaurantCountries';
-import { guestSession, requestGuestCode, verifyGuestCode, listGuestOrders } from '@/lib/guestOrders';
+import { guestSession, requestGuestCode, verifyGuestCode, listGuestOrders, deviceToken, hasPendingClaims, claimPendingOrders, listDeviceOrders } from '@/lib/guestOrders';
 
 const statusConfig = {
     pending: { label: 'Order Placed', icon: Clock, color: 'bg-yellow-100 text-yellow-700' },
@@ -58,6 +58,8 @@ export default function Orders() {
      const [codeSent, setCodeSent] = useState(false);
      const [guestBusy, setGuestBusy] = useState(false);
      const [guestActive, setGuestActive] = useState(() => !!guestSession.get());
+     // Orders placed on this browser show without a code; the number's full history needs one.
+     const [deviceActive, setDeviceActive] = useState(() => !!deviceToken.get() || hasPendingClaims());
 
      const sendGuestCode = async () => {
          if (!guestPhone.trim()) { toast.error('Please enter your mobile number'); return; }
@@ -77,7 +79,7 @@ export default function Orders() {
          setGuestBusy(true);
          try {
              const found = await verifyGuestCode(guestPhone.trim(), guestCode.trim());
-             queryClient.setQueryData(['orders', null, true], found);
+             queryClient.setQueryData(['orders', null, true, deviceActive], found);
              setGuestActive(true);
              setGuestCode('');
          } catch (e) {
@@ -102,8 +104,8 @@ export default function Orders() {
      const [showFilters, setShowFilters] = useState(false);
     
     const { data: orders = [], isLoading, refetch, error } = useQuery({
-        queryKey: ['orders', user?.email || null, guestActive],
-        enabled: !isLoadingAuth && (!!user || guestActive),
+        queryKey: ['orders', user?.email || null, guestActive, deviceActive],
+        enabled: !isLoadingAuth && (!!user || guestActive || deviceActive),
         queryFn: async () => {
             try {
                 const dedupe = (list) => {
@@ -136,6 +138,14 @@ export default function Orders() {
                         if (e.expired) { setGuestActive(false); return []; }
                         throw e;
                     }
+                }
+
+                // Orders placed on this browser (remembered at checkout).
+                if (deviceActive) {
+                    await claimPendingOrders();
+                    const list = await listDeviceOrders();
+                    if (!deviceToken.get()) setDeviceActive(false);
+                    return dedupe(list);
                 }
                 return [];
             } catch (e) {
@@ -319,6 +329,60 @@ export default function Orders() {
         setDateTo('');
     };
 
+    // The texted-code form (guests): on the sign-in screen, and above this browser's orders.
+    const guestCodeCard = (title = 'Ordered as a guest?') => (
+        <Card>
+            <CardContent className="pt-6">
+                <h3 className="text-lg font-semibold text-gray-900 mb-1">{title}</h3>
+                <p className="text-sm text-gray-500 mb-4">
+                    {codeSent
+                        ? `Enter the 6-digit code we texted to ${guestPhone}.`
+                        : 'Enter the mobile number you used. We\u2019ll text you a code to show your orders.'}
+                </p>
+                {!codeSent ? (
+                    <div className="flex gap-2">
+                        <Input
+                            type="tel"
+                            inputMode="tel"
+                            autoComplete="tel"
+                            aria-label="Mobile number"
+                            placeholder="e.g. 07123 456789"
+                            value={guestPhone}
+                            onChange={(e) => setGuestPhone(e.target.value)}
+                            className="flex-1"
+                        />
+                        <Button onClick={sendGuestCode} disabled={guestBusy} className="bg-orange-500 hover:bg-orange-600">
+                            {guestBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Text me a code'}
+                        </Button>
+                    </div>
+                ) : (
+                    <div className="space-y-3">
+                        <div className="flex gap-2">
+                            <Input
+                                inputMode="numeric"
+                                autoComplete="one-time-code"
+                                aria-label="6-digit code"
+                                maxLength={6}
+                                placeholder="123456"
+                                value={guestCode}
+                                onChange={(e) => setGuestCode(e.target.value.replace(/\D/g, ''))}
+                                className="flex-1 tracking-widest"
+                            />
+                            <Button onClick={verifyCode} disabled={guestBusy} className="bg-orange-500 hover:bg-orange-600">
+                                {guestBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Show my orders'}
+                            </Button>
+                        </div>
+                        <div className="flex gap-4 text-sm">
+                            <button type="button" className="text-orange-600 underline" onClick={sendGuestCode} disabled={guestBusy}>Send a new code</button>
+                            <button type="button" className="text-gray-500 underline" onClick={() => { setCodeSent(false); setGuestCode(''); }}>Use a different number</button>
+                        </div>
+                    </div>
+                )}
+                <p className="text-xs text-gray-400 mt-3">For your privacy, all orders for a number are only shown once you confirm the code sent to that phone. This browser is then remembered for 30 days.</p>
+            </CardContent>
+        </Card>
+    );
+
     // Show guest lookup if not authenticated and no session
     if (isLoadingAuth) {
         return (
@@ -328,7 +392,7 @@ export default function Orders() {
         );
     }
 
-    if (!user && !guestActive) {
+    if (!user && !guestActive && !deviceActive) {
         return (
             <PullToRefresh onRefresh={() => refetch()}>
             <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
@@ -374,56 +438,7 @@ export default function Orders() {
                         </div>
 
                         {/* Guest: verify the phone with a texted code */}
-                        <Card>
-                            <CardContent className="pt-6">
-                                <h3 className="text-lg font-semibold text-gray-900 mb-1">Ordered as a guest?</h3>
-                                <p className="text-sm text-gray-500 mb-4">
-                                    {codeSent
-                                        ? `Enter the 6-digit code we texted to ${guestPhone}.`
-                                        : 'Enter the mobile number you used. We\u2019ll text you a code to show your orders.'}
-                                </p>
-                                {!codeSent ? (
-                                    <div className="flex gap-2">
-                                        <Input
-                                            type="tel"
-                                            inputMode="tel"
-                                            autoComplete="tel"
-                                            aria-label="Mobile number"
-                                            placeholder="e.g. 07123 456789"
-                                            value={guestPhone}
-                                            onChange={(e) => setGuestPhone(e.target.value)}
-                                            className="flex-1"
-                                        />
-                                        <Button onClick={sendGuestCode} disabled={guestBusy} className="bg-orange-500 hover:bg-orange-600">
-                                            {guestBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Text me a code'}
-                                        </Button>
-                                    </div>
-                                ) : (
-                                    <div className="space-y-3">
-                                        <div className="flex gap-2">
-                                            <Input
-                                                inputMode="numeric"
-                                                autoComplete="one-time-code"
-                                                aria-label="6-digit code"
-                                                maxLength={6}
-                                                placeholder="123456"
-                                                value={guestCode}
-                                                onChange={(e) => setGuestCode(e.target.value.replace(/\D/g, ''))}
-                                                className="flex-1 tracking-widest"
-                                            />
-                                            <Button onClick={verifyCode} disabled={guestBusy} className="bg-orange-500 hover:bg-orange-600">
-                                                {guestBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Show my orders'}
-                                            </Button>
-                                        </div>
-                                        <div className="flex gap-4 text-sm">
-                                            <button type="button" className="text-orange-600 underline" onClick={sendGuestCode} disabled={guestBusy}>Send a new code</button>
-                                            <button type="button" className="text-gray-500 underline" onClick={() => { setCodeSent(false); setGuestCode(''); }}>Use a different number</button>
-                                        </div>
-                                    </div>
-                                )}
-                                <p className="text-xs text-gray-400 mt-3">For your privacy, orders are only shown once you confirm the code sent to your phone.</p>
-                            </CardContent>
-                        </Card>
+                        {guestCodeCard()}
                     </div>
                 </div>
             </div>
@@ -444,7 +459,7 @@ export default function Orders() {
                                      <ArrowLeft className="h-5 w-5" />
                                  </Button>
                              </Link>
-                             <h1 className="text-xl font-bold text-gray-900">{!user && guestActive ? 'Guest Orders' : 'Your Orders'}</h1>
+                             <h1 className="text-xl font-bold text-gray-900">{!user && (guestActive || deviceActive) ? 'Guest Orders' : 'Your Orders'}</h1>
                          </div>
                         <div className="flex items-center gap-2">
                             <Button 
@@ -570,6 +585,13 @@ export default function Orders() {
             </div>
 
             <div className="max-w-4xl mx-auto px-3 sm:px-4 py-4 sm:py-8">
+                {/* This browser's own orders only: offer the full history for the number. */}
+                {!user && !guestActive && deviceActive && (
+                    <div className="mb-4">
+                        <p className="text-sm text-gray-600 mb-2">Showing the orders placed on this browser.</p>
+                        {guestCodeCard('See every order for your number')}
+                    </div>
+                )}
                 {isLoading ? (
                     <div className="space-y-4">
                         {[1, 2, 3].map(i => (
