@@ -11,7 +11,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 // Note: loadStripe and Stripe singleton are now in hooks/usePaymentInit.js
 import { base44 } from '@/api/base44Client';
-import { checkoutStatus } from '@/lib/guestOrders'; // SDK to interact with backend
+import { checkoutStatus, rememberOrderOnThisBrowser } from '@/lib/guestOrders'; // SDK to interact with backend
 import { useNavigate, Link } from 'react-router-dom'; // Navigation tools
 import { createPageUrl } from '@/utils/index.ts'; // Helper to create page URLs
 import { calculateDeliveryDetails } from '@/components/checkout/DeliveryZoneCalculator'; // Check delivery zones
@@ -455,6 +455,7 @@ export default function Checkout() {
                         // checkout's own random key is what proves it placed this order.
                         const status = await checkoutStatus(currentPending.idempotencyKey);
                         const maybeOrders = status?.found ? [status.order] : [];
+                        if (status?.found) rememberOrderOnThisBrowser(currentPending.idempotencyKey);
                         if (maybeOrders.length > 0) {
                             console.log('[Checkout] Order found via idempotency check despite network error — clearing pending');
                             pendingPayment.clear();

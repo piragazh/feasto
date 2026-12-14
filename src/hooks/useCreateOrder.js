@@ -17,6 +17,21 @@ import { pendingPayment } from '@/lib/pendingPayment';
 import { functionErrorMessage } from '@/lib/function-errors';
 import { formatMoney, currencyCode } from '@/lib/money';
 import { getMoneyLimits } from '@/lib/region';
+import { rememberOrderOnThisBrowser } from '@/lib/guestOrders';
+
+// A cash order's idempotency key also proves (to guestOrders) that this browser placed
+// the order, so it needs a secure random part - not just the time.
+function cashOrderKey() {
+    let rand = '';
+    try {
+        const a = new Uint8Array(8);
+        crypto.getRandomValues(a);
+        rand = Array.from(a, b => b.toString(16).padStart(2, '0')).join('');
+    } catch {
+        rand = Math.random().toString(36).slice(2, 10);
+    }
+    return `ps_cash_${Date.now()}_${rand}`;
+}
 
 export function useCreateOrder({
     // Cart & restaurant
@@ -180,7 +195,7 @@ export function useCreateOrder({
                 setIsSubmitting(false);
                 return;
             }
-            const sessionKeyToUse = paymentIntentId ? _lockedSessionKey : `ps_cash_${Date.now()}`;
+            const sessionKeyToUse = paymentIntentId ? _lockedSessionKey : cashOrderKey();
 
             checkoutTrace.log('verify_and_create_order_started', { piId: paymentIntentId, total, orderType, sessionKey: sessionKeyToUse });
             console.log('[Checkout] Invoking verifyAndCreateOrder with paymentIntentId:', paymentIntentId, 'session_key:', sessionKeyToUse);
@@ -235,6 +250,8 @@ export function useCreateOrder({
 
             window.navigator?.vibrate?.([50, 30, 50]);
 
+            // This browser remembers the order, so My Orders shows it without a code.
+            rememberOrderOnThisBrowser(sessionKeyToUse);
             if (formData.phone) sessionStorage.setItem('guest_order_phone', formData.phone);
             if (formData.guest_email) sessionStorage.setItem('guest_order_email', formData.guest_email);
 

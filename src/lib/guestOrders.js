@@ -29,6 +29,59 @@ export const guestSession = {
     clear() { try { localStorage.removeItem(TOKEN_KEY); } catch { /* private mode */ } },
 };
 
+// The browser that placed an order remembers it: orders placed here show without a code.
+const DEVICE_KEY = 'md_guest_device';
+const PENDING_KEY = 'md_guest_pending_claims';
+const readJson = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') ?? d; } catch { return d; } };
+const writeJson = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } };
+
+export const deviceToken = {
+    get() {
+        const d = readJson(DEVICE_KEY, null);
+        return d?.token && d?.expires_at && new Date(d.expires_at).getTime() > Date.now() ? d.token : null;
+    },
+    set(token, expires_at) { writeJson(DEVICE_KEY, { token, expires_at }); },
+    clear() { try { localStorage.removeItem(DEVICE_KEY); } catch { /* private mode */ } },
+};
+export const hasPendingClaims = () => readJson(PENDING_KEY, []).length > 0;
+
+/** Remember an order this browser just placed (its checkout key proves it). Never throws. */
+export async function rememberOrderOnThisBrowser(checkoutKey) {
+    if (checkoutKey) writeJson(PENDING_KEY, [...new Set([...readJson(PENDING_KEY, []), checkoutKey])].slice(-10));
+    return claimPendingOrders();
+}
+/** Finish any remembers that didn't complete (e.g. the page moved on too quickly). */
+export async function claimPendingOrders() {
+    const pending = readJson(PENDING_KEY, []);
+    if (!pending.length) return;
+    const left = [];
+    for (const key of pending) {
+        try {
+            const r = await call({ action: 'claim_device', key, device_token: deviceToken.get() || undefined });
+            if (r?.device_token) deviceToken.set(r.device_token, r.expires_at);
+        } catch (e) {
+            // Keep only retryable failures; a refused or too-old key is dropped.
+            if (!e.status || e.status >= 500) left.push(key);
+        }
+    }
+    writeJson(PENDING_KEY, left);
+}
+export async function listDeviceOrders() {
+    const token = deviceToken.get();
+    if (!token) return [];
+    try {
+        return (await call({ action: 'device_orders', device_token: token }))?.orders || [];
+    } catch (e) {
+        if (e.expired || e.status === 401) deviceToken.clear();
+        return [];
+    }
+}
+export async function getDeviceOrder(orderId) {
+    const token = deviceToken.get();
+    if (!token) return null;
+    try { return (await call({ action: 'device_get', device_token: token, order_id: orderId }))?.order || null; } catch { return null; }
+}
+
 export const requestGuestCode = (phone) => call({ action: 'request_code', phone });
 
 export async function verifyGuestCode(phone, code) {

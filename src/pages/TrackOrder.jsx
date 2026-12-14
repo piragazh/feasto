@@ -19,7 +19,7 @@ import DeliveryMilestoneNotifier from '@/components/tracking/DeliveryMilestoneNo
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import { formatMoney } from '@/lib/money';
-import { guestSession, getGuestOrder } from '@/lib/guestOrders';
+import { guestSession, getGuestOrder, getDeviceOrder, claimPendingOrders } from '@/lib/guestOrders';
 
 // Guests can't receive live updates (orders are closed to visitors without an
 // account), so their tracking page asks the server every minute instead.
@@ -61,8 +61,10 @@ export default function TrackOrder() {
             const orders = await base44.entities.Order.filter({ id: orderId }).catch(() => []);
             if (orders?.[0]) {
                 setOrder(orders[0]);
-            } else if (guestSession.get()) {
-                const o = await getGuestOrder(orderId).catch(() => null);
+            } else {
+                // A verified guest session, or an order placed on this browser.
+                await claimPendingOrders();
+                const o = (guestSession.get() ? await getGuestOrder(orderId).catch(() => null) : null) || await getDeviceOrder(orderId);
                 if (o) { setOrder(o); setIsGuestView(true); }
             }
             setIsLoading(false);
@@ -111,7 +113,7 @@ export default function TrackOrder() {
     useEffect(() => {
         if (!isGuestView || !orderId || FINAL_STATUSES.includes(order?.status)) return;
         const t = setInterval(async () => {
-            const o = await getGuestOrder(orderId).catch(() => null);
+            const o = (guestSession.get() ? await getGuestOrder(orderId).catch(() => null) : null) || await getDeviceOrder(orderId);
             if (!o) return;
             setOrder(prev => {
                 if (prev?.status && o.status !== prev.status) toast.success(`Order update: ${statusConfig[o.status]?.label || o.status}`);
