@@ -430,6 +430,14 @@ Deno.serve(async (req) => {
         }
         const twilioConfigured = !!(Deno.env.get('TWILIO_ACCOUNT_SID') && Deno.env.get('TWILIO_AUTH_TOKEN') && twilioFrom);
 
+        // A guest's sign-in code must arrive within seconds: send it by Twilio straight away
+        // rather than queue it on the httpSMS phone (14 Dec 2026: the phone reported online
+        // while holding every text as pending, so the offline fallback never started).
+        if (httpsmsConfigured && twilioConfigured && smsType === 'guest_order_code') {
+            httpsmsConfigured = false;
+            httpsmsSkippedReason = 'verification code: sent by Twilio straight away';
+        }
+
         // ── Neither provider configured → simulate (preserved behaviour) ──
         if (!httpsmsConfigured && !twilioConfigured) {
             await logSmsAttempt(base44, { ...logParams, status: 'simulated', provider: 'none' });

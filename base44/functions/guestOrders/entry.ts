@@ -12,6 +12,15 @@
  *   get             { token, order_id }     -> { order }  (one order on that number)
  *   checkout_status { key }                 -> { found, order: { id, order_number, status } }
  *                                              key = the checkout's own idempotency key
+ *   claim_device    { key, device_token? }  -> { device_token, expires_at }
+ *                                              the browser that placed an order (proved by the
+ *                                              checkout's secret key, within 2 hours) remembers it
+ *   device_orders   { device_token }        -> { orders }  (only the orders this browser placed)
+ *   device_get      { device_token, order_id } -> { order }
+ *
+ * A browser sees the orders it placed itself without a code. The full history of
+ * a phone number still needs the texted code (anyone could type someone else's
+ * number at checkout); after that the browser is remembered for 30 days.
  *
  * Limits: 3 codes per number per 30 minutes, 60 s between codes, a code lasts
  * 10 minutes and allows 5 tries; a guest session lasts 24 hours. Codes and
@@ -75,7 +84,10 @@ async function restaurantCountryFor(base44, restaurantId, orderId) {
 // region-mirror:end
 
 const CODE_TTL_MS = 10 * 60 * 1000;
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;   // the browser is remembered for 30 days
+const DEVICE_TTL_MS = 180 * 24 * 60 * 60 * 1000;
+const CLAIM_WINDOW_MS = 2 * 60 * 60 * 1000;
+const MAX_DEVICE_ORDERS = 50;
 const SEND_WINDOW_MS = 30 * 60 * 1000;
 const MAX_SENDS = 3;
 const MIN_GAP_MS = 60 * 1000;
@@ -161,6 +173,16 @@ function orderOnNumber(o, key) {
     const v = new Set(phoneVariants(key));
     return v.has(String(o?.customer_phone || '').replace(/\s/g, '')) || v.has(String(o?.phone || '').replace(/\s/g, ''));
 }
+async function deviceFor(db, token) {
+    if (typeof token !== 'string' || token.length !== 64) return null;
+    const rows = await db.GuestAccess.filter({ kind: 'device', token_hash: await tokenHash(token) });
+    const d = rows?.[0];
+    if (!d || !d.token_expires_at || new Date(d.token_expires_at).getTime() < Date.now()) return null;
+    return d;
+}
+// A checkout key with a secure random part (old cash keys were only a timestamp).
+const strongKey = (k) => typeof k === 'string' && k.length >= 24 && k.length <= 200 && /_[0-9a-f]{16,}$/.test(k);
+
 async function sessionFor(db, token) {
     if (typeof token !== 'string' || token.length !== 64) return null;
     const rows = await db.GuestAccess.filter({ kind: 'session', token_hash: await tokenHash(token) });
@@ -184,6 +206,39 @@ Deno.serve(async (req) => {
             if (key.length < 16 || key.length > 200) return json({ found: false });
             const o = (await db.Order.filter({ idempotency_key: key }))?.[0];
             return json(o ? { found: true, order: { id: o.id, order_number: o.order_number || null, status: o.status } } : { found: false });
+        }
+
+        // The browser that just placed an order remembers it (no code needed for its own orders).
+        if (action === 'claim_device') {
+            const key = typeof body.key === 'string' ? body.key.trim() : '';
+            if (!strongKey(key)) return json({ error: 'This order cannot be remembered on this browser.' }, 400);
+            const o = (await db.Order.filter({ idempotency_key: key }))?.[0];
+            if (!o || now - new Date(o.created_date || 0).getTime() > CLAIM_WINDOW_MS) return json({ error: 'Order not found' }, 404);
+            const expires = new Date(now + DEVICE_TTL_MS).toISOString();
+            const existing = await deviceFor(db, body.device_token);
+            if (existing) {
+                const ids = [o.id, ...(existing.order_ids || []).filter(x => x !== o.id)].slice(0, MAX_DEVICE_ORDERS);
+                await db.GuestAccess.update(existing.id, { order_ids: ids, token_expires_at: expires });
+                return json({ device_token: body.device_token, expires_at: expires });
+            }
+            const token = randomHex(32);
+            await db.GuestAccess.create({ kind: 'device', token_hash: await tokenHash(token), token_expires_at: expires, order_ids: [o.id] });
+            return json({ device_token: token, expires_at: expires });
+        }
+
+        if (action === 'device_orders' || action === 'device_get') {
+            const d = await deviceFor(db, body.device_token);
+            if (!d) return json({ error: 'Not found', expired: true }, 401);
+            const ids = d.order_ids || [];
+            if (action === 'device_get') {
+                const id = typeof body.order_id === 'string' ? body.order_id : '';
+                if (!ids.includes(id)) return json({ error: 'Order not found' }, 404);
+                const o = (await db.Order.filter({ id }))?.[0];
+                return o ? json({ order: guestView(o) }) : json({ error: 'Order not found' }, 404);
+            }
+            const rows = (await Promise.all(ids.map(id => db.Order.filter({ id }).then(r => r?.[0]).catch(() => null)))).filter(Boolean);
+            rows.sort((x, y) => new Date(y.created_date || 0).getTime() - new Date(x.created_date || 0).getTime());
+            return json({ orders: rows.map(guestView) });
         }
 
         if (action === 'request_code') {
