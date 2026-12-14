@@ -328,6 +328,17 @@ describe('order and table data without an account', () => {
     note('after the code, their order is shown', (r.container.textContent || '').includes('Tilbury Chicken'));
     note('the order table is never read from the browser', !fx.calls.some(c => c[0] === 'read' && c[1] === 'Order'));
   }, 20000);
+  it('guest Orders page: orders placed on this browser show without a code', async () => {
+    reset(); fx.user = null; setCase('guest device orders');
+    localStorage.setItem('md_guest_device', JSON.stringify({ token: 'd'.repeat(64), expires_at: new Date(Date.now() + 86400e3).toISOString() }));
+    fx.fn.guestOrders = (a) => (a.action === 'device_orders' ? { orders: [{ ...GUEST_ORDER, restaurant_name: 'PK STORE' }] } : {});
+    const mod = await import('@/pages/Orders.jsx');
+    const r = mount(<MemoryRouter><mod.default /></MemoryRouter>, { restaurant: makeRestaurant() }); await flush(200, 3);
+    const text = r.container.textContent || '';
+    note('this browser\'s order is shown straight away', text.includes('PK STORE') && text.includes('Showing the orders placed on this browser'));
+    note('the code form is offered for the full history', !!r.container.querySelector('input[aria-label="Mobile number"]') && text.includes('See every order for your number'));
+    note('asked the server for this browser\'s orders, never the order table', fx.calls.some(c => c[0] === 'invoke' && c[1] === 'guestOrders' && c[2]?.action === 'device_orders' && c[2]?.device_token === 'd'.repeat(64)) && !fx.calls.some(c => c[0] === 'read' && c[1] === 'Order'));
+  }, 20000);
   it('QR table page asks the server for the table', async () => {
     reset(); fx.user = null; setCase('qr table');
     const base = fx.fn.restaurantData;
