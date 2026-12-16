@@ -24,8 +24,14 @@ export function maskFromPixels(data, size) {
         bins.set(key, bin);
     }
     const top = [...bins.values()].sort((a, b) => b[0] - a[0])[0];
-    if (!top || top[0] < total * 0.2) return null;
+    if (!top || top[0] < total * 0.04) return null;
+    // A slightly noisy flat colour falls into several bins, so count what is near it.
     const bg = [top[1] / top[0], top[2] / top[0], top[3] / top[0]];
+    let near = 0;
+    for (let i = 0; i < total; i += 1) {
+        if ([0, 1, 2].every(k => Math.abs(data[i * 4 + k] - bg[k]) < 26)) near += 1;
+    }
+    if (near < total * 0.2) return null;
     const c = bg.indexOf(Math.min(...bg));
     const span = 235 - bg[c];
     if (span < 60) return null; // too pale to tell from white

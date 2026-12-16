@@ -6,9 +6,9 @@ import POSMenuTileV2 from './POSMenuTileV2';
 
 // Columns follow the space there is, so every layout and screen gets full tiles.
 const COLUMNS = {
-    comfortable: 'grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-3',
-    standard: 'grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-2.5',
-    compact: 'grid-cols-[repeat(auto-fill,minmax(118px,1fr))] gap-2',
+    comfortable: 'grid-cols-[repeat(auto-fill,minmax(190px,1fr))] auto-rows-[240px] gap-3',
+    standard: 'grid-cols-[repeat(auto-fill,minmax(148px,1fr))] auto-rows-[206px] gap-2.5',
+    compact: 'grid-cols-[repeat(auto-fill,minmax(118px,1fr))] auto-rows-[158px] gap-2',
 };
 
 /** The menu in the new POS design: search, then tiles in their category colour. */

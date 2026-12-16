@@ -26,7 +26,7 @@ export default function POSMenuTileV2({ item, color, icon, inOrder = 0, density,
 
     return (
         <button type="button" onClick={onClick} title={item.name}
-            className={`pos-tint-${color} pos-tile-tint ${inOrder ? 'pos-tile-selected' : ''} ${POS_FOCUS} relative flex flex-col rounded-2xl p-2 text-left text-pos-text transition-transform duration-100 active:scale-[0.97]`}>
+            className={`pos-tint-${color} pos-tile-tint ${inOrder ? 'pos-tile-selected' : ''} ${POS_FOCUS} relative h-full min-h-0 overflow-hidden flex flex-col rounded-2xl p-2 text-left text-pos-text transition-transform duration-100 active:scale-[0.97]`}>
             {item.image_url && !broken
                 ? <img src={menuThumb(item.image_url)} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} className={`${photo} w-full flex-shrink-0 object-cover rounded-xl`} />
                 : <span className={`${photo} w-full flex-shrink-0 flex items-center justify-center`}><POSCategoryIcon image={icon} className={ICON[density] || ICON.standard} /></span>}
