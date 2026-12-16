@@ -23,6 +23,7 @@ import MenuItemsGrid from './MenuItemsGrid';
 import CategoryDialog from './CategoryDialog';
 import { useMoney } from '@/lib/MoneyContext';
 import { createRecord, deleteRecord, updateRecord } from '@/lib/restaurantData';
+import { withCategoryColor } from '@/lib/posTileColors';
 
 export default function MenuManagement({ restaurantId }) {
     const { prefix, symbol } = useMoney();
@@ -131,11 +132,12 @@ export default function MenuManagement({ restaurantId }) {
     });
 
     const addCategoryMutation = useMutation({
-        mutationFn: ({ categoryName, imageUrl }) => {
+        mutationFn: ({ categoryName, imageUrl, color }) => {
             const currentCategories = restaurant?.menu_categories || [];
             const currentImages = restaurant?.category_images || {};
             const updates = { menu_categories: [...currentCategories, categoryName] };
             if (imageUrl) updates.category_images = { ...currentImages, [categoryName]: imageUrl };
+            if (color) updates.category_colors = { ...(restaurant?.category_colors || {}), [categoryName]: color };
             return saveRestaurantSettings(restaurantId, updates);
         },
         onSuccess: () => {
@@ -149,7 +151,7 @@ export default function MenuManagement({ restaurantId }) {
     });
 
     const editCategoryMutation = useMutation({
-        mutationFn: ({ oldName, newName, imageUrl }) => {
+        mutationFn: ({ oldName, newName, imageUrl, color }) => {
             const currentCategories = restaurant?.menu_categories || [];
             const updatedCategories = currentCategories.map(c => c === oldName ? newName : c);
             const currentImages = { ...(restaurant?.category_images || {}) };
@@ -161,7 +163,8 @@ export default function MenuManagement({ restaurantId }) {
             if (imageUrl !== undefined) currentImages[newName] = imageUrl;
             return saveRestaurantSettings(restaurantId, {
                 menu_categories: updatedCategories,
-                category_images: currentImages
+                category_images: currentImages,
+                category_colors: withCategoryColor(restaurant?.category_colors, oldName, newName, color)
             });
         },
         onSuccess: async (_, { oldName, newName }) => {
@@ -188,7 +191,8 @@ export default function MenuManagement({ restaurantId }) {
             return saveRestaurantSettings(restaurantId, {
                 menu_categories: currentCategories.filter(c => c !== categoryName),
                 category_order: currentOrder.filter(c => c !== categoryName),
-                category_images: currentImages
+                category_images: currentImages,
+                category_colors: withCategoryColor(restaurant?.category_colors, categoryName, categoryName, '')
             });
         },
         onSuccess: () => {
@@ -1232,8 +1236,8 @@ CRITICAL REQUIREMENTS:
                                                 type="button"
                                                 role="radio"
                                                 aria-checked={formData.pos_tile_color === c}
-                                                aria-label={c === 'none' ? 'No colour' : c}
-                                                title={c === 'none' ? 'No colour' : c}
+                                                aria-label={c === 'none' ? 'Same as category' : c}
+                                                title={c === 'none' ? 'Same as category' : c}
                                                 onClick={() => setFormData({ ...formData, pos_tile_color: c })}
                                                 className={`h-9 w-9 rounded-lg border-2 ${cls} ${
                                                     formData.pos_tile_color === c ? 'ring-2 ring-offset-2 ring-gray-900 border-white' : 'border-transparent'
@@ -1242,7 +1246,7 @@ CRITICAL REQUIREMENTS:
                                         ))}
                                     </div>
                                     <p className="text-xs text-gray-500 mt-1">
-                                        Group items by colour so staff recognise them at a glance &mdash; e.g. all drinks blue, all sides amber.
+                                        Leave on grey to use the category&apos;s colour, or pick one to make this item stand out. Set a category&apos;s colour by editing the category.
                                     </p>
                                 </div>
                                     </div>
@@ -1989,11 +1993,11 @@ CRITICAL REQUIREMENTS:
                 }}
                 editingCategory={editingCategory}
                 restaurant={restaurant}
-                onSave={({ name, imageUrl, oldName }) => {
+                onSave={({ name, imageUrl, color, oldName }) => {
                     if (oldName) {
-                        editCategoryMutation.mutate({ oldName, newName: name, imageUrl });
+                        editCategoryMutation.mutate({ oldName, newName: name, imageUrl, color });
                     } else {
-                        addCategoryMutation.mutate({ categoryName: name, imageUrl });
+                        addCategoryMutation.mutate({ categoryName: name, imageUrl, color });
                     }
                 }}
             />

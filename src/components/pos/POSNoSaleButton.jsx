@@ -39,8 +39,9 @@ export default function POSNoSaleButton({ restaurant, isDark, t, variant = 'bloc
             ) : (
             <button
                 onClick={() => setShowConfirm(true)}
-                className={`w-full flex items-center justify-center gap-1.5 h-11 rounded-xl text-xs font-semibold border transition-colors ${
-                    isDark
+                className={`w-full flex items-center justify-center gap-1.5 h-11 rounded-xl border transition-colors ${v2 ? 'text-sm font-bold' : 'text-xs font-semibold'} ${
+                    v2 ? 'bg-pos-surface hover:bg-pos-ground border-pos-line text-pos-text'
+                        : isDark
                         ? 'bg-yellow-500/10 hover:bg-yellow-500/20 border-yellow-500/30 text-yellow-400'
                         : 'bg-yellow-50 hover:bg-yellow-100 border-yellow-200 text-yellow-700'
                 }`}

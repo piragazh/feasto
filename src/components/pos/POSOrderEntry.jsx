@@ -21,6 +21,12 @@ import POSCategoryPanel from './POSCategoryPanel';
 import POSCategoryGrid from './POSCategoryGrid';
 import POSMenuGrid from './POSMenuGrid';
 import POSCart from './POSCart';
+import POSCartV2 from './POSCartV2';
+import POSMenuGridV2 from './POSMenuGridV2';
+import POSCategoryRailV2 from './POSCategoryRailV2';
+import POSCategoryGridV2 from './POSCategoryGridV2';
+import POSQuickBarV2 from './POSQuickBarV2';
+import POSItemOptionsPanel from './POSItemOptionsPanel';
 import POSTablesGrid from './POSTablesGrid';
 import HeldOrdersDrawer from './HeldOrdersDrawer';
 import PhoneOrderDialog from './PhoneOrderDialog';
@@ -37,6 +43,7 @@ import { getRestaurantTimeZone } from '@/lib/region';
 import { useMoney } from '@/lib/MoneyContext';
 import { menuThumb, precacheMenuImages } from '@/lib/menuImages';
 import { updateRecord } from '@/lib/restaurantData';
+import { itemColor } from '@/lib/posTileColors';
 
 /** The sales screen in the new POS design - the same keys as the classic t. */
 export const T_V2 = {
@@ -379,7 +386,9 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                 e.target.blur?.();
                 return;
             }
-            if (typing || dialogOpen || showPayment) return;
+            // customizationOpen: the new design's options panel is not a dialog, and
+            // Enter must not take payment while an item is half chosen.
+            if (typing || dialogOpen || showPayment || customizationOpen) return;
 
             if (e.key === '/') {
                 e.preventDefault();
@@ -401,7 +410,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [searchQuery, showPayment, optimisticCart.length, categories]);
+    }, [searchQuery, showPayment, customizationOpen, optimisticCart.length, categories]);
 
     // Per-device grid density (see POSMenuGrid). Read once; the settings screen
     // reloads the POS when it changes, like light/dark.
@@ -467,6 +476,12 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         setEditingCartItem(cartItem);
         setSelectedItem(posItem);
         setCustomizationOpen(true);
+    };
+
+    const closeCustomization = () => {
+        setCustomizationOpen(false);
+        setSelectedItem(null);
+        setEditingCartItem(null);
     };
 
     const handleCustomizationConfirm = (item) => {
@@ -769,6 +784,25 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         category:   { cat: '',              menu: 'md:col-span-9', cart: 'md:col-span-3', showCat: false, quickActions: false, isCategoryGrid: true },
     }[posLayout] || { cat: 'md:col-span-2', menu: 'md:col-span-7', cart: 'md:col-span-3', showCat: true, quickActions: false };
 
+    // New design: options open in the panel over the menu. It takes the place of
+    // the classic sheet only; a restaurant that chose stepped, grid or
+    // fullscreen keeps it.
+    const optionsPanel = newDesign && !['stepped', 'grid', 'fullscreen'].includes(posCustomizationLayout);
+    const optionsPanelOpen = optionsPanel && customizationOpen && !!selectedItem;
+    const CartView = newDesign ? POSCartV2 : POSCart;
+    const tileColors = { categoryColors: restaurantFetched?.category_colors || restaurant?.category_colors, categories };
+    const menuItemOf = (line) => menuItems.find(m => m.id === (line.menu_item_id || line.id));
+    const hasOptions = (line) => menuItemOf(line)?.customization_options?.length > 0;
+    const cartLineColor = (line) => itemColor(menuItemOf(line) || line, tileColors);
+    const orderCounts = optimisticCart.reduce((counts, line) => {
+        const id = line.menu_item_id || line.id;
+        return { ...counts, [id]: (counts[id] || 0) + line.quantity };
+    }, {});
+    const renderMenuGrid = () => {
+        const props = { filteredItems, searchQuery, onSearchChange: setSearchQuery, onSearchFocus: () => setShowKeyboard(true), onItemClick: handleItemClick, density: gridDensity, textSize: tileTextSize, categoryImages: restaurant?.category_images || {} };
+        return newDesign ? <POSMenuGridV2 {...props} colors={tileColors} orderCounts={orderCounts} /> : <POSMenuGrid {...props} t={t} />;
+    };
+
     // The quick-actions bar should sit UNDER THE MENU ONLY and stop where the
     // cart panel begins, so the cart can run the full height of the screen.
     // Implemented as a 2-row grid: the cart spans both rows, the bar occupies
@@ -820,6 +854,12 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
             <div className={isPortrait
                 ? 'flex-1 min-h-0 flex flex-col gap-2 overflow-hidden'
                 : 'flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 md:grid-rows-[minmax(0,1fr)_auto] gap-3 overflow-hidden'}>
+                {optionsPanelOpen ? (
+                    <div className={isPortrait ? 'flex-1 min-h-0' : `${barSpanClass} md:row-span-2 min-h-0`}>
+                        <POSItemOptionsPanel key={editingCartItem?.id || selectedItem.id} item={selectedItem} editing={editingCartItem} color={itemColor(selectedItem, tileColors)} icon={restaurant?.category_images?.[selectedItem.category]}
+                            isDark={isDark} onClose={closeCustomization} onConfirm={handleCustomizationConfirm} />
+                    </div>
+                ) : (<>
                 {layoutCols.quickActions && (
                     <div className="md:col-span-1 overflow-hidden flex flex-col gap-2">
                         <button onClick={() => setViewMode('tables')} className={`flex-1 flex flex-col items-center justify-center py-2 px-2 rounded-xl text-xs font-semibold ${t.itemCard} border text-center transition-colors`}>
@@ -845,7 +885,9 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                 )}
                 {layoutCols.isCategoryGrid && !selectedCategory ? (
                     <div className={isPortrait ? "flex-1 min-h-0 overflow-hidden" : `${layoutCols.menu} overflow-hidden`}>
-                        <POSCategoryGrid categories={categories} onSelectCategory={setSelectedCategory} t={t} isDark={isDark} />
+                        {newDesign
+                            ? <POSCategoryGridV2 categories={categories} onSelectCategory={setSelectedCategory} itemCounts={categoryCounts} categoryImages={restaurant?.category_images || {}} colors={tileColors} />
+                            : <POSCategoryGrid categories={categories} onSelectCategory={setSelectedCategory} t={t} isDark={isDark} />}
                     </div>
                 ) : (
                     <>
@@ -855,7 +897,9 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                             lower categories. */}
                         {layoutCols.showCat && (
                             <div className={isPortrait ? "hidden" : `${layoutCols.cat} overflow-hidden min-h-0 h-full`}>
-                                <POSCategoryPanel categories={categories} selectedCategory={selectedCategory} onSelect={setSelectedCategory} t={t} itemCounts={categoryCounts} />
+                                {newDesign
+                                    ? <POSCategoryRailV2 categories={categories} selectedCategory={selectedCategory} onSelect={setSelectedCategory} itemCounts={categoryCounts} categoryImages={restaurant?.category_images || {}} colors={tileColors} narrow={posLayout === 'compact'} />
+                                    : <POSCategoryPanel categories={categories} selectedCategory={selectedCategory} onSelect={setSelectedCategory} t={t} itemCounts={categoryCounts} />}
                             </div>
                         )}
                         <div className={isPortrait ? "flex-1 min-h-0 overflow-hidden" : `${layoutCols.menu} overflow-hidden`}>
@@ -868,7 +912,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                                         ← Back to Categories
                                     </button>
                                     <div className="flex-1 overflow-auto">
-                                        <POSMenuGrid filteredItems={filteredItems} searchQuery={searchQuery} onSearchChange={setSearchQuery} onSearchFocus={() => setShowKeyboard(true)} onItemClick={handleItemClick} t={t} density={gridDensity} textSize={tileTextSize} categoryImages={restaurant?.category_images || {}} />
+                                        {renderMenuGrid()}
                                     </div>
                                 </div>
                             )}
@@ -890,12 +934,11 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                                         ))}
                                     </div>
                                 )}
-                            {!layoutCols.isCategoryGrid && (
-                                <POSMenuGrid filteredItems={filteredItems} searchQuery={searchQuery} onSearchChange={setSearchQuery} onSearchFocus={() => setShowKeyboard(true)} onItemClick={handleItemClick} t={t} density={gridDensity} textSize={tileTextSize} categoryImages={restaurant?.category_images || {}} />
-                            )}
+                            {!layoutCols.isCategoryGrid && renderMenuGrid()}
                         </div>
                     </>
                 )}
+                </>)}
                 <div className={isPortrait ? `flex-shrink-0 ${cartOpen ? "max-h-[60dvh]" : "max-h-[96px]"} overflow-hidden flex flex-col gap-2 transition-[max-height] duration-200` : `${layoutCols.cart} md:row-span-2 min-h-0 overflow-hidden flex flex-col gap-2`}>
                     {(orderType === 'phone_collection' || orderType === 'phone_delivery') && (
                         <button
@@ -938,7 +981,8 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                             </span>
                         </button>
                     )}
-                    <POSCart
+                    <CartView
+                        {...(newDesign ? { canEdit: hasOptions, colorOf: cartLineColor, locked: optionsPanelOpen } : {})}
                         t={t} isDark={isDark}
                         optimisticCart={optimisticCart} cartTotal={cartTotal} orderType={orderType}
                         selectedTable={selectedTable} tables={tables}
@@ -959,7 +1003,12 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                     the cart panel runs the full height of the screen. Compact
                     heights because these are occasional-use utilities, not the
                     primary ordering surface. */}
-                <div className={`${barSpanClass} ${t.bottomBar} rounded-2xl border p-1.5 flex items-center gap-1.5 flex-shrink-0`}>
+                {newDesign && !optionsPanelOpen && (
+                    <POSQuickBarV2 className={barSpanClass} showTables={orderType === 'dine_in'} onTables={() => setViewMode('tables')} onLookup={() => setQuickLookupOpen(true)} onCustom={() => setCustomItemOpen(true)}
+                        onHold={holdOrder} canHold={optimisticCart.length > 0} onHeld={() => setHeldDrawerOpen(true)} heldCount={heldOrders.length}
+                        quickSaleItems={quickSaleItems} menuItems={menuItems} onQuickSale={handleQuickSale} />
+                )}
+                {!newDesign && <div className={`${barSpanClass} ${t.bottomBar} rounded-2xl border p-1.5 flex items-center gap-1.5 flex-shrink-0`}>
                 {orderType === 'dine_in' && (
                     <button onClick={() => setViewMode('tables')} className={`h-11 px-3 ${t.floorBack} border font-semibold text-xs rounded-xl flex items-center gap-2 transition-colors`}>
                         <Users className="h-4 w-4" /> Tables
@@ -1014,15 +1063,15 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                         })}
                     </>
                 )}
-                </div>
+                </div>}
             </div>
 
 
-            {selectedItem && (() => {
+            {selectedItem && !optionsPanel && (() => {
                 const props = {
                     item: selectedItem,
                     open: customizationOpen,
-                    onClose: () => { setCustomizationOpen(false); setSelectedItem(null); setEditingCartItem(null); },
+                    onClose: closeCustomization,
                     onConfirm: handleCustomizationConfirm,
                     posTheme,
                     isEditing: !!editingCartItem,

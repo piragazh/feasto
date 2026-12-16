@@ -411,6 +411,13 @@
         "type": "string"
       }
     },
+    "category_colors": {
+      "type": "object",
+      "description": "POS tile colour per menu category: red, orange, amber, green, teal, blue, purple, pink or grey. Missing = chosen automatically (src/lib/posTileColors.js). An item's own pos_tile_color wins.",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
     "item_order": {
       "type": "object",
       "additionalProperties": {

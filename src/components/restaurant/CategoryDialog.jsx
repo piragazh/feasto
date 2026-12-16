@@ -6,12 +6,14 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Image as ImageIcon, Wand2 } from 'lucide-react';
 import { toast } from 'sonner';
+import CategoryColorPicker from './CategoryColorPicker';
 
 export default function CategoryDialog({ open, onOpenChange, editingCategory, restaurant, onSave }) {
     const [name, setName] = useState(editingCategory || '');
     const [imageUrl, setImageUrl] = useState(
         editingCategory ? (restaurant?.category_images?.[editingCategory] || '') : ''
     );
+    const [color, setColor] = useState('');
     const [iconBgColor, setIconBgColor] = useState(restaurant?.theme_primary_color || '#f97316');
     const [iconBgStyle, setIconBgStyle] = useState('solid');
     const [iconStyle, setIconStyle] = useState('flat');
@@ -22,12 +24,14 @@ export default function CategoryDialog({ open, onOpenChange, editingCategory, re
     React.useEffect(() => {
         setName(editingCategory || '');
         setImageUrl(editingCategory ? (restaurant?.category_images?.[editingCategory] || '') : '');
+        setColor(editingCategory ? (restaurant?.category_colors?.[editingCategory] || '') : '');
     }, [editingCategory, restaurant]);
 
     const handleClose = () => {
         onOpenChange(false);
         setName('');
         setImageUrl('');
+        setColor('');
     };
 
     const generateIcon = async () => {
@@ -80,7 +84,7 @@ export default function CategoryDialog({ open, onOpenChange, editingCategory, re
 
     const handleSave = () => {
         if (!name.trim()) return;
-        onSave({ name: name.trim(), imageUrl: imageUrl || null, oldName: editingCategory });
+        onSave({ name: name.trim(), imageUrl: imageUrl || null, color, oldName: editingCategory });
         handleClose();
     };
 
@@ -99,6 +103,8 @@ export default function CategoryDialog({ open, onOpenChange, editingCategory, re
                             onChange={(e) => setName(e.target.value)}
                         />
                     </div>
+
+                    <CategoryColorPicker value={color} onChange={setColor} category={name} />
 
                     <div>
                         <div className="flex items-center justify-between mb-2">

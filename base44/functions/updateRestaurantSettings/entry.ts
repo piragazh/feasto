@@ -92,6 +92,7 @@ const ALLOWED_FIELDS = new Set([
     'menu_categories',
     'category_order',
     'category_images',
+    'category_colors',
     'item_order',
     'custom_option_templates',
     'custom_pos_items',

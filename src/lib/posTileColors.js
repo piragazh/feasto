@@ -37,3 +37,12 @@ export function categoryColor(category, { categoryColors, categories } = {}) {
 export function itemColor(item, options) {
     return TILE_COLORS.includes(item?.pos_tile_color) ? item.pos_tile_color : categoryColor(item?.category, options);
 }
+
+/** Category colours after an edit: follows a rename; '' goes back to automatic. */
+export function withCategoryColor(categoryColors, oldName, newName, color) {
+    const next = { ...(categoryColors || {}) };
+    const kept = color === undefined ? next[oldName] : color;
+    delete next[oldName];
+    if (kept) next[newName] = kept;
+    return next;
+}

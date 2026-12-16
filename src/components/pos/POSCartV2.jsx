@@ -12,7 +12,7 @@ const PRIMARY = `${POS_FOCUS} w-full h-16 rounded-xl bg-accent-700 hover:bg-acce
  * The order in the new POS design. Same actions and confirmations as POSCart.
  * locked: item options are open, so the order is for reading until they close.
  */
-export default function POSCartV2({ t, isDark, optimisticCart, cartTotal, orderType, selectedTable, tables, onRemoveItem, onUpdateQuantity, onClearCart, onSelectTable, onAddToTable, onCharge, isAddingToTable, discount, restaurant, onEditItem, canEdit, colorOf, locked = false }) {
+export default function POSCartV2({ t, isDark, optimisticCart, orderType, selectedTable, tables, onRemoveItem, onUpdateQuantity, onClearCart, onSelectTable, onAddToTable, onCharge, isAddingToTable, discount, restaurant, onEditItem, canEdit, colorOf, locked = false }) {
     const { money } = useMoney();
     const [ask, setAsk] = useState(null); // { title, message, confirmLabel, run }
     const units = optimisticCart.reduce((sum, i) => sum + i.quantity, 0);
@@ -61,7 +61,7 @@ export default function POSCartV2({ t, isDark, optimisticCart, cartTotal, orderT
                     </div>
                 </div>
             </div>
-            {ask && <POSConfirmDialog {...ask} />}
+            {ask && <POSConfirmDialog title={ask.title} message={ask.message} confirmLabel={ask.confirmLabel} onConfirm={() => { ask.run(); setAsk(null); }} onCancel={() => setAsk(null)} />}
         </section>
     );
 }

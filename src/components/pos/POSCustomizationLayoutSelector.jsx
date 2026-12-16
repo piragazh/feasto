@@ -3,6 +3,7 @@ import { base44 } from '@/api/base44Client';
 import { saveRestaurantSettings } from '@/lib/restaurantSettings';
 import { Check, Rows, Grid3x3, Maximize2, List } from 'lucide-react';
 import { toast } from 'sonner';
+import { usePosV2 } from '@/lib/PosDesignContext';
 
 const LAYOUTS = [
     {
@@ -33,6 +34,7 @@ const LAYOUTS = [
 
 export default function POSCustomizationLayoutSelector({ restaurantId }) {
     const queryClient = useQueryClient();
+    const v2 = usePosV2();
 
     const { data: restaurant } = useQuery({
         queryKey: ['restaurant', restaurantId],
@@ -70,8 +72,8 @@ export default function POSCustomizationLayoutSelector({ restaurantId }) {
                             <Icon className="h-5 w-5" />
                         </div>
                         <div className="flex-1">
-                            <p className={`font-semibold ${isSelected ? 'text-accent-700' : 'text-gray-900'}`}>{layout.label}</p>
-                            <p className="text-sm text-gray-500 mt-0.5">{layout.description}</p>
+                            <p className={`font-semibold ${isSelected ? 'text-accent-700' : 'text-gray-900'}`}>{v2 && layout.id === 'classic' ? 'Standard' : layout.label}</p>
+                            <p className="text-sm text-gray-500 mt-0.5">{v2 && layout.id === 'classic' ? 'All options on one screen beside the order, in the item\'s own colour. On tills using the classic design this is the compact list.' : layout.description}</p>
                         </div>
                         {isSelected && <Check className="h-5 w-5 text-accent-500 flex-shrink-0 mt-0.5" />}
                     </button>
