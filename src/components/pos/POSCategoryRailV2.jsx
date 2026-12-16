@@ -8,7 +8,7 @@ import POSCategoryIcon from './POSCategoryIcon';
 export default function POSCategoryRailV2({ categories, selectedCategory, onSelect, itemCounts = {}, categoryImages = {}, colors, narrow = false, strip = false }) {
     const entries = [{ id: '', label: 'All items', count: itemCounts.__all }, ...categories.map(c => ({ id: c, label: c, count: itemCounts[c] }))];
     return (
-        <nav aria-label="Categories" className={strip ? 'flex-shrink-0 overflow-x-auto scrollbar-hide flex gap-1 pb-3' : 'h-full min-h-0 overflow-y-auto pos-scroll flex flex-col gap-1'}>
+        <nav aria-label="Categories" className={strip ? 'flex-shrink-0 overflow-x-auto [scrollbar-width:none] flex gap-1 pb-3' : 'h-full min-h-0 overflow-y-auto pos-scroll flex flex-col gap-1'}>
             {entries.map(({ id, label, count }) => {
                 const active = selectedCategory === id;
                 return (

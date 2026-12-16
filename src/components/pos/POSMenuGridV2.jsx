@@ -12,7 +12,7 @@ const COLUMNS = {
 };
 
 /** The menu in the new POS design: search, then tiles in their category colour. */
-export default function POSMenuGridV2({ filteredItems, searchQuery, onSearchChange, onSearchFocus, onItemClick, density = 'standard', textSize = 'm', categoryImages = {}, colors, orderCounts = {} }) {
+export default function POSMenuGridV2({ filteredItems, searchQuery, onSearchChange, onSearchFocus, onItemClick, density = 'standard', textSize = 'm', categoryImages = {}, colors, orderCounts = {}, loading = false }) {
     return (
         <div className="h-full min-h-0 flex flex-col gap-3">
             <div className="relative flex-shrink-0">
@@ -21,7 +21,9 @@ export default function POSMenuGridV2({ filteredItems, searchQuery, onSearchChan
                     value={searchQuery} onChange={(e) => onSearchChange(e.target.value)} onFocus={onSearchFocus}
                     className="h-12 pl-12 rounded-xl text-base md:text-base bg-pos-surface border-pos-line text-pos-text" />
             </div>
-            {filteredItems.length === 0 ? (
+            {filteredItems.length === 0 && loading ? (
+                <p role="status" className="flex-1 flex items-center justify-center text-base font-semibold text-pos-muted">Loading the menu</p>
+            ) : filteredItems.length === 0 ? (
                 <div className="flex-1 flex flex-col items-center justify-center text-center px-6">
                     <p className="text-lg font-bold text-pos-text">{searchQuery ? `No items match “${searchQuery}”` : 'No items in this category'}</p>
                     {searchQuery

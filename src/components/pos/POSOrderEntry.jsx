@@ -198,7 +198,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         onUpdateQuantity(itemId, newQuantity);
     };
 
-    const { data: rawMenuItems = [], refetch: refetchMenuItems } = useQuery({
+    const { data: rawMenuItems = [], refetch: refetchMenuItems, isLoading: menuLoading } = useQuery({
     queryKey: ['pos-menu-items', restaurantId],
     queryFn: async () => {
         try {
@@ -802,7 +802,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     }, {});
     const renderMenuGrid = () => {
         const props = { filteredItems, searchQuery, onSearchChange: setSearchQuery, onSearchFocus: () => setShowKeyboard(true), onItemClick: handleItemClick, density: gridDensity, textSize: tileTextSize, categoryImages: restaurant?.category_images || {} };
-        return newDesign ? <POSMenuGridV2 {...props} colors={tileColors} orderCounts={orderCounts} /> : <POSMenuGrid {...props} t={t} />;
+        return newDesign ? <POSMenuGridV2 {...props} colors={tileColors} orderCounts={orderCounts} loading={menuLoading} /> : <POSMenuGrid {...props} t={t} />;
     };
 
     // The quick-actions bar should sit UNDER THE MENU ONLY and stop where the
