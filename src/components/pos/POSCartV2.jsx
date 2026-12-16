@@ -30,7 +30,7 @@ export default function POSCartV2({ t, isDark, optimisticCart, orderType, select
                 <h2 className="text-xl font-extrabold">Order{dineIn && selectedTable ? `, ${selectedTable.table_number}` : ''}</h2>
                 <span className="text-sm font-semibold text-pos-muted">{units} {units === 1 ? 'item' : 'items'}</span>
             </div>
-            <div className="flex-1 min-h-0 flex flex-col" inert={locked ? '' : undefined}>
+            <div className={`flex-1 min-h-0 flex flex-col ${locked ? 'pointer-events-none' : ''}`} inert={locked ? '' : undefined}>
                 <ul className="flex-1 min-h-0 overflow-y-auto px-4">
                     {empty && <li className="py-16 text-center text-base font-semibold text-pos-muted">Tap an item to start the order</li>}
                     {optimisticCart.map(item => (
@@ -46,7 +46,7 @@ export default function POSCartV2({ t, isDark, optimisticCart, orderType, select
                             <span className="text-4xl font-extrabold tabular-nums leading-none">{money(total)}</span>
                         </span>
                     </div>
-                    {!dineIn && <button type="button" onClick={onCharge} disabled={empty} className={PRIMARY}>Charge {money(total)}</button>}
+                    {!dineIn && <button type="button" onClick={onCharge} disabled={empty || locked} className={PRIMARY}>Charge {money(total)}</button>}
                     {dineIn && !selectedTable && <button type="button" onClick={onSelectTable} disabled={tables.length === 0} className={PRIMARY}><Users className="h-6 w-6" />Select table ({tables.length})</button>}
                     {dineIn && selectedTable && (
                         <>
