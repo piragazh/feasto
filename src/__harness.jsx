@@ -28,3 +28,6 @@ ReactDOM.createRoot(document.getElementById('root')).render(<QueryClientProvider
 (async () => { const taps = (qs.get('tap') || '').split('|').filter(Boolean); const w = ms => new Promise(r => setTimeout(r, ms));
   for (const t of taps) { for (let k = 0; k < 40; k++) { await w(250); const b = [...document.querySelectorAll('button')].find(x => !x.disabled && ((x.getAttribute('aria-label') || '') + ' ' + x.textContent).includes(t)); if (b) { b.click(); break; } } }
   document.title = 'TAPPED'; })();
+import CategoryDialog from '@/components/restaurant/CategoryDialog';
+if (qs.get('dlg')) { const d = document.createElement('div'); document.body.appendChild(d); const R = { category_images: {}, category_colors: { Pizzas: 'purple' }, menu_categories: ['Pizzas'] };
+  ReactDOM.createRoot(d).render(<CategoryDialog open onOpenChange={() => {}} editingCategory="Pizzas" restaurant={R} onSave={v => { document.title = JSON.stringify(v); }} />); }
