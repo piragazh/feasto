@@ -782,7 +782,9 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         cart_focus: { cat: 'md:col-span-2', menu: 'md:col-span-5', cart: 'md:col-span-5', showCat: true, quickActions: false },
         retail:     { cat: '',              menu: 'md:col-span-9', cart: 'md:col-span-2', showCat: false, quickActions: true },
         category:   { cat: '',              menu: 'md:col-span-9', cart: 'md:col-span-3', showCat: false, quickActions: false, isCategoryGrid: true },
-    }[posLayout] || { cat: 'md:col-span-2', menu: 'md:col-span-7', cart: 'md:col-span-3', showCat: true, quickActions: false };
+    }[newDesign && posLayout === 'retail' ? 'menu_focus' : posLayout] || { cat: 'md:col-span-2', menu: 'md:col-span-7', cart: 'md:col-span-3', showCat: true, quickActions: false };
+    // New design, retail: its side buttons repeat the bar below the menu, so
+    // that space goes to the order panel (Tables moves into the bar).
 
     // New design: options open in the panel over the menu. It takes the place of
     // the classic sheet only; a restaurant that chose stepped, grid or
@@ -902,7 +904,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                                     : <POSCategoryPanel categories={categories} selectedCategory={selectedCategory} onSelect={setSelectedCategory} t={t} itemCounts={categoryCounts} />}
                             </div>
                         )}
-                        <div className={isPortrait ? "flex-1 min-h-0 overflow-hidden" : `${layoutCols.menu} overflow-hidden`}>
+                        <div className={isPortrait ? `flex-1 min-h-0 overflow-hidden ${newDesign ? 'flex flex-col' : ''}` : `${layoutCols.menu} overflow-hidden`}>
                             {layoutCols.isCategoryGrid && selectedCategory && (
                                 <div className="h-full flex flex-col">
                                     <button
@@ -918,7 +920,10 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                             )}
                             {/* Portrait: the category rail is hidden, so categories
                                 become a horizontal chip row above the grid. */}
-                            {isPortrait && categories.length > 0 && (
+                            {isPortrait && newDesign && categories.length > 0 && (
+                                <POSCategoryRailV2 strip categories={categories} selectedCategory={selectedCategory} onSelect={setSelectedCategory} itemCounts={categoryCounts} categoryImages={restaurant?.category_images || {}} colors={tileColors} />
+                            )}
+                            {isPortrait && !newDesign && categories.length > 0 && (
                                     <div className="flex gap-2 overflow-x-auto pb-2 mb-1 flex-shrink-0 scrollbar-hide">
                                         <button onClick={() => setSelectedCategory('')}
                                             aria-pressed={!selectedCategory}
@@ -934,12 +939,12 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                                         ))}
                                     </div>
                                 )}
-                            {!layoutCols.isCategoryGrid && renderMenuGrid()}
+                            {!layoutCols.isCategoryGrid && (isPortrait && newDesign ? <div className="flex-1 min-h-0">{renderMenuGrid()}</div> : renderMenuGrid())}
                         </div>
                     </>
                 )}
                 </>)}
-                <div className={isPortrait ? `flex-shrink-0 ${cartOpen ? "max-h-[60dvh]" : "max-h-[96px]"} overflow-hidden flex flex-col gap-2 transition-[max-height] duration-200` : `${layoutCols.cart} md:row-span-2 min-h-0 overflow-hidden flex flex-col gap-2`}>
+                <div className={isPortrait ? `flex-shrink-0 ${newDesign ? (cartOpen ? "h-[60dvh] max-h-[60dvh]" : "max-h-[112px]") : cartOpen ? "max-h-[60dvh]" : "max-h-[96px]"} overflow-hidden flex flex-col gap-2 transition-[max-height] duration-200` : `${layoutCols.cart} md:row-span-2 min-h-0 overflow-hidden flex flex-col gap-2`}>
                     {(orderType === 'phone_collection' || orderType === 'phone_delivery') && (
                         <button
                             onClick={() => setPhoneDialogOpen(true)}
@@ -981,7 +986,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                             </span>
                         </button>
                     )}
-                    <CartView
+                    {!(newDesign && isPortrait && !cartOpen) && <CartView
                         {...(newDesign ? { canEdit: hasOptions, colorOf: cartLineColor, locked: optionsPanelOpen } : {})}
                         t={t} isDark={isDark}
                         optimisticCart={optimisticCart} cartTotal={cartTotal} orderType={orderType}
@@ -996,7 +1001,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                         isAddingToTable={isAddingToTable}
                         discount={discount}
                         restaurant={restaurant}
-                    />
+                    />}
                 </div>
                 {/* Quick actions live INSIDE the grid, in row 2, spanning every
                     column except the cart - so the bar stops at the cart edge and
@@ -1004,7 +1009,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                     heights because these are occasional-use utilities, not the
                     primary ordering surface. */}
                 {newDesign && !optionsPanelOpen && (
-                    <POSQuickBarV2 className={barSpanClass} showTables={orderType === 'dine_in'} onTables={() => setViewMode('tables')} onLookup={() => setQuickLookupOpen(true)} onCustom={() => setCustomItemOpen(true)}
+                    <POSQuickBarV2 className={barSpanClass} showTables={orderType === 'dine_in' || posLayout === 'retail'} onTables={() => setViewMode('tables')} onLookup={() => setQuickLookupOpen(true)} onCustom={() => setCustomItemOpen(true)}
                         onHold={holdOrder} canHold={optimisticCart.length > 0} onHeld={() => setHeldDrawerOpen(true)} heldCount={heldOrders.length}
                         quickSaleItems={quickSaleItems} menuItems={menuItems} onQuickSale={handleQuickSale} />
                 )}
