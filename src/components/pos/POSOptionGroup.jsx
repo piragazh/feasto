@@ -23,13 +23,13 @@ export default function POSOptionGroup({ group, chosen, onToggle }) {
                 <h3 className="text-lg font-extrabold leading-tight">{groupTitle(group)}</h3>
                 <span className={`text-sm font-bold ${needed ? 'pos-tone-warning rounded-xl px-2.5 py-0.5' : 'text-pos-muted'}`}>{hint(group, chosen)}</span>
             </div>
-            <div className={`grid gap-2 ${pair ? 'grid-cols-2' : 'grid-cols-[repeat(auto-fill,minmax(172px,1fr))]'}`}>
+            <div className={`grid gap-2 auto-rows-[minmax(58px,auto)] ${pair ? 'grid-cols-2' : 'grid-cols-[repeat(auto-fill,minmax(172px,1fr))]'}`}>
                 {group.options.map(opt => {
                     const on = chosen.includes(opt.label);
                     const price = optionPrice(opt);
                     return (
                         <button key={opt.label} type="button" aria-pressed={on} onClick={() => onToggle(opt)}
-                            className={`${POS_FOCUS} min-h-[56px] px-3.5 py-2 rounded-xl flex items-center gap-2 text-left text-base font-bold leading-tight transition-colors ${on ? 'pos-tile-chosen' : `bg-pos-ground text-pos-text hover:bg-pos-line ${full ? 'opacity-50' : ''}`}`}>
+                            className={`${POS_FOCUS} h-full px-3.5 py-2 rounded-xl flex items-center gap-2 text-left text-base font-bold leading-tight transition-colors ${on ? 'pos-tile-chosen' : `bg-pos-ground text-pos-text hover:bg-pos-line ${full ? 'opacity-50' : ''}`}`}>
                             <span className="flex-1 min-w-0 break-words">{opt.label}
                                 {price !== 0 && <span className="block text-sm tabular-nums mt-0.5">{price > 0 ? '+' : '−'}{money(Math.abs(price))}</span>}
                             </span>
