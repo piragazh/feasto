@@ -25,3 +25,6 @@ function H() {
 }
 const qc = new QueryClient({ defaultOptions: { queries: { staleTime: 1e9 } } });
 ReactDOM.createRoot(document.getElementById('root')).render(<QueryClientProvider client={qc}><BrowserRouter><H /></BrowserRouter></QueryClientProvider>);
+(async () => { const taps = (qs.get('tap') || '').split('|').filter(Boolean); const w = ms => new Promise(r => setTimeout(r, ms));
+  for (const t of taps) { for (let k = 0; k < 40; k++) { await w(250); const b = [...document.querySelectorAll('button')].find(x => !x.disabled && ((x.getAttribute('aria-label') || '') + ' ' + x.textContent).includes(t)); if (b) { b.click(); break; } } }
+  document.title = 'TAPPED'; })();
