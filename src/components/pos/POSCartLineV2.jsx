@@ -18,7 +18,7 @@ export default function POSCartLineV2({ item, color, onEdit, onDecrease, onIncre
     return (
         <li className={`pos-tint-${color} py-3 border-t border-pos-line first:border-t-0`}>
             <div className="flex items-start gap-2.5">
-                <span aria-hidden="true" className="pos-tile-dot w-3 h-3 mt-1.5 flex-shrink-0 rounded" />
+                <span aria-hidden="true" className="pos-tile-dot w-3 h-3 mt-1.5 flex-shrink-0 rounded-full" />
                 <div className="flex-1 min-w-0">
                     <p className="text-base font-bold leading-snug break-words">{item.name}</p>
                     {choices && <p className="text-sm font-medium leading-snug text-pos-muted mt-0.5">{choices}</p>}
