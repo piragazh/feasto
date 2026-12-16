@@ -31,7 +31,7 @@ export default function POSMenuTileV2({ item, color, icon, inOrder = 0, density,
                 ? <img src={menuThumb(item.image_url)} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} className={`${photo} w-full flex-shrink-0 object-cover rounded-xl`} />
                 : <span className={`${photo} w-full flex-shrink-0 flex items-center justify-center`}><POSCategoryIcon image={icon} className={ICON[density] || ICON.standard} /></span>}
             <span className={`mt-2 px-1 font-semibold line-clamp-2 ${type.name}`}>{item.name}</span>
-            <span className="mt-auto pt-1.5 px-1 pb-0.5 flex flex-wrap items-baseline justify-between gap-x-2">
+            <span className="mt-auto pt-1.5 px-1 pb-0.5 flex flex-wrap items-baseline justify-between gap-x-1">
                 <span className={`font-extrabold tabular-nums leading-none ${type.price}`}>{money(price)}</span>
                 {onOffer
                     ? <span className="text-xs font-semibold pos-tile-ink">was {money(Number(item._base_price))}</span>

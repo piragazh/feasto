@@ -7,7 +7,7 @@
  * as the picture it is.
  */
 const SIZE = 160;
-const STORE = 'mealdrop.pos.glyph:';
+const STORE = 'mealdrop.pos.glyph.v2:';
 const memory = new Map();
 
 /** Pure: RGBA pixels of a square image to a coverage mask (0-255), or null. */
