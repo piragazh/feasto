@@ -1,0 +1,48 @@
+import React, { useState } from 'react';
+import { stockState } from '@/lib/pos-stock-logic';
+import { menuThumb } from '@/lib/menuImages';
+import { useMoney } from '@/lib/MoneyContext';
+import { POS_FOCUS } from '@/lib/posDesign';
+import POSCategoryIcon from './POSCategoryIcon';
+
+const PHOTO = { comfortable: 'h-32', standard: 'h-24', compact: 'h-16' };
+const ICON = { comfortable: 'w-20 h-20', standard: 'w-16 h-16', compact: 'w-12 h-12' };
+const TEXT = {
+    s: { name: 'text-xs leading-tight', price: 'text-base' },
+    m: { name: 'text-sm leading-snug', price: 'text-xl' },
+    l: { name: 'text-lg leading-snug', price: 'text-2xl' },
+};
+const TAG = 'absolute top-3 left-3 rounded-xl px-2 py-1 text-xs font-extrabold';
+
+/** One menu item: the whole tile takes the item's colour. */
+export default function POSMenuTileV2({ item, color, icon, inOrder = 0, density, textSize, onClick }) {
+    const { money } = useMoney();
+    const [broken, setBroken] = useState(false);
+    const type = TEXT[textSize] || TEXT.m;
+    const photo = PHOTO[density] || PHOTO.standard;
+    const price = item.pos_price != null ? item.pos_price : item.price;
+    const onOffer = item._base_price != null;
+    const low = stockState(item) === 'low';
+
+    return (
+        <button type="button" onClick={onClick} title={item.name}
+            className={`pos-tint-${color} pos-tile-tint ${inOrder ? 'pos-tile-selected' : ''} ${POS_FOCUS} relative flex flex-col rounded-2xl p-2 text-left text-pos-text transition-transform duration-100 active:scale-[0.97]`}>
+            {item.image_url && !broken
+                ? <img src={menuThumb(item.image_url)} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} className={`${photo} w-full flex-shrink-0 object-cover rounded-xl`} />
+                : <span className={`${photo} w-full flex-shrink-0 flex items-center justify-center`}><POSCategoryIcon image={icon} className={ICON[density] || ICON.standard} /></span>}
+            <span className={`mt-2 px-1 font-semibold line-clamp-2 ${type.name}`}>{item.name}</span>
+            <span className="mt-auto pt-1.5 px-1 pb-0.5 flex flex-wrap items-baseline justify-between gap-x-2">
+                <span className={`font-extrabold tabular-nums leading-none ${type.price}`}>{money(price)}</span>
+                {onOffer
+                    ? <span className="text-xs font-semibold pos-tile-ink">was {money(Number(item._base_price))}</span>
+                    : item.customization_options?.length > 0 && density !== 'compact' && <span className="text-xs font-semibold pos-tile-ink">Options</span>}
+            </span>
+            {low
+                ? <span className={`${TAG} bg-amber-400 text-black`}>{Math.floor(Number(item.stock_quantity))} left</span>
+                : onOffer && <span className={`${TAG} bg-green-800 text-white`}>{item._price_label}</span>}
+            {inOrder > 0 && (
+                <span aria-label={`${inOrder} in the order`} className="absolute top-3 right-3 min-w-[30px] h-[30px] px-1.5 rounded-full bg-accent-700 text-white text-base font-extrabold tabular-nums flex items-center justify-center">{inOrder}</span>
+            )}
+        </button>
+    );
+}

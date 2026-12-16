@@ -110,7 +110,7 @@ export function firstMissing(item, selection) {
 export function missingPrompt({ group }) {
     const title = groupTitle(group);
     if (title === 'Options') return 'Choose an option';
-    return /^choose\b/i.test(title) ? title.replace(/\s*\(max.*\)$/i, '') : `Choose: ${title}`;
+    return /^choose\b/i.test(title) ? title.replace(/\s*\(max.*\)$/i, '') : `Choose ${title}`;
 }
 
 /** Choices in one line, for the panel header. "On its own" is not worth saying. */

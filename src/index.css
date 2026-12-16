@@ -577,3 +577,31 @@ html.brand-font body { font-family: var(--brand-font); }
 .pos-scroll::-webkit-scrollbar { width: 8px; }
 .pos-scroll::-webkit-scrollbar-track { background: transparent; }
 .pos-scroll::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.45); border-radius: 9999px; }
+
+/* ── New POS design (stage 7): tile colours ──────────────────────────────────
+   One colour per menu category (src/lib/posTileColors.js). --tile-tint is the
+   surface; --tile-ink is the same hue strong enough for text and icons on it
+   (4.5:1 or better), and the fill behind a chosen option. */
+[data-pos-v2="light"] .pos-tint-red    { --tile-tint: 255 225 221; --tile-ink: 179 38 30; }
+[data-pos-v2="light"] .pos-tint-orange { --tile-tint: 255 229 206; --tile-ink: 176 64 0; }
+[data-pos-v2="light"] .pos-tint-amber  { --tile-tint: 255 239 191; --tile-ink: 130 85 0; }
+[data-pos-v2="light"] .pos-tint-green  { --tile-tint: 220 241 222; --tile-ink: 31 115 55; }
+[data-pos-v2="light"] .pos-tint-teal   { --tile-tint: 210 239 236; --tile-ink: 11 106 101; }
+[data-pos-v2="light"] .pos-tint-blue   { --tile-tint: 220 234 251; --tile-ink: 29 95 168; }
+[data-pos-v2="light"] .pos-tint-purple { --tile-tint: 234 223 250; --tile-ink: 107 63 168; }
+[data-pos-v2="light"] .pos-tint-pink   { --tile-tint: 251 221 234; --tile-ink: 169 44 103; }
+[data-pos-v2="light"] .pos-tint-grey   { --tile-tint: 234 232 227; --tile-ink: 92 89 83; }
+[data-pos-v2="dark"] .pos-tint-red    { --tile-tint: 74 37 34; --tile-ink: 255 180 171; }
+[data-pos-v2="dark"] .pos-tint-orange { --tile-tint: 77 46 23; --tile-ink: 255 183 122; }
+[data-pos-v2="dark"] .pos-tint-amber  { --tile-tint: 70 55 18; --tile-ink: 245 207 98; }
+[data-pos-v2="dark"] .pos-tint-green  { --tile-tint: 31 63 40; --tile-ink: 155 220 168; }
+[data-pos-v2="dark"] .pos-tint-teal   { --tile-tint: 23 63 61; --tile-ink: 134 218 210; }
+[data-pos-v2="dark"] .pos-tint-blue   { --tile-tint: 30 56 86; --tile-ink: 166 203 247; }
+[data-pos-v2="dark"] .pos-tint-purple { --tile-tint: 57 42 85; --tile-ink: 207 181 245; }
+[data-pos-v2="dark"] .pos-tint-pink   { --tile-tint: 75 35 56; --tile-ink: 247 174 205; }
+[data-pos-v2="dark"] .pos-tint-grey   { --tile-tint: 46 50 58; --tile-ink: 169 173 182; }
+[data-pos-v2] .pos-tile-tint { background-color: rgb(var(--tile-tint)); }
+[data-pos-v2] .pos-tile-ink  { color: rgb(var(--tile-ink)); }
+[data-pos-v2] .pos-tile-dot  { background-color: rgb(var(--tile-ink)); }
+[data-pos-v2] .pos-tile-chosen { background-color: rgb(var(--tile-ink)); color: rgb(var(--pos-surface)); }
+[data-pos-v2] .pos-tile-selected { box-shadow: inset 0 0 0 3px rgb(var(--pos-accent-600, 234 88 12)); }
