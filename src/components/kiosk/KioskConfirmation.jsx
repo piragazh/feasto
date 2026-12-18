@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle, Printer, Banknote, Camera, ArrowRight } from 'lucide-react';
+import { usePosV2 } from '@/lib/PosDesignContext';
+import { useMoney } from '@/lib/MoneyContext';
+import { KioskButton } from './v2/KioskUI';
 
 /**
  * What the customer sees after ordering at the kiosk.
@@ -21,6 +24,8 @@ import { CheckCircle, Printer, Banknote, Camera, ArrowRight } from 'lucide-react
  *  told they can photograph it.
  */
 export default function KioskConfirmation({ order, orderType, restaurant, onDone, printerFailed = false, paymentMethod }) {
+    const v2 = usePosV2();
+    const { money } = useMoney();
     const payAtCounter = paymentMethod === 'pay_at_counter';
     // Longer when this screen is their only record and they have somewhere to go.
     const [countdown, setCountdown] = useState(payAtCounter ? 45 : 30);
@@ -41,6 +46,52 @@ export default function KioskConfirmation({ order, orderType, restaurant, onDone
     // With printing switched off, this screen is simply the record.
     const expectedReceipt = restaurant?.kiosk_config?.auto_print_receipt !== false;
     const noReceipt = !expectedReceipt || printerFailed;
+
+    // ── New design: same two situations, same timings ──────────────────────
+    if (v2) {
+        const steps = ['Go to the counter', `Give them your number, ${orderNum}`, 'We start cooking as soon as you have paid'];
+        return (
+            <div className="min-h-screen bg-pos-ground text-pos-text flex flex-col items-center justify-center px-8 py-10 text-center">
+                <span className={`w-28 h-28 rounded-[28px] flex items-center justify-center mb-6 ${payAtCounter ? 'pos-tone-accent' : 'pos-tone-success'}`} aria-hidden="true">
+                    {payAtCounter ? <Banknote className="h-14 w-14" /> : <CheckCircle className="h-14 w-14" />}
+                </span>
+                <h1 className="text-5xl font-extrabold tracking-tight">{payAtCounter ? 'Almost done' : 'Thank you!'}</h1>
+                <p className="mt-3 text-2xl font-medium text-pos-muted max-w-2xl">
+                    {payAtCounter ? 'Now pay at the counter.' : orderType === 'dine_in' ? 'Your food will be brought to your table.' : 'Your order is being made. We will call your number when it is ready.'}
+                </p>
+                <div className="mt-8 w-full max-w-xl rounded-[32px] bg-pos-surface border border-pos-line px-10 py-8">
+                    <p className="text-xl font-bold text-pos-muted">Your order number</p>
+                    <p className="text-[128px] font-extrabold tabular-nums tracking-tight leading-none my-3">{orderNum}</p>
+                    {payAtCounter && (
+                        <div className="mt-4 pt-5 border-t border-pos-line flex items-baseline justify-center gap-4">
+                            <span className="text-xl font-bold text-pos-muted">To pay</span>
+                            <span className="text-5xl font-extrabold tabular-nums">{money(total)}</span>
+                        </div>
+                    )}
+                </div>
+                {payAtCounter && (
+                    <ol className="mt-6 w-full max-w-xl space-y-3 text-left">
+                        {steps.map((step, i) => (
+                            <li key={step} className="flex items-center gap-4 rounded-2xl bg-pos-surface border border-pos-line px-5 py-4">
+                                <span className="w-11 h-11 rounded-full bg-accent-700 text-white text-xl font-extrabold flex items-center justify-center flex-shrink-0">{i + 1}</span>
+                                <span className="text-xl font-bold">{step}</span>
+                            </li>
+                        ))}
+                    </ol>
+                )}
+                {(payAtCounter ? noReceipt : printerFailed && expectedReceipt) && (
+                    <p className="mt-6 inline-flex items-center gap-3 rounded-2xl pos-tone-warning px-5 py-3 text-lg font-semibold">
+                        {payAtCounter ? <Camera className="h-6 w-6" aria-hidden="true" /> : <Printer className="h-6 w-6" aria-hidden="true" />}
+                        {payAtCounter ? 'No receipt is printed. Take a photo of this screen if it helps.' : 'The receipt could not print. Please remember your number.'}
+                    </p>
+                )}
+                <KioskButton variant="primary" size="hero" className="mt-8 min-w-[420px]" onClick={onDone}>
+                    {payAtCounter ? <>I&rsquo;ve got my number <ArrowRight className="h-7 w-7" /></> : 'Start a new order'}
+                </KioskButton>
+                <p className="mt-4 text-lg font-medium text-pos-muted">This screen closes in <span className="font-extrabold tabular-nums">{countdown}s</span></p>
+            </div>
+        );
+    }
 
     if (payAtCounter) {
         return (

@@ -26,6 +26,8 @@ import { useKioskPromo } from '@/components/kiosk/useKioskPromo';
 import { resolveRestaurantId } from '@/lib/kioskDeviceBinding';
 import { MoneyProvider } from '@/lib/MoneyContext';
 import { syncMyAccessOnce } from '@/lib/staffAccess';
+import { PosDesignProvider } from '@/lib/PosDesignContext';
+import { readKioskDesign } from '@/lib/kioskDesign';
 
 // SCREENS: welcome → menu → cart → payment → confirmation
 // MODES: ordering (show kiosk) | idle_media (show promotions fullscreen)
@@ -33,6 +35,8 @@ export default function KioskDashboard() {
     // Keep this account's restaurant access list (used by the order access rule) up to date.
     useEffect(() => { syncMyAccessOnce(); }, []);
     const [screen, setScreen] = useState('welcome');
+    // New design on this kiosk? '' classic, 'light' or 'dark' (set in the staff panel).
+    const [design, setDesign] = useState(() => readKioskDesign());
      const [mode, setMode] = useState('ordering'); // 'ordering' | 'idle_media'
      const [orderType, setOrderType] = useState('takeaway');
      const [cart, setCart] = useState(() => {
@@ -287,6 +291,8 @@ export default function KioskDashboard() {
         <MoneyProvider restaurant={restaurant}>
         <KioskAdminPanel
             restaurant={restaurant}
+            design={design}
+            onDesignChange={setDesign}
             onClose={() => {
                 setShowAdmin(false);
                 resetKiosk(); // wipe cart + session — no state leaks
@@ -311,7 +317,8 @@ export default function KioskDashboard() {
 
     return (
         <MoneyProvider restaurant={restaurant}>
-        <div className="fixed inset-0 bg-gray-950 overflow-hidden select-none">
+        <PosDesignProvider v2={!!design}>
+        <div data-pos-v2={design || undefined} className={`fixed inset-0 overflow-hidden select-none ${design ? 'bg-pos-ground text-pos-text' : 'bg-gray-950'}`}>
             <AnimatePresence mode="wait">
                 {screen === 'welcome' && (
                     <motion.div
@@ -412,6 +419,7 @@ export default function KioskDashboard() {
                 )}
             </AnimatePresence>
         </div>
+        </PosDesignProvider>
         </MoneyProvider>
     );
 }
