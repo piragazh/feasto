@@ -25,11 +25,13 @@ const STATUS_COLORS = {
 const STATUS_LABELS = {
     pending: 'Pending', confirmed: 'Confirmed', preparing: 'Preparing',
     out_for_delivery: 'Out for Delivery', ready_for_collection: 'Ready', delivered: 'Delivered',
-    collected: 'Collected', cancelled: 'Cancelled', refunded: 'Refunded',
+    collected: 'Collected', completed: 'Completed', cancelled: 'Cancelled', refunded: 'Refunded',
     refund_requested: 'Refund Req.', refund_rejected_by_restaurant: 'Refund Rejected',
 };
 
-const ORDER_TYPE_LABELS = { delivery: 'Delivery', collection: 'Collection', takeaway: 'Takeaway', dine_in: 'Dine In' };
+const ORDER_TYPE_LABELS = { delivery: 'Delivery', collection: 'Collection', takeaway: 'Takeaway', dine_in: 'Dine In', phone_collection: 'Phone collection', phone_delivery: 'Phone delivery' };
+// Any status or type not listed above still reads as words, not a code ("completed" -> "Completed").
+const wordsOf = (code) => { const t = String(code || '').replace(/_/g, ' ').trim(); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
 
 const DATE_PRESETS = [
     { label: 'Today',      getDates: () => ({ from: startOfDay(new Date()), to: endOfDay(new Date()) }) },
@@ -41,7 +43,7 @@ const DATE_PRESETS = [
 
 const STATUS_TONE = {
     pending: 'warning', confirmed: 'info', preparing: 'accent', out_for_delivery: 'info',
-    ready_for_collection: 'success', delivered: 'success', collected: 'success',
+    ready_for_collection: 'success', delivered: 'success', collected: 'success', completed: 'success',
     cancelled: 'danger', refunded: 'neutral', refund_requested: 'warning', refund_rejected_by_restaurant: 'danger',
 };
 
@@ -70,9 +72,9 @@ function OrderRowV2({ order, restaurant }) {
                     <p className="text-base font-extrabold text-pos-text truncate">{order.order_number || `#${order.id.slice(-6).toUpperCase()}`}</p>
                     <p className="text-sm font-semibold text-pos-muted tabular-nums">{format(new Date(order.created_date), 'dd MMM, HH:mm')}</p>
                 </div>
-                <PosBadge tone={STATUS_TONE[order.status] || 'neutral'}>{STATUS_LABELS[order.status] || order.status}</PosBadge>
+                <PosBadge tone={STATUS_TONE[order.status] || 'neutral'}>{STATUS_LABELS[order.status] || wordsOf(order.status)}</PosBadge>
                 <span className="hidden md:block text-sm font-semibold text-pos-muted truncate">
-                    {ORDER_TYPE_LABELS[order.order_type] || order.order_type}{order.guest_name ? ` · ${order.guest_name}` : ''}
+                    {ORDER_TYPE_LABELS[order.order_type] || wordsOf(order.order_type)}{order.guest_name ? ` · ${order.guest_name}` : ''}
                 </span>
                 <span className="ml-auto text-lg font-extrabold tabular-nums text-pos-text">{money(order.total)}</span>
                 {expanded ? <ChevronUp className="h-5 w-5 text-pos-muted" /> : <ChevronDown className="h-5 w-5 text-pos-muted" />}
@@ -159,10 +161,10 @@ function OrderRow({ order, t, isDark, restaurant }) {
                         </p>
                     </div>
                     <span className={`text-[11px] font-semibold border px-2 py-0.5 rounded-full ${statusClass}`}>
-                        {STATUS_LABELS[order.status] || order.status}
+                        {STATUS_LABELS[order.status] || wordsOf(order.status)}
                     </span>
                     <span className={`text-[11px] font-medium ${isDark ? 'text-gray-500' : 'text-gray-400'} capitalize hidden sm:block`}>
-                        {ORDER_TYPE_LABELS[order.order_type] || order.order_type}
+                        {ORDER_TYPE_LABELS[order.order_type] || wordsOf(order.order_type)}
                     </span>
                 </div>
 
