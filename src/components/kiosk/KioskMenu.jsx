@@ -7,12 +7,16 @@ import { StaffHelpScreen } from './KioskStaffHelp';
 import { sellsAt, inHours, restaurantTz } from '@/lib/item-availability';
 import { useMoney } from '@/lib/MoneyContext';
 import { menuThumb, precacheMenuImages } from '@/lib/menuImages';
+import { usePosV2 } from '@/lib/PosDesignContext';
+import { itemColor } from '@/lib/posTileColors';
+import KioskMenuV2 from './v2/KioskMenuV2';
 
 export default function KioskMenu({
     restaurant, restaurantId, cart, cartTotal, cartCount,
     orderType, onAddItem, onViewCart, onBack
 }) {
     const { money } = useMoney();
+    const v2 = usePosV2();
     const [selectedCategory, setSelectedCategory] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedItem, setSelectedItem] = useState(null);
@@ -79,6 +83,7 @@ export default function KioskMenu({
 
     // Loading state
     if (menuLoading) {
+        if (v2) return <div className="h-screen bg-pos-ground text-pos-text flex flex-col items-center justify-center gap-6" role="status"><div className="w-20 h-20 rounded-full border-[6px] border-pos-line border-t-accent-700 animate-spin" /><p className="text-2xl font-bold">Loading the menu</p></div>;
         return (
             <div className="h-screen bg-gray-950 flex flex-col items-center justify-center">
                 <div className="w-12 h-12 rounded-full border-4 border-orange-500/30 border-t-orange-500 animate-spin mb-4" />
@@ -99,6 +104,28 @@ export default function KioskMenu({
                 detail="Please ask a member of staff for assistance."
                 onBack={onBack}
             />
+        );
+    }
+
+    const itemModal = selectedItem && (
+        <KioskItemModal
+            item={selectedItem}
+            kioskConfig={restaurant?.kiosk_config || {}}
+            tileColor={itemColor(selectedItem, { categoryColors: restaurant?.category_colors, categories })}
+            tileIcon={restaurant?.category_images?.[selectedItem.category]}
+            onClose={() => setSelectedItem(null)}
+            onAdd={(item) => { onAddItem(item); setSelectedItem(null); }}
+        />
+    );
+
+    if (v2) {
+        return (
+            <>
+                <KioskMenuV2 restaurant={restaurant} categories={categories} menuItems={menuItems} filteredItems={filteredItems}
+                    selectedCategory={selectedCategory} onSelectCategory={(c) => { setSelectedCategory(c); setSearchQuery(''); }} searchQuery={searchQuery} onSearch={setSearchQuery}
+                    cart={cart} cartCount={cartCount} cartTotal={cartTotal} orderTypeLabel={orderTypeLabel} onBack={onBack} onViewCart={onViewCart} onItemClick={setSelectedItem} />
+                {itemModal}
+            </>
         );
     }
 
@@ -225,17 +252,7 @@ export default function KioskMenu({
                 </div>
             )}
 
-            {selectedItem && (
-                <KioskItemModal
-                    item={selectedItem}
-                    kioskConfig={restaurant?.kiosk_config || {}}
-                    onClose={() => setSelectedItem(null)}
-                    onAdd={(item) => {
-                        onAddItem(item);
-                        setSelectedItem(null);
-                    }}
-                />
-            )}
+            {itemModal}
         </div>
     );
 }

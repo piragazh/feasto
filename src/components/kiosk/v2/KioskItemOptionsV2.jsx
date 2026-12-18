@@ -65,7 +65,7 @@ export default function KioskItemOptionsV2({ item, color, icon, customizations, 
                     <button type="button" onClick={onClose} className={`${POS_FOCUS} h-20 px-8 rounded-2xl border border-pos-line bg-pos-surface hover:bg-pos-ground text-xl font-bold`}>Cancel</button>
                     <button type="button" onClick={onAdd} aria-disabled={!!missing}
                         className={`${POS_FOCUS} flex-1 h-20 px-8 rounded-2xl text-2xl font-extrabold tabular-nums ${missing ? 'bg-pos-line text-pos-text' : 'bg-accent-700 hover:bg-accent-800 text-white'}`}>
-                        {missing ? `Choose ${missing}` : `${editing ? 'Update my order' : 'Add to my order'} · ${money(total)}`}
+                        {missing || `${editing ? 'Update my order' : 'Add to my order'} · ${money(total)}`}
                     </button>
                 </div>
             </section>

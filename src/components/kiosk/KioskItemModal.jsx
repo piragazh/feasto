@@ -2,7 +2,9 @@ import AllergenNotice from '@/components/shared/AllergenNotice';
 import React, { useState, useEffect, useMemo } from 'react';
 import { withUsableOptions } from '@/lib/option-groups';
 import { X, Plus, Minus, ShoppingCart } from 'lucide-react';
-import { priceSelection, optionPrice } from '@/lib/item-pricing';
+import { priceSelection, optionPrice, missingRequired, isOwnChoice } from '@/lib/item-pricing';
+import { usePosV2 } from '@/lib/PosDesignContext';
+import KioskItemOptionsV2 from './v2/KioskItemOptionsV2';
 import { useMoney } from '@/lib/MoneyContext';
 
 function MealSubCustomizations({ opt, selectedUpgrade, customizations, setCustomizations, setError }) {
@@ -96,7 +98,8 @@ function MealSubCustomizations({ opt, selectedUpgrade, customizations, setCustom
     );
 }
 
-export default function KioskItemModal({ item: itemProp, onClose, onAdd, initialCustomizations, initialItemQuantities, initialQuantity, kioskConfig }) {
+export default function KioskItemModal({ item: itemProp, onClose, onAdd, initialCustomizations, initialItemQuantities, initialQuantity, kioskConfig, tileColor = 'grey', tileIcon }) {
+    const v2 = usePosV2();
     // Option groups with nothing in them are not shown (src/lib/option-groups.js).
     const item = useMemo(() => withUsableOptions(itemProp), [itemProp]);
     const { money } = useMoney();
@@ -195,6 +198,49 @@ export default function KioskItemModal({ item: itemProp, onClose, onAdd, initial
         setItemQuantities(p => ({ ...p, [key]: add ? 1 : 0 }));
         setCustomizations(p => ({ ...p, [optName]: add ? [...current, choice] : current.filter(c => c !== choice) }));
     };
+
+    // ── New design: same choices, same price and the server's own check ──────
+    if (v2) {
+        const first = missingRequired(item, customizations)[0];
+        const missing = first ? (/^choose\b/i.test(first) ? first.replace(/\s*\(max.*\)$/i, '') : `Choose ${first}`) : null;
+        const pick = (group, opt) => {
+            setError('');
+            if (group.type === 'multiple') {
+                const on = (customizations[group.name] || []).includes(opt.label);
+                handleMultiple(group.name, opt.label, !on, group.max_quantity || 99);
+                return;
+            }
+            setCustomizations(p => {
+                const next = { ...p };
+                if (group.type === 'single' && !group.required && p[group.name] === opt.label) delete next[group.name];
+                else next[group.name] = opt.label;
+                // On its own: the meal's drink and side are no longer part of it (nor charged).
+                if (group.type === 'meal_upgrade' && isOwnChoice(opt)) {
+                    for (const key of Object.keys(next)) if (key.startsWith(`${group.name}_meal_`)) delete next[key];
+                }
+                return next;
+            });
+        };
+        const pickMeal = (group, sub, opt) => {
+            setError('');
+            const key = `${group.name}_meal_${sub.name}`;
+            if (sub.type !== 'multiple') { setCustomizations(p => ({ ...p, [key]: opt.label })); return; }
+            const list = Array.isArray(customizations[key]) ? customizations[key] : [];
+            if (list.includes(opt.label)) { setCustomizations(p => ({ ...p, [key]: list.filter(l => l !== opt.label) })); return; }
+            if (sub.max_quantity && list.length >= sub.max_quantity) { setError(`You can choose up to ${sub.max_quantity} for ${sub.name}`); return; }
+            setCustomizations(p => ({ ...p, [key]: [...list, opt.label] }));
+        };
+        const add = () => {
+            if (missing) { setError(missing); return; }
+            onAdd({ ...item, price: unitPrice(), quantity, customizations, itemQuantities });
+        };
+        return (
+            <KioskItemOptionsV2 item={item} color={tileColor} icon={tileIcon} customizations={customizations} quantity={quantity} onQuantity={setQuantity}
+                onPick={pick} onPickMeal={pickMeal} missing={missing} error={error} total={calculateTotal()}
+                editing={!!initialCustomizations && Object.keys(initialCustomizations).length > 0} showAllergens={kioskConfig?.show_allergens === true}
+                onClose={onClose} onAdd={add} />
+        );
+    }
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80" onClick={onClose}>
