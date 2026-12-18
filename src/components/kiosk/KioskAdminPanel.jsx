@@ -21,6 +21,8 @@ import { base44 } from '@/api/base44Client';
 import { X, BarChart3, ShoppingBag, Clock, DollarSign, Shield, AlertTriangle, Lock, LogOut, Link2, Unlink, CheckCircle2 } from 'lucide-react';
 import { bindDevice, unbindDevice, getBindingMeta } from '@/lib/kioskDeviceBinding';
 import { useMoney } from '@/lib/MoneyContext';
+import { writeKioskDesign } from '@/lib/kioskDesign';
+import { Sparkles } from 'lucide-react';
 
 // Module-level rate limit state — persists across re-renders, reset only on page reload
 // This prevents an attacker from unmounting/remounting to bypass attempt counting
@@ -36,7 +38,7 @@ const ADMIN_AUTO_TIMEOUT_MS = 3 * 60 * 1000; // 3 minutes inactivity → auto-lo
 // Default fallback PIN — no hint shown, should be changed in kiosk_config
 const FALLBACK_DEFAULT_PIN = '0000';
 
-export default function KioskAdminPanel({ restaurant, onClose, onRebind }) {
+export default function KioskAdminPanel({ restaurant, onClose, onRebind, design = '', onDesignChange }) {
     const { money } = useMoney();
     const [pin, setPin] = useState('');
     const [unlocked, setUnlocked] = useState(false);
@@ -322,6 +324,24 @@ export default function KioskAdminPanel({ restaurant, onClose, onRebind }) {
                             </div>
                         );
                     })}
+                </div>
+
+                {/* Screen design - this kiosk only, like the POS's per-till switch */}
+                <div className="bg-gray-900 border border-white/[0.06] rounded-2xl p-5">
+                    <div className="flex items-center gap-2 mb-1">
+                        <Sparkles className="h-5 w-5 text-orange-400" />
+                        <h2 className="text-white font-bold text-lg">Screen design</h2>
+                    </div>
+                    <p className="text-gray-400 text-sm mb-4">Changes this kiosk only. The menu, prices and payments stay exactly the same.</p>
+                    <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Screen design">
+                        {[['', 'Classic'], ['light', 'New design, light'], ['dark', 'New design, dark']].map(([value, label]) => (
+                            <button key={label} type="button" role="radio" aria-checked={design === value}
+                                onClick={() => onDesignChange?.(writeKioskDesign(value))}
+                                className={`h-14 rounded-xl text-sm font-bold border transition-colors ${design === value ? 'bg-orange-500 border-orange-500 text-white' : 'bg-gray-800 border-gray-700 text-gray-300 hover:border-gray-500'}`}>
+                                {label}
+                            </button>
+                        ))}
+                    </div>
                 </div>
 
                 {/* Device Binding */}
