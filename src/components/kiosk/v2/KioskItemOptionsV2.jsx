@@ -27,7 +27,7 @@ export default function KioskItemOptionsV2({ item, color, icon, customizations, 
     editing, showAllergens, onClose, onAdd }) {
     const { money } = useMoney();
     const groups = usableOptionGroups(item.customization_options);
-    const summary = Object.values(customizations).flatMap(labels).filter(Boolean).join(', ');
+    const summary = Object.values(customizations).flatMap(labels).map(l => String(l).trim()).filter(Boolean).join(', ');
 
     return (
         <div className="fixed inset-0 z-50 bg-black/50 p-6 flex" role="dialog" aria-modal="true" aria-label={`Choose options for ${item.name}`}>

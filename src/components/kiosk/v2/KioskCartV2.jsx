@@ -21,7 +21,7 @@ export default function KioskCartV2({ cart, cartTotal, orderTypeLabel, restauran
             <KioskTopBar onBack={onBack} backLabel="Back to the menu" title="Your order" subtitle={`${orderTypeLabel} · ${count} ${count === 1 ? 'item' : 'items'}`}>
                 {cart.length > 0 && (confirmClear
                     ? <div className="flex items-center gap-2"><KioskButton size="md" onClick={() => setConfirmClear(false)}>Keep</KioskButton><KioskButton size="md" className="bg-red-700 hover:bg-red-800 text-white border-0" onClick={() => { onClearCart(); setConfirmClear(false); }}>Remove all</KioskButton></div>
-                    : <KioskButton size="md" variant="soft" icon={Trash2} onClick={() => setConfirmClear(true)}>Start over</KioskButton>)}
+                    : <KioskButton size="md" icon={Trash2} onClick={() => setConfirmClear(true)}>Start over</KioskButton>)}
             </KioskTopBar>
 
             {cart.length === 0 ? (

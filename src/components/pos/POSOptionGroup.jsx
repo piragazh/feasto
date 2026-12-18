@@ -31,7 +31,7 @@ export default function POSOptionGroup({ group, chosen, onToggle, large = false 
                         <button key={opt.label} type="button" aria-pressed={on} onClick={() => onToggle(opt)}
                             className={`${POS_FOCUS} h-full px-3.5 py-2 rounded-xl flex items-center gap-2 text-left ${large ? 'px-5 text-xl' : 'text-base'} font-bold leading-tight transition-colors ${on ? 'pos-tile-chosen' : `bg-pos-ground text-pos-text hover:bg-pos-line ${full ? 'opacity-50' : ''}`}`}>
                             <span className="flex-1 min-w-0 break-words">{opt.label}
-                                {price !== 0 && <span className="block text-sm tabular-nums mt-0.5">{price > 0 ? '+' : '−'}{money(Math.abs(price))}</span>}
+                                {price !== 0 && <span className={`block ${large ? 'text-base' : 'text-sm'} tabular-nums mt-0.5`}>{price > 0 ? '+' : '−'}{money(Math.abs(price))}</span>}
                             </span>
                             {on && <Check className="h-5 w-5 flex-shrink-0" strokeWidth={3} aria-hidden="true" />}
                         </button>
