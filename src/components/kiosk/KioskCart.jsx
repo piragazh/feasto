@@ -4,6 +4,9 @@ import KioskItemModal from './KioskItemModal';
 import { useMoney } from '@/lib/MoneyContext';
 import { menuThumb } from '@/lib/menuImages';
 import { usableOptionGroups } from '@/lib/option-groups';
+import { usePosV2 } from '@/lib/PosDesignContext';
+import { itemColor } from '@/lib/posTileColors';
+import KioskCartV2 from './v2/KioskCartV2';
 
 export default function KioskCart({
     cart, cartTotal, orderType, restaurant,
@@ -13,6 +16,30 @@ export default function KioskCart({
     const { money } = useMoney();
     const [editingItem, setEditingItem] = useState(null);
     const orderTypeLabel = orderType === 'dine_in' ? 'Eat In' : 'Takeaway';
+    const v2 = usePosV2();
+    const editModal = editingItem && (
+        <KioskItemModal
+            item={editingItem}
+            kioskConfig={restaurant?.kiosk_config || {}}
+            initialCustomizations={editingItem.customizations}
+            initialItemQuantities={editingItem.itemQuantities}
+            initialQuantity={editingItem.quantity}
+            tileColor={itemColor(editingItem, { categoryColors: restaurant?.category_colors, categories: restaurant?.menu_categories })}
+            tileIcon={restaurant?.category_images?.[editingItem.category]}
+            onClose={() => setEditingItem(null)}
+            onAdd={(updated) => { onEditItem(editingItem.cartId, updated); setEditingItem(null); }}
+        />
+    );
+
+    if (v2) {
+        return (
+            <>
+                <KioskCartV2 cart={cart} cartTotal={cartTotal} orderTypeLabel={orderType === 'dine_in' ? 'Eat in' : 'Takeaway'} restaurant={restaurant}
+                    onUpdateQuantity={onUpdateQuantity} onRemoveItem={onRemoveItem} onBack={onBack} onCheckout={onCheckout} onClearCart={onClearCart} onEdit={setEditingItem} />
+                {editModal}
+            </>
+        );
+    }
 
     return (
         <div className="min-h-screen bg-gray-950 flex flex-col">
@@ -127,20 +154,7 @@ export default function KioskCart({
                 )}
             </div>
 
-            {editingItem && (
-                <KioskItemModal
-                    item={editingItem}
-                    kioskConfig={restaurant?.kiosk_config || {}}
-                    initialCustomizations={editingItem.customizations}
-                    initialItemQuantities={editingItem.itemQuantities}
-                    initialQuantity={editingItem.quantity}
-                    onClose={() => setEditingItem(null)}
-                    onAdd={(updated) => {
-                        onEditItem(editingItem.cartId, updated);
-                        setEditingItem(null);
-                    }}
-                />
-            )}
+            {editModal}
 
             {/* Footer */}
             {cart.length > 0 && (

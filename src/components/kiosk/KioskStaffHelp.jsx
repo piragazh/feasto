@@ -6,9 +6,22 @@
  */
 
 import React from 'react';
+import { usePosV2 } from '@/lib/PosDesignContext';
+import { KioskButton, KioskState } from './v2/KioskUI';
 import { UserRound, AlertTriangle, XCircle, Clock, WifiOff, Printer } from 'lucide-react';
 
 export function StaffHelpBanner({ message, icon: Icon = UserRound, color = 'yellow' }) {
+    const v2 = usePosV2();
+    if (v2) {
+        const tone = { yellow: 'warning', red: 'danger', blue: 'info' }[color] || 'warning';
+        return (
+            <div className={`pos-tone-${tone} flex items-center gap-4 rounded-2xl px-5 py-4 text-lg font-semibold`}>
+                <Icon className="h-7 w-7 flex-shrink-0" aria-hidden="true" />
+                <span className="flex-1">{message}</span>
+                <span className="font-extrabold whitespace-nowrap">Ask staff</span>
+            </div>
+        );
+    }
     const colorMap = {
         yellow: 'bg-yellow-500/10 border-yellow-500/30 text-yellow-300',
         red:    'bg-red-500/10    border-red-500/30    text-red-300',
@@ -45,6 +58,23 @@ export function StaffHelpScreen({
     onBack,
     showStaff = true,
 }) {
+    const v2 = usePosV2();
+    if (v2) {
+        // The classic colour props say how serious it is; the new design turns that into a tone.
+        const tone = /red/.test(iconColor) ? 'danger' : /yellow|amber/.test(iconColor) ? 'warning' : /blue/.test(iconColor) ? 'info' : 'neutral';
+        return (
+            <KioskState icon={Icon} tone={tone} title={title} text={subtitle}
+                actions={onBack && <KioskButton size="lg" onClick={onBack}>Go back</KioskButton>}>
+                {detail && <p className="mt-3 text-lg text-pos-muted max-w-lg">{detail}</p>}
+                {showStaff && (
+                    <div className="mt-8 max-w-lg w-full rounded-2xl bg-pos-surface border border-pos-line px-6 py-5 flex items-center gap-4 text-left">
+                        <span className="w-14 h-14 rounded-2xl pos-tone-accent flex items-center justify-center flex-shrink-0"><UserRound className="h-7 w-7" aria-hidden="true" /></span>
+                        <span><span className="block text-xl font-extrabold">Need help?</span><span className="block text-lg text-pos-muted">Ask a member of staff. We're happy to take your order.</span></span>
+                    </div>
+                )}
+            </KioskState>
+        );
+    }
     return (
         <div className="min-h-screen bg-gray-950 flex flex-col items-center justify-center px-8 text-center">
             <div className={`w-28 h-28 rounded-3xl ${iconBg} border flex items-center justify-center mb-8`}>

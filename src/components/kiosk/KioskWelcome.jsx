@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { UtensilsCrossed, ShoppingBag } from 'lucide-react';
 import { StaffHelpScreen } from './KioskStaffHelp';
+import { usePosV2 } from '@/lib/PosDesignContext';
+import KioskWelcomeV2 from './v2/KioskWelcomeV2';
 
 function LiveClock() {
     const [time, setTime] = useState(new Date());
@@ -17,6 +19,7 @@ function LiveClock() {
 }
 
 export default function KioskWelcome({ restaurant, onStart, onLogoTap }) {
+    const v2 = usePosV2();
     // Block ordering if restaurant is closed or has disabled ordering
     const kioskConfig = restaurant?.kiosk_config || {};
     const orderingDisabled = kioskConfig.ordering_disabled === true;
@@ -40,6 +43,8 @@ export default function KioskWelcome({ restaurant, onStart, onLogoTap }) {
             />
         );
     }
+
+    if (v2) return <KioskWelcomeV2 restaurant={restaurant} onStart={onStart} onLogoTap={onLogoTap} />;
 
     return (
         <div className="min-h-screen bg-gradient-to-b from-gray-950 via-gray-900 to-gray-950 flex flex-col">
