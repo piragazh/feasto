@@ -19,6 +19,7 @@ import { staffErrorMessage } from '@/lib/function-errors';
 import { warmPosBackend, notePosBackendUsed } from '@/lib/posWarmup';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { PosButton, PosSectionLabel, PosTotalRow } from './POSUIKit';
+import { itemColor } from '@/lib/posTileColors';
 import {
     AlertDialog, AlertDialogAction, AlertDialogCancel,
     AlertDialogContent, AlertDialogDescription,
@@ -855,7 +856,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                         const mods = customizationLine(item.customizations);
                         return (
                             <li key={item.id || `${item.menu_item_id || item.name}-${idx}`} className="flex items-start gap-3 py-3">
-                                <span className="min-w-[40px] h-10 px-2 rounded-xl bg-pos-ground text-pos-text text-base font-extrabold tabular-nums flex items-center justify-center flex-shrink-0">
+                                <span className={`pos-tint-${itemColor(item, { categoryColors: restaurant?.category_colors, categories: restaurant?.menu_categories })} pos-tile-tint min-w-[40px] h-10 px-2 rounded-xl text-pos-text text-base font-extrabold tabular-nums flex items-center justify-center flex-shrink-0`}>
                                     {item.quantity}
                                 </span>
                                 <div className="flex-1 min-w-0 pt-1.5">
