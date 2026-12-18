@@ -713,7 +713,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                 )}
                                 {hasOrders ? (
                                     <>
-                                        <p className={`${v2 ? 'pos-tone-text-accent text-sm font-bold' : 'text-accent-300 text-[11px]'} mt-0.5`}>{orders.length} order{orders.length !== 1 ? 's' : ''}</p>
+                                        <p className={`${v2 ? 'pos-tile-ink text-sm font-bold' : 'text-accent-300 text-[11px]'} mt-0.5`}>{orders.length} order{orders.length !== 1 ? 's' : ''}</p>
                                         <p className={`${t.text} font-bold text-sm`}>{money(total)}</p>
                                         {hasReadyFood(table.id) && <p className="text-[11px] font-bold pos-tone-text-success text-green-500">Food ready</p>}
                                     </>
