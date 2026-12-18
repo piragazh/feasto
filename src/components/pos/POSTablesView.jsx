@@ -221,7 +221,12 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     const getTableTotal = (tableId) => tableAmountDue(getTableOrders(tableId));
     const hasReadyFood = (tableId) => getTableOrders(tableId).some(o => o.status === 'ready_for_collection');
 
-    const statusColor = (status) => ({
+    // New design: a table takes its status colour the way a menu tile takes its
+    // category's (pos-tint-*). Free green, in use orange, booked blue, to clean amber.
+    const TABLE_TINT = { available: 'green', occupied: 'orange', reserved: 'blue', needs_cleaning: 'amber' };
+    const tableTint = (status, hasOrders) => `pos-tint-${hasOrders ? 'orange' : TABLE_TINT[status] || 'grey'} pos-tile-tint border-transparent`;
+
+    const statusColor = (status) => v2 ? tableTint(status, status === 'occupied') : ({
         available: t.tableIdle,
         occupied: 'bg-accent-500/20 border-accent-500',
         reserved: 'bg-blue-500/20 border-blue-500',
@@ -236,6 +241,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     }[status] || 'bg-gray-500');
 
     const floorPlanStatusColor = (status, hasOrders) => {
+        if (v2) return tableTint(status, hasOrders);
         if (hasOrders) return 'border-accent-500 bg-accent-500/25';
         return {
             available: 'border-green-500 bg-green-500/15',
@@ -681,8 +687,8 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                 {...dragBind(table, { w, h: TABLE_H })}
                                 onClick={() => { if (editLayout) return; openTable(table, hasOrders); }}
                             >
-                                {/* Status dot */}
-                                <div className={`absolute top-2 right-2 w-2.5 h-2.5 rounded-full ${statusBadgeColor(table.status)}`} />
+                                {/* Status dot (the new design's tint already says it) */}
+                                {!v2 && <div className={`absolute top-2 right-2 w-2.5 h-2.5 rounded-full ${statusBadgeColor(table.status)}`} />}
 
                                 {/* Actions button */}
                                 {/* 24px was far below the touch floor and sat inside the
@@ -694,7 +700,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                     variant="ghost"
                                     aria-label={`Actions for ${table.table_number}`}
                                     onClick={(e) => { e.stopPropagation(); setSelectedTableForActions(table); setTableActionsOpen(true); }}
-                                    className={`absolute -top-2 -left-2 h-11 w-11 p-0 rounded-full z-10 ${t.tileAction}`}
+                                    className={`absolute ${v2 ? '-bottom-4 -right-4' : '-top-2 -left-2'} h-11 w-11 p-0 rounded-full z-10 ${t.tileAction}`}
                                 >
                                     <Settings className="h-4 w-4" />
                                 </Button>
@@ -712,7 +718,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                         {hasReadyFood(table.id) && <p className="text-[11px] font-bold pos-tone-text-success text-green-500">Food ready</p>}
                                     </>
                                 ) : (
-                                    <p className={`${t.textSub} text-[11px] capitalize mt-0.5`}>{table.status?.replace('_', ' ')}</p>
+                                    <p className={`${v2 ? 'pos-tile-ink text-xs font-bold' : `${t.textSub} text-[11px]`} capitalize mt-0.5`}>{table.status?.replace('_', ' ')}</p>
                                 )}
                                 <SeatedLine table={table} />
                             </div>
@@ -740,18 +746,18 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                             return (
                                 <div
                                     key={table.id}
-                                    className={`aspect-square ${v2 ? 'rounded-2xl p-3 shadow-sm' : 'rounded-xl p-2'} flex flex-col relative border-2 transition-all cursor-pointer hover:opacity-90 ${statusColor(table.status)}`}
+                                    className={`aspect-square ${v2 ? 'rounded-2xl p-3' : 'rounded-xl p-2'} flex flex-col relative border-2 transition-all cursor-pointer hover:opacity-90 ${statusColor(table.status)}`}
                                     onClick={() => openTable(table, hasOrders)}
                                 >
-                                    <div className={`absolute top-2 right-2 w-2.5 h-2.5 rounded-full ${statusBadgeColor(table.status)}`} />
+                                    {!v2 && <div className={`absolute top-2 right-2 w-2.5 h-2.5 rounded-full ${statusBadgeColor(table.status)}`} />}
                                     <Button
                                         size="sm"
                                         variant="ghost"
                                         onClick={(e) => { e.stopPropagation(); setSelectedTableForActions(table); setTableActionsOpen(true); }}
                                         aria-label={`Actions for ${table.table_number}`}
-                                        className={`absolute -top-2 -left-2 h-11 w-11 p-0 rounded-full z-10 ${t.tileAction}`}
+                                        className={`absolute ${v2 ? 'top-2 right-2 rounded-xl' : '-top-2 -left-2 rounded-full'} h-11 w-11 p-0 z-10 ${t.tileAction}`}
                                     >
-                                        <Settings className="h-3 w-3" />
+                                        <Settings className={v2 ? 'h-5 w-5' : 'h-3 w-3'} />
                                     </Button>
                                     <div className="flex-1 flex flex-col items-center justify-center">
                                         <p className={`${t.text} ${v2 ? 'text-2xl font-extrabold' : 'font-bold text-sm'} text-center leading-tight`}>{table.table_number}</p>
@@ -762,12 +768,12 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                         )}
                                         {hasOrders ? (
                                             <>
-                                                <p className="text-accent-400 text-[11px]">{orders.length} order{orders.length !== 1 ? 's' : ''}</p>
-                                                <p className={`${t.text} font-bold text-sm`}>{money(total)}</p>
+                                                <p className={v2 ? 'pos-tile-ink text-base font-bold' : 'text-accent-400 text-[11px]'}>{orders.length} order{orders.length !== 1 ? 's' : ''}</p>
+                                                <p className={`${t.text} font-bold ${v2 ? 'text-2xl tabular-nums' : 'text-sm'}`}>{money(total)}</p>
                                                 {hasReadyFood(table.id) && <p className="text-[11px] font-bold pos-tone-text-success text-green-500">Food ready</p>}
                                             </>
                                         ) : (
-                                            <p className={`${t.textSub} text-[11px] capitalize`}>{table.status?.replace('_', ' ')}</p>
+                                            <p className={`${v2 ? 'pos-tile-ink text-base font-bold' : `${t.textSub} text-[11px]`} capitalize`}>{table.status?.replace('_', ' ')}</p>
                                         )}
                                         <SeatedLine table={table} />
                                     </div>
