@@ -25,6 +25,8 @@ import {
     XCircle, AlertTriangle, Clock, RotateCcw, ShieldCheck, UserRound, Printer
 } from 'lucide-react';
 import { StaffHelpBanner } from './KioskStaffHelp';
+import { usePosV2 } from '@/lib/PosDesignContext';
+import { KioskButton, KioskFigure, KioskState, KioskTopBar } from './v2/KioskUI';
 import { toast } from 'sonner';
 import { printWithCentralizedConfig } from '@/lib/printUtils';
 import { getKioskPaymentOptions } from '@/lib/kioskTerminalReadiness';
@@ -71,6 +73,7 @@ export default function KioskPayment({
     selectedTable, onBack, onOrderPlaced
 }) {
     const { money } = useMoney();
+    const v2 = usePosV2();
     // Default to card if available, otherwise counter
     const kioskConfigForDefault = restaurant?.kiosk_config || {};
     const terminalConfigForDefault = kioskConfigForDefault.card_terminal || null;
@@ -368,6 +371,85 @@ export default function KioskPayment({
             initiateCardPayment();
         }
     };
+
+    // ── New design: the same states, drawn with the kiosk's new look ─────────
+    // Every button calls the same handler as the classic screen below.
+    if (v2) {
+        const retry = () => { setPaymentState('idle'); setErrorMessage(''); };
+        const backBtn = <KioskButton size="lg" className="flex-1" onClick={handleCancel}>Back</KioskButton>;
+        const againBtn = (label = 'Try again') => <KioskButton variant="primary" size="lg" className="flex-1" icon={RotateCcw} disabled={retryLocked} onClick={retry}>{label}</KioskButton>;
+        const amount = <KioskFigure className="mt-10" label="Amount to pay" value={money(cartTotal)} />;
+
+        if (paymentState === 'interrupted') return (
+            <KioskState icon={AlertTriangle} tone="warning" title="Payment interrupted" text="The screen restarted while a payment was being taken."
+                note={<>Check the card terminal first. If the payment went through, do not pay again: speak to a member of staff{interruptedPayment?.transactionRef ? <> and quote <span className="font-mono">{interruptedPayment.transactionRef}</span></> : ''}.</>}
+                actions={<><KioskButton size="lg" className="flex-1" onClick={onBack}>Back to my order</KioskButton>
+                    <KioskButton variant="primary" size="lg" className="flex-1" icon={RotateCcw} onClick={() => { retry(); setInterruptedPayment(null); }}>Try again</KioskButton></>} />
+        );
+        if (paymentState === 'initiating_payment' || paymentState === 'awaiting_card') return (
+            <KioskState icon={CreditCard} tone="info" title={paymentState === 'initiating_payment' ? 'Connecting to the card reader' : 'Tap, insert or swipe your card'}
+                text={paymentState === 'initiating_payment' ? 'One moment, please.' : 'Follow the steps on the card reader.'}
+                footer={<span className="inline-flex items-center gap-2"><Loader2 className="h-5 w-5 animate-spin" />Waiting for the card reader</span>}
+                actions={<KioskButton size="lg" onClick={handleCancel}>Cancel</KioskButton>}>{amount}</KioskState>
+        );
+        if (paymentState === 'processing') return <KioskState busy title="Confirming your order" text="Please wait. There is no need to tap again." />;
+        if (paymentState === 'declined') return (
+            <KioskState icon={XCircle} tone="danger" title="Your card was declined" text={errorMessage} footer="No money has been taken." actions={<>{backBtn}{againBtn()}</>} />
+        );
+        if (paymentState === 'timeout') return (
+            <KioskState icon={Clock} tone="warning" title="The card reader isn't answering" text="Check the card reader before you try again."
+                note="If the card reader shows the payment went through, do not pay again: speak to a member of staff." actions={<>{backBtn}{againBtn()}</>} />
+        );
+        if (paymentState === 'failed') return (
+            <KioskState icon={AlertTriangle} tone="danger" title="Something went wrong" text={errorMessage}
+                actions={<>{backBtn}{!errorMessage.includes('authorized') && againBtn()}</>} />
+        );
+
+        const methods = [
+            ...(allowCard ? [{ id: 'card', label: 'Pay by card', hint: 'Tap, insert or swipe here', icon: CreditCard, color: 'blue' }] : []),
+            ...(allowCounter ? [{ id: 'cash', label: 'Pay at the counter', hint: 'Take your number to the counter', icon: Banknote, color: 'green' }] : []),
+        ];
+        if (methods.length === 0) return (
+            <KioskState icon={UserRound} tone="accent" title="Ordering is paused right now" text="Please ask a member of staff for help."
+                actions={<KioskButton size="lg" onClick={onBack}>Go back</KioskButton>} />
+        );
+        const items = cart.reduce((sum, i) => sum + i.quantity, 0);
+        return (
+            <div className="h-screen bg-pos-ground text-pos-text flex flex-col overflow-hidden">
+                <KioskTopBar onBack={onBack} backLabel="Back to my order" title="How would you like to pay?" subtitle={`${orderType === 'dine_in' ? 'Eat in' : 'Takeaway'} · ${items} ${items === 1 ? 'item' : 'items'}`} />
+                <main className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center px-8 pb-8">
+                    <div className="w-full max-w-3xl flex flex-col gap-6">
+                        <KioskFigure label="Total to pay" value={money(cartTotal)} size="text-7xl" className="text-center" />
+                        {((cardUnavailable && allowCounter) || printerWarning) && (
+                            <div className="space-y-3">
+                                {cardUnavailable && allowCounter && <StaffHelpBanner icon={Banknote} color="yellow" message="Card payment isn't available right now. Please pay at the counter." />}
+                                {printerWarning && <StaffHelpBanner icon={Printer} color="yellow" message="No receipt can be printed. Your order will still go through." />}
+                            </div>
+                        )}
+                        <div className={`grid gap-5 ${methods.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`} role="radiogroup" aria-label="Payment method">
+                            {methods.map(({ id, label, hint, icon: Icon, color }) => {
+                                const on = paymentMethod === id;
+                                return (
+                                    <button key={id} type="button" role="radio" aria-checked={on} onClick={() => setPaymentMethod(id)}
+                                        className={`pos-tint-${color} pos-tile-tint rounded-[28px] min-h-[220px] p-7 flex flex-col items-center justify-center gap-4 text-center transition-transform active:scale-[0.98] ${on ? 'pos-tile-selected' : ''}`}>
+                                        <span className={`w-24 h-24 rounded-[24px] flex items-center justify-center ${on ? 'pos-tile-chosen' : 'bg-pos-surface pos-tile-ink'}`} aria-hidden="true"><Icon className="h-12 w-12" /></span>
+                                        <span><span className="block text-3xl font-extrabold">{label}</span><span className="block mt-1 text-lg font-semibold pos-tile-ink">{hint}</span></span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        {errorMessage && <p role="alert" className="rounded-2xl pos-tone-danger px-5 py-4 text-lg font-bold">{errorMessage}</p>}
+                        <KioskButton variant="primary" size="hero" block onClick={handleProceed}>
+                            {paymentMethod === 'card' ? `Pay ${money(cartTotal)} by card` : 'Place my order and pay at the counter'}
+                        </KioskButton>
+                        <p className="text-center text-base font-medium text-pos-muted">
+                            {paymentMethod === 'card' ? 'Your order is placed once your card is approved. ' : ''}Need help? Ask a member of staff.
+                        </p>
+                    </div>
+                </main>
+            </div>
+        );
+    }
 
     // ── Terminal payment screens ──────────────────────────────────────────────
 
