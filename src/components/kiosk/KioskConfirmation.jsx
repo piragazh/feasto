@@ -70,11 +70,11 @@ export default function KioskConfirmation({ order, orderType, restaurant, onDone
                     )}
                 </div>
                 {payAtCounter && (
-                    <ol className="mt-4 w-full max-w-xl space-y-2 text-left">
+                    <ol className="mt-4 w-full max-w-3xl grid grid-cols-3 gap-3 text-left">
                         {steps.map((step, i) => (
-                            <li key={step} className="flex items-center gap-4 rounded-2xl bg-pos-surface border border-pos-line px-5 py-3">
+                            <li key={step} className="flex flex-col gap-3 rounded-2xl bg-pos-surface border border-pos-line p-4">
                                 <span className="w-11 h-11 rounded-full bg-accent-700 text-white text-xl font-extrabold flex items-center justify-center flex-shrink-0">{i + 1}</span>
-                                <span className="text-xl font-bold">{step}</span>
+                                <span className="text-lg font-bold leading-snug">{step}</span>
                             </li>
                         ))}
                     </ol>
