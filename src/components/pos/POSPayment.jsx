@@ -18,7 +18,7 @@ import { playSuccess, playError, playAlert } from '@/lib/posSound';
 import { staffErrorMessage } from '@/lib/function-errors';
 import { warmPosBackend, notePosBackendUsed } from '@/lib/posWarmup';
 import { usePosV2 } from '@/lib/PosDesignContext';
-import { PosButton, PosSegmented, PosSectionLabel, PosTotalRow } from './POSUIKit';
+import { PosButton, PosSectionLabel, PosTotalRow } from './POSUIKit';
 import {
     AlertDialog, AlertDialogAction, AlertDialogCancel,
     AlertDialogContent, AlertDialogDescription,
@@ -999,17 +999,20 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                             </div>
                         )}
 
-                        <PosSegmented
-                            className="mt-5 w-full"
-                            size="xl"
-                            ariaLabel="Payment method"
-                            value={tenderType}
-                            onChange={setTenderType}
-                            options={[
-                                { value: 'cash', label: 'Cash', icon: Banknote, grow: true },
-                                { value: 'card', label: 'Card', icon: CreditCard, grow: true },
-                            ]}
-                        />
+                        {/* Cash and card as two coloured tiles, like the menu: cash is
+                            always green, card always blue, on every screen of the till. */}
+                        <div role="radiogroup" aria-label="Payment method" className="mt-5 grid grid-cols-2 gap-3">
+                            {[{ value: 'cash', label: 'Cash', icon: Banknote, color: 'green' }, { value: 'card', label: 'Card', icon: CreditCard, color: 'blue' }].map(({ value, label, icon: Icon, color }) => {
+                                const on = tenderType === value;
+                                return (
+                                    <button key={value} type="button" role="radio" aria-checked={on} onClick={() => setTenderType(value)}
+                                        className={`pos-tint-${color} pos-tile-tint ${on ? 'pos-tile-selected' : ''} h-20 rounded-2xl px-4 flex items-center gap-3 text-left text-pos-text transition-transform active:scale-[0.98]`}>
+                                        <span className={`w-12 h-12 rounded-xl flex items-center justify-center ${on ? 'pos-tile-chosen' : 'bg-pos-surface pos-tile-ink'}`} aria-hidden="true"><Icon className="h-6 w-6" /></span>
+                                        <span className="text-2xl font-extrabold">{label}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
 
                         {tenderType === 'cash' && (
                             <>
@@ -1017,7 +1020,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                                 <div className="grid grid-cols-4 gap-3">
                                     {quickCash.map(amt => (
                                         <button key={amt} type="button" disabled={blockedForPhoneDetails} onClick={() => handleQuickCash(amt)}
-                                            className="h-20 rounded-2xl bg-pos-ground hover:bg-pos-line border border-pos-line text-3xl font-extrabold tabular-nums tracking-tight text-pos-text transition-colors active:scale-[0.98] disabled:opacity-40">
+                                            className="pos-tint-green pos-tile-tint h-20 rounded-2xl text-3xl font-extrabold tabular-nums tracking-tight text-pos-text transition-transform active:scale-[0.98] disabled:opacity-40">
                                             {prefix}{amt}
                                         </button>
                                     ))}
@@ -1035,12 +1038,12 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
 
                         {tenderType === 'card' && (
                             <>
-                                <div className="mt-5 flex-1 min-h-[160px] flex flex-col items-center justify-center text-center rounded-2xl bg-pos-ground border-2 border-dashed border-pos-line p-6">
-                                    <CreditCard className="h-12 w-12 text-pos-muted" aria-hidden="true" />
+                                <div className="pos-tint-blue pos-tile-tint mt-5 flex-1 min-h-[160px] flex flex-col items-center justify-center text-center rounded-2xl p-6">
+                                    <span className="w-16 h-16 rounded-2xl pos-tile-chosen flex items-center justify-center" aria-hidden="true"><CreditCard className="h-8 w-8" /></span>
                                     <p className="mt-3 text-lg font-extrabold text-pos-text">
                                         {hasConfiguredTerminal ? `Sends to ${cardTerminal.reader_label || cardTerminal.reader_id}` : 'Take the card on the card machine'}
                                     </p>
-                                    <p className="mt-1 text-sm font-medium text-pos-muted max-w-sm">
+                                    <p className="mt-1 text-sm font-semibold pos-tile-ink max-w-sm">
                                         {hasConfiguredTerminal ? 'The customer taps or inserts their card on the reader.' : 'Then confirm here to record the payment.'}
                                     </p>
                                 </div>
