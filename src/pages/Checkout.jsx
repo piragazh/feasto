@@ -1838,7 +1838,7 @@ export default function Checkout() {
                                             Placing Order...
                                         </>
                                     ) : (
-                                        `Place Order • ${money(total)}`
+                                        (tiles ? `Place order ${money(total)}` : `Place Order • ${money(total)}`)
                                     )}
                                 </Button>
                             ) : null}
