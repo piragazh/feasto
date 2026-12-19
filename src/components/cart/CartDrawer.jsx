@@ -8,8 +8,11 @@ import { motion, AnimatePresence } from 'framer-motion';
 import CartPromotions from './CartPromotions';
 import CartQuickAddContainer from './CartQuickAddContainer';
 import { useMoney } from '@/lib/MoneyContext';
+import { POS_FOCUS } from '@/lib/posDesign';
+import { OrderTypeSwitch } from '@/components/order/v2/OrderTiles';
+import { LineStepper, lineChoices, lineKey } from '@/components/order/v2/OrderBasket';
 
-export default function CartDrawer({ open, onOpenChange, cart, updateQuantity, removeFromCart, clearCart, restaurantName, restaurantId, orderType = 'delivery', onOrderTypeChange, onProceedToCheckout, collectionEnabled = false, restaurant = null, onPromotionApply = null, onAddItem = null }) {
+export default function CartDrawer({ open, onOpenChange, cart, updateQuantity, removeFromCart, clearCart, restaurantName, restaurantId, orderType = 'delivery', onOrderTypeChange, onProceedToCheckout, collectionEnabled = false, restaurant = null, onPromotionApply = null, onAddItem = null, design, colorOf, vars }) {
     const { money } = useMoney();
 
     const [optimisticCart, setOptimisticCart] = React.useState(cart);
@@ -67,6 +70,107 @@ export default function CartDrawer({ open, onOpenChange, cart, updateQuantity, r
             clearCart();
         }
     };
+
+    if (design === 'tiles') {
+        const ctaOff = subtotal < minimumOrder;
+        return (
+            <Sheet open={open} onOpenChange={onOpenChange}>
+                <SheetContent data-pos-v2="light" style={vars} className="order-v2 w-full sm:max-w-lg flex flex-col p-0 gap-0 bg-pos-ground text-pos-text border-pos-line">
+                    <SheetHeader className="px-4 py-3 bg-pos-surface border-b border-pos-line text-left space-y-0">
+                        <div className="flex items-center gap-3 pr-10">
+                            <button type="button" onClick={() => onOpenChange(false)} aria-label="Back to the menu"
+                                className={`${POS_FOCUS} w-11 h-11 rounded-[14px] bg-pos-ground flex items-center justify-center flex-shrink-0`}>
+                                <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+                            </button>
+                            <div className="min-w-0 flex-1">
+                                <SheetTitle className="text-[21px] font-extrabold leading-tight text-pos-text">Your basket</SheetTitle>
+                                {restaurantName && <p className="text-[13px] font-semibold text-pos-muted truncate">{restaurantName}</p>}
+                            </div>
+                            {cart.length > 0 && (
+                                <button type="button" onClick={handleClearCart} className={`${POS_FOCUS} h-11 px-3 rounded-xl text-sm font-bold text-pos-muted hover:text-pos-text`}>Empty</button>
+                            )}
+                        </div>
+                    </SheetHeader>
+
+                    <div className="flex-1 overflow-y-auto px-4 py-3.5 flex flex-col gap-3.5">
+                        {cart.length > 0 && onOrderTypeChange && collectionEnabled && (
+                            <OrderTypeSwitch value={orderType} onChange={onOrderTypeChange} collectionEnabled />
+                        )}
+                        {cart.length === 0 ? (
+                            <div className="flex-1 flex flex-col items-center justify-center text-center gap-2 py-16">
+                                <ShoppingBag className="h-10 w-10 text-pos-muted" aria-hidden="true" />
+                                <h3 className="text-lg font-extrabold">Your basket is empty</h3>
+                                <p className="text-sm text-pos-muted">Go back to the menu and tap a tile to add it.</p>
+                            </div>
+                        ) : (
+                            <ul className="flex flex-col gap-2">
+                                {optimisticCart.map((line, i) => {
+                                    const choices = lineChoices(line);
+                                    const color = colorOf ? colorOf(line) : 'grey';
+                                    return (
+                                        <li key={`${line.menu_item_id}-${i}`} className="flex gap-3 p-3 rounded-[18px] bg-pos-surface border border-pos-line">
+                                            {line.image_url
+                                                ? <img src={line.image_url} alt="" loading="lazy" className={`pos-tint-${color} pos-tile-tint w-16 h-16 rounded-xl object-cover flex-shrink-0`} />
+                                                : <span aria-hidden="true" className={`pos-tint-${color} pos-tile-tint w-16 h-16 rounded-xl flex-shrink-0`} />}
+                                            <div className="flex-1 min-w-0">
+                                                <div className="flex justify-between gap-2">
+                                                    <p className="text-base font-extrabold leading-snug">{line.name}</p>
+                                                    <span className="text-base font-extrabold tabular-nums">{money(line.price * line.quantity)}</span>
+                                                </div>
+                                                {choices && <p className="mt-0.5 text-[13px] leading-snug text-pos-muted">{choices}</p>}
+                                                <div className="mt-2">
+                                                    <LineStepper line={line} onChange={(q) => handleQuantityChange(line.menu_item_id, q, lineKey(line))} />
+                                                </div>
+                                            </div>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        )}
+                        {cart.length > 0 && restaurantId && (
+                            <div className="rounded-[18px] bg-pos-surface border border-pos-line overflow-hidden">
+                                <CartPromotions restaurantId={restaurantId} subtotal={subtotal} onPromotionApply={onPromotionApply} />
+                            </div>
+                        )}
+                        <CartQuickAddContainer restaurantId={restaurantId} onAddToCart={onAddItem} onClose={() => onOpenChange(false)} />
+                    </div>
+
+                    {cart.length > 0 && (
+                        <div className="flex-shrink-0 border-t border-pos-line bg-pos-surface px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+16px)]">
+                            <div className="flex flex-col gap-1.5 mb-3 text-[15px]">
+                                <div className="flex justify-between font-semibold text-pos-muted"><span>Subtotal</span><span className="text-pos-text tabular-nums">{money(subtotal)}</span></div>
+                                {orderType === 'delivery' && (
+                                    <div className="flex justify-between font-semibold text-pos-muted">
+                                        <span>Delivery{activeTierLabel ? ` (${activeTierLabel})` : ''}</span>
+                                        <span className="text-pos-text tabular-nums">{deliveryFee === 0 ? 'Free' : money(deliveryFee)}</span>
+                                    </div>
+                                )}
+                                {orderType === 'collection' && (
+                                    <div className="flex justify-between font-semibold text-pos-muted"><span>Collection</span><span className="text-pos-text">Free</span></div>
+                                )}
+                                {orderType === 'delivery' && tiered?.enabled && subtotal < tiered.lower_minimum && (
+                                    <p className="pos-tint-amber pos-tile-tint pos-tile-ink rounded-[14px] px-3 py-2 text-sm font-bold">
+                                        Add {money(tiered.lower_minimum - subtotal)} more to check out ({money(tiered.lower_minimum_fee ?? 0)} delivery)
+                                    </p>
+                                )}
+                                {orderType === 'delivery' && tiered?.enabled && subtotal >= tiered.lower_minimum && subtotal < (restaurant?.minimum_order || Infinity) && (
+                                    <p className="pos-tint-green pos-tile-tint pos-tile-ink rounded-[14px] px-3 py-2 text-sm font-bold">
+                                        Add {money((restaurant?.minimum_order || 0) - subtotal)} more for free delivery
+                                    </p>
+                                )}
+                                <div className="flex justify-between text-[17px] font-extrabold pt-1"><span>Total</span><span className="tabular-nums">{money(total)}</span></div>
+                            </div>
+                            <button type="button" disabled={ctaOff} onClick={() => onProceedToCheckout && onProceedToCheckout()}
+                                style={ctaOff ? undefined : { background: 'var(--order-accent, #C2410C)', color: 'var(--order-on-accent, #fff)' }}
+                                className={`${POS_FOCUS} w-full h-[60px] rounded-[18px] text-[17px] font-extrabold disabled:bg-pos-kbd disabled:text-pos-text disabled:cursor-not-allowed`}>
+                                {ctaOff ? `Add ${money(minimumOrder - subtotal)} more to check out` : orderType === 'collection' ? 'Check out for collection' : 'Go to checkout'}
+                            </button>
+                        </div>
+                    )}
+                </SheetContent>
+            </Sheet>
+        );
+    }
 
     return (
         <Sheet open={open} onOpenChange={onOpenChange}>
