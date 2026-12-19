@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Star, AlertCircle, CheckCircle, XCircle, Flag, Utensils, Clock, User } from 'lucide-react';
 import { toast } from 'sonner';
 import moment from 'moment';
+import { moderateReview, recomputeRatings } from '@/lib/reviews';
 
 export default function ReviewModeration() {
     const [filter, setFilter] = useState('all');
@@ -21,31 +22,32 @@ export default function ReviewModeration() {
 
     const { data: allReviews = [] } = useQuery({
         queryKey: ['all-reviews'],
-        queryFn: () => base44.entities.Review.list(),
+        queryFn: () => base44.entities.Review.list('-created_date', 1000),
     });
 
+    // Through the reviews function, so the restaurant's star rating is recalculated.
     const moderateMutation = useMutation({
-        mutationFn: async ({ reviewId, status, reason }) => {
-            const user = await base44.auth.me();
-            return base44.entities.Review.update(reviewId, {
-                moderation_status: status,
-                rejection_reason: reason || null,
-                flagged_reason: status === 'flagged' ? reason : null,
-                moderated_by: user.email,
-                moderated_date: new Date().toISOString()
-            });
-        },
-        onSuccess: () => {
-            queryClient.invalidateQueries(['all-reviews']);
-            toast.success('Review moderated successfully');
+        mutationFn: ({ reviewId, status, reason }) => moderateReview(reviewId, status, reason),
+        onSuccess: (data) => {
+            queryClient.invalidateQueries({ queryKey: ['all-reviews'] });
+            const r = data?.rating;
+            toast.success(r ? `Review updated. Rating now ${r.rating ?? 'none'} from ${r.review_count} reviews.` : 'Review updated');
             setModeratingReview(null);
             setRejectionReason('');
         },
+        onError: (e) => toast.error(e.message),
+    });
+
+    const recomputeMutation = useMutation({
+        mutationFn: () => recomputeRatings(),
+        onSuccess: (data) => toast.success(`Ratings recalculated for ${data?.results?.length || 0} restaurants`),
+        onError: (e) => toast.error(e.message),
     });
 
     const filteredReviews = allReviews
         .filter(r => {
             if (filter === 'all') return true;
+            if (filter === 'reported') return r.moderation_status === 'approved' && !!r.flagged_reason;
             return r.moderation_status === filter;
         })
         .filter(r => {
@@ -61,7 +63,8 @@ export default function ReviewModeration() {
         pending: allReviews.filter(r => r.moderation_status === 'pending').length,
         approved: allReviews.filter(r => r.moderation_status === 'approved').length,
         rejected: allReviews.filter(r => r.moderation_status === 'rejected').length,
-        flagged: allReviews.filter(r => r.moderation_status === 'flagged').length
+        flagged: allReviews.filter(r => r.moderation_status === 'flagged').length,
+        reported: allReviews.filter(r => r.moderation_status === 'approved' && !!r.flagged_reason).length
     };
 
     const handleModerate = (review, status) => {
@@ -107,7 +110,15 @@ export default function ReviewModeration() {
         <div className="space-y-6">
             <Card>
                 <CardHeader>
-                    <CardTitle>Review Moderation</CardTitle>
+                    <div className="flex items-center justify-between gap-3">
+                        <CardTitle>Review Moderation</CardTitle>
+                        <Button size="sm" variant="outline" disabled={recomputeMutation.isPending} onClick={() => recomputeMutation.mutate()}>
+                            {recomputeMutation.isPending ? 'Recalculating...' : 'Recalculate all ratings'}
+                        </Button>
+                    </div>
+                    <p className="text-xs text-gray-500">
+                        Reject only fake, abusive or off-topic reviews. Removing honest negative reviews is illegal under the DMCC Act 2024.
+                    </p>
                 </CardHeader>
                 <CardContent>
                     <div className="space-y-4">
@@ -118,9 +129,10 @@ export default function ReviewModeration() {
                         />
 
                         <Tabs value={filter} onValueChange={setFilter}>
-                            <TabsList className="grid grid-cols-5 w-full">
+                            <TabsList className="grid grid-cols-3 md:grid-cols-6 w-full h-auto">
                                 <TabsTrigger value="all">All ({statusCounts.all})</TabsTrigger>
                                 <TabsTrigger value="pending">Pending ({statusCounts.pending})</TabsTrigger>
+                                <TabsTrigger value="reported">Reported ({statusCounts.reported})</TabsTrigger>
                                 <TabsTrigger value="approved">Approved ({statusCounts.approved})</TabsTrigger>
                                 <TabsTrigger value="flagged">Flagged ({statusCounts.flagged})</TabsTrigger>
                                 <TabsTrigger value="rejected">Rejected ({statusCounts.rejected})</TabsTrigger>
@@ -134,7 +146,8 @@ export default function ReviewModeration() {
                                         <div className="flex justify-between items-start mb-4">
                                             <div className="flex-1">
                                                 <div className="flex items-center gap-2 mb-2">
-                                                    <span className="font-semibold">{review.customer_name}</span>
+                                                    <span className="font-semibold">{review.customer_name || 'Customer'}</span>
+                                                    <span className="text-xs text-gray-500">{review.customer_email || review.created_by}</span>
                                                     <div className="flex">
                                                         {[...Array(5)].map((_, i) => (
                                                             <Star
@@ -200,7 +213,7 @@ export default function ReviewModeration() {
                                         )}
 
                                         <div className="flex gap-2">
-                                            {review.moderation_status !== 'approved' && (
+                                            {(review.moderation_status !== 'approved' || review.flagged_reason) && (
                                                 <Button
                                                     size="sm"
                                                     onClick={() => handleModerate(review, 'approved')}
