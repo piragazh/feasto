@@ -20,7 +20,11 @@ import { toast } from 'sonner';
 import RestaurantSectionErrorBoundary from '@/components/restaurant/RestaurantSectionErrorBoundary';
 import TemporaryClosureBanner from '@/components/restaurant/TemporaryClosureBanner';
 import { sellsAt, inHours, nextOpening, restaurantTz } from '@/lib/item-availability';
-import { sanitizeBranding, brandTokens, ensureBrandFont } from '@/lib/branding';
+import { sanitizeBranding, brandTokens, ensureBrandFont, contrastRatio } from '@/lib/branding';
+import { tilesDesignOn } from '@/lib/orderDesign';
+import { itemColor, categoryColor } from '@/lib/posTileColors';
+import { OrderTile, OrderTileGrid, OrderCategoryChips, OrderTypeSwitch } from '@/components/order/v2/OrderTiles';
+import { OrderBasketBar, OrderBasketPanel, lineKey } from '@/components/order/v2/OrderBasket';
 import { formatMoney, currencySymbol, currencyCode } from '@/lib/money';
 import { MoneyProvider, moneyPrefix } from '@/lib/MoneyContext';
 import { usableOptionGroups } from '@/lib/option-groups';
@@ -1048,6 +1052,17 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
     // Text colours are derived from each background so dark themes stay readable.
     const safeBranding = sanitizeBranding(restaurant?.branding_config);
     const brand = brandTokens(restaurant);
+
+    // ── New design (colour tiles), see src/lib/orderDesign.js ──
+    const tiles = tilesDesignOn(restaurant, typeof window !== 'undefined' ? window.location.search : '');
+    const tileColors = { categoryColors: restaurant?.category_colors, categories };
+    const menuById = new Map(menuItems.map(i => [i.id, i]));
+    const colorOfLine = (line) => itemColor(menuById.get(line.menu_item_id) || {}, tileColors);
+    const orderAccent = contrastRatio(brand.primary, brand.onPrimary) >= 4.5 ? brand.primary : '#C2410C';
+    const orderVars = { '--order-accent': orderAccent, '--order-on-accent': orderAccent === brand.primary ? brand.onPrimary : '#ffffff' };
+    const inBasket = {};
+    for (const line of cart) inBasket[line.menu_item_id] = (inBasket[line.menu_item_id] || 0) + (Number(line.quantity) || 0);
+    const closedNow = !!restaurant?.temporary_closure?.enabled;
     const brandingStyles = (() => {
         const t = brand;
         return `
@@ -1300,6 +1315,13 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
                 </div>
             </div>
 
+            {tiles ? (
+                <div data-pos-v2="light" style={orderVars} className="order-v2 bg-pos-surface border-b border-pos-line sticky top-0 z-30">
+                    <div className="max-w-6xl mx-auto px-4 py-3">
+                        <OrderTypeSwitch value={orderType} onChange={setOrderType} collectionEnabled={restaurant?.collection_enabled} />
+                    </div>
+                </div>
+            ) : (
                         <div className="bg-white border-b sticky top-0 z-10 brand-nav-surface">
                 <div className="max-w-4xl mx-auto px-4 py-3">
                     <div className="flex items-center gap-2">
@@ -1329,9 +1351,11 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
                     </div>
                 </div>
             </div>
+            )}
 
             {/* Content */}
-            <div className="max-w-4xl mx-auto px-4 py-8">
+            <div className={tiles ? 'max-w-6xl mx-auto px-4 py-6 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-6 lg:items-start' : 'max-w-4xl mx-auto px-4 py-8'}>
+            <div className={tiles ? 'min-w-0' : undefined}>
                 {/* Temporary Closure Banner — shown prominently before menu */}
                 <TemporaryClosureBanner temporaryClosure={restaurant?.temporary_closure} />
 
@@ -1434,7 +1458,17 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
                     )}
                 </div>
 
-                {categories.length > 0 && (
+                {tiles && categories.length > 0 && (
+                    <div data-pos-v2="light" className="order-v2 sticky top-[68px] z-20 -mx-4 px-4 py-2 mb-3 bg-pos-surface/95 backdrop-blur border-b border-pos-line lg:mx-0 lg:px-2 lg:rounded-2xl lg:border">
+                        <OrderCategoryChips
+                            categories={categories.filter(cat => Object.keys(itemsByCategory).some(k => k.toLowerCase() === cat.toLowerCase()))}
+                            active={activeCategoryScroll}
+                            colorOf={(cat) => categoryColor(cat, tileColors)}
+                            iconOf={(cat) => restaurant?.category_images?.[cat]}
+                            onPick={scrollToCategory} />
+                    </div>
+                )}
+                {!tiles && categories.length > 0 && (
                     <div className="nav-bar-custom border rounded-xl p-3 mb-6 sticky top-14 z-20 shadow-md">
                         <div className="relative">
                             {showLeftArrow && (
@@ -1515,6 +1549,20 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
                                  <h3 className="text-2xl font-bold mb-4 capitalize pb-2 border-b category-heading">
                                      {matchingKey}
                                  </h3>
+                                 {tiles ? (
+                                     <div data-pos-v2="light" style={orderVars} className="order-v2">
+                                         <OrderTileGrid>
+                                             {categoryItems.map(item => (
+                                                 <OrderTile key={item.id} item={item} color={itemColor(item, tileColors)}
+                                                     icon={restaurant?.category_images?.[item.category]}
+                                                     inBasket={inBasket[item.id] || 0}
+                                                     promotion={getActivePromotionForItem(item.id)}
+                                                     offLabel={offHours?.has(item.id) ? offHours.get(item.id) : undefined}
+                                                     onAdd={handleItemClick} />
+                                             ))}
+                                         </OrderTileGrid>
+                                     </div>
+                                 ) : (
                                  <MenuLayoutWrapper
                                      items={categoryItems}
                                      layout={restaurant?.menu_layout || 'list'}
@@ -1522,6 +1570,7 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
                                      onAddToCart={handleItemClick}
                                      offHours={offHours}
                                  />
+                                 )}
                              </div>
                          );
                          })}
@@ -1536,6 +1585,9 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
                         setSelectedItem(null);
                     }}
                     onAddToCart={addToCartWithCustomizations}
+                    design={tiles ? 'tiles' : undefined}
+                    color={selectedItem ? itemColor(selectedItem, tileColors) : 'grey'}
+                    vars={orderVars}
                 />
 
                 <Suspense fallback={null}>
@@ -1565,9 +1617,23 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
                     </Suspense>
                 </RestaurantSectionErrorBoundary>
                 </div>
+                {tiles && (
+                    <div data-pos-v2="light" style={orderVars} className="order-v2 hidden lg:block sticky top-[88px]">
+                        <OrderBasketPanel cart={cart} colorOf={colorOfLine} subtotal={cartTotal} orderType={orderType}
+                            disabled={closedNow} onQuantity={(line, q) => updateQuantity(line.menu_item_id, q, lineKey(line))}
+                            onCheckout={() => setCartOpen(true)} />
+                    </div>
+                )}
+                </div>
+
+            {tiles && cart.length > 0 && (
+                <div data-pos-v2="light" style={orderVars} className="order-v2 lg:hidden">
+                    <OrderBasketBar count={cartItemCount} total={cartTotal} disabled={closedNow} onOpen={() => !closedNow && setCartOpen(true)} />
+                </div>
+            )}
 
             {/* Floating Cart Button */}
-            {cart.length > 0 && (
+            {!tiles && cart.length > 0 && (
                 <motion.div
                     initial={{ y: 100 }}
                     animate={{ y: 0 }}
@@ -1611,6 +1677,9 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
                 restaurant={restaurant}
                 onPromotionApply={setAppliedPromotions}
                 onAddItem={addToCartDirect}
+                design={tiles ? 'tiles' : undefined}
+                colorOf={colorOfLine}
+                vars={orderVars}
                 />
 
                 <RestaurantSectionErrorBoundary sectionName="restaurant-info-dialog">
