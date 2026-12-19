@@ -6,37 +6,49 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Star, MessageSquare, Utensils, Clock, User } from 'lucide-react';
+import { Star, MessageSquare, Utensils, Clock, User, Flag } from 'lucide-react';
 import { toast } from 'sonner';
 import moment from 'moment';
-import { updateRecord } from '@/lib/restaurantData';
+import { respondToReview, reportReview } from '@/lib/reviews';
 
 export default function ReviewManagement({ restaurantId }) {
     const [respondingTo, setRespondingTo] = useState(null);
     const [responseText, setResponseText] = useState('');
+    const [reporting, setReporting] = useState(null);
+    const [reportReason, setReportReason] = useState('');
     const queryClient = useQueryClient();
 
+    // Approved reviews, plus any waiting for MealDrop's check (shown with a badge).
     const { data: reviews = [] } = useQuery({
-        queryKey: ['restaurant-reviews', restaurantId],
-        queryFn: () => base44.entities.Review.filter({ 
-            restaurant_id: restaurantId,
-            moderation_status: 'approved'
-        }),
+        queryKey: ['restaurant-reviews-manage', restaurantId],
+        queryFn: async () => {
+            const rows = await base44.entities.Review.filter({ restaurant_id: restaurantId }, '-created_date', 500);
+            return (rows || []).filter(r => ['approved', 'pending', 'flagged'].includes(r.moderation_status || 'approved'));
+        },
         enabled: !!restaurantId,
     });
 
     const respondMutation = useMutation({
-        mutationFn: ({ reviewId, response }) => 
-            updateRecord('Review', reviewId, {
-                restaurant_response: response,
-                response_date: new Date().toISOString()
-            }),
+        mutationFn: ({ reviewId, response }) => respondToReview(reviewId, response),
         onSuccess: () => {
-            queryClient.invalidateQueries(['restaurant-reviews']);
+            queryClient.invalidateQueries({ queryKey: ['restaurant-reviews-manage', restaurantId] });
+            queryClient.invalidateQueries({ queryKey: ['restaurant-reviews', restaurantId] });
             toast.success('Response posted successfully');
             setRespondingTo(null);
             setResponseText('');
         },
+        onError: (e) => toast.error(e.message),
+    });
+
+    const reportMutation = useMutation({
+        mutationFn: ({ reviewId, reason }) => reportReview(reviewId, reason),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['restaurant-reviews-manage', restaurantId] });
+            toast.success('Sent to MealDrop. The review stays up while we look at it.');
+            setReporting(null);
+            setReportReason('');
+        },
+        onError: (e) => toast.error(e.message),
     });
 
     const handleRespond = (review) => {
@@ -56,21 +68,18 @@ export default function ReviewManagement({ restaurantId }) {
         });
     };
 
-    const averageRatings = reviews.reduce((acc, review) => {
-        acc.overall += review.rating || 0;
-        acc.food += review.food_quality_rating || 0;
-        acc.delivery += review.delivery_time_rating || 0;
-        acc.driver += review.driver_service_rating || 0;
-        acc.count++;
-        return acc;
-    }, { overall: 0, food: 0, delivery: 0, driver: 0, count: 0 });
-
-    const avgStats = reviews.length > 0 ? {
-        overall: (averageRatings.overall / reviews.length).toFixed(1),
-        food: (averageRatings.food / reviews.length).toFixed(1),
-        delivery: (averageRatings.delivery / reviews.length).toFixed(1),
-        driver: (averageRatings.driver / reviews.length).toFixed(1)
-    } : { overall: 0, food: 0, delivery: 0, driver: 0 };
+    // Averages of approved reviews only, each over the reviews that gave that score.
+    const approved = reviews.filter(r => (r.moderation_status || 'approved') === 'approved');
+    const avg = (field) => {
+        const vals = approved.map(r => Number(r[field])).filter(n => n >= 1 && n <= 5);
+        return vals.length ? (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1) : '–';
+    };
+    const avgStats = {
+        overall: avg('rating'),
+        food: avg('food_quality_rating'),
+        delivery: avg('delivery_time_rating'),
+        driver: avg('driver_service_rating'),
+    };
 
     return (
         <div className="space-y-6">
@@ -109,7 +118,16 @@ export default function ReviewManagement({ restaurantId }) {
                                     <div className="flex justify-between items-start mb-4">
                                         <div>
                                             <div className="flex items-center gap-2 mb-2">
-                                                <span className="font-semibold">{review.customer_name}</span>
+                                                <span className="font-semibold">{review.customer_name || 'Customer'}</span>
+                                                {review.moderation_status === 'pending' && (
+                                                    <Badge className="bg-yellow-100 text-yellow-800">Waiting for MealDrop check</Badge>
+                                                )}
+                                                {review.moderation_status === 'flagged' && (
+                                                    <Badge className="bg-orange-100 text-orange-800">Under review by MealDrop</Badge>
+                                                )}
+                                                {review.moderation_status === 'approved' && review.flagged_reason && (
+                                                    <Badge variant="outline" className="text-orange-700 border-orange-300">Reported</Badge>
+                                                )}
                                                 <div className="flex">
                                                     {[...Array(5)].map((_, i) => (
                                                         <Star
@@ -183,6 +201,17 @@ export default function ReviewManagement({ restaurantId }) {
                                             Respond to Review
                                         </Button>
                                     )}
+                                    {!review.flagged_reason && review.moderation_status !== 'flagged' && (
+                                        <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            onClick={() => { setReporting(review); setReportReason(''); }}
+                                            className="mt-2 ml-2 text-gray-500"
+                                        >
+                                            <Flag className="h-4 w-4 mr-1" />
+                                            Report to MealDrop
+                                        </Button>
+                                    )}
                                 </CardContent>
                             </Card>
                         ))}
@@ -234,12 +263,43 @@ export default function ReviewManagement({ restaurantId }) {
                         </div>
 
                         <div className="flex gap-3">
-                            <Button onClick={handleSubmitResponse} className="flex-1">
-                                Post Response
+                            <Button onClick={handleSubmitResponse} disabled={respondMutation.isPending} className="flex-1">
+                                {respondMutation.isPending ? 'Posting...' : 'Post Response'}
                             </Button>
                             <Button onClick={() => setRespondingTo(null)} variant="outline">
                                 Cancel
                             </Button>
+                        </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={!!reporting} onOpenChange={() => setReporting(null)}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Report this review to MealDrop</DialogTitle>
+                    </DialogHeader>
+                    <div className="space-y-4">
+                        <p className="text-sm text-gray-600">
+                            Use this for reviews that are abusive, about another business, or from someone who never ordered.
+                            A low rating on its own isn't a reason: honest negative reviews stay up by law (DMCC Act 2024).
+                            The review stays visible while we check it.
+                        </p>
+                        <Textarea
+                            value={reportReason}
+                            onChange={(e) => setReportReason(e.target.value)}
+                            placeholder="What is wrong with this review?"
+                            rows={3}
+                        />
+                        <div className="flex gap-3">
+                            <Button
+                                className="flex-1"
+                                disabled={!reportReason.trim() || reportMutation.isPending}
+                                onClick={() => reportMutation.mutate({ reviewId: reporting.id, reason: reportReason })}
+                            >
+                                Send to MealDrop
+                            </Button>
+                            <Button variant="outline" onClick={() => setReporting(null)}>Cancel</Button>
                         </div>
                     </div>
                 </DialogContent>
