@@ -88,17 +88,30 @@
     "rating"
   ],
   "rls": {
-    "create": {
+    "read": {
       "$or": [
-        {
-          "data.customer_email": "{{user.email}}"
-        },
         {
           "user_condition": {
             "role": "admin"
           }
+        },
+        {
+          "data.customer_email": "{{user.email}}"
+        },
+        {
+          "created_by": "{{user.email}}"
+        },
+        {
+          "data.restaurant_id": {
+            "$in": "{{user.data.restaurant_ids}}"
+          }
         }
       ]
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
     },
     "update": {
       "user_condition": {
