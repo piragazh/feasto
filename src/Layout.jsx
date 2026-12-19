@@ -15,7 +15,7 @@ import {
     DropdownMenuSeparator, 
     DropdownMenuTrigger 
 } from "@/components/ui/dropdown-menu";
-import { Home, ShoppingBag, User, LogOut, Menu, Tag, MessageSquare, Bell, Heart, Wallet, Coins } from 'lucide-react';
+import { Home, ShoppingBag, User, LogOut, Menu, Tag, MessageSquare, Bell, Heart, Wallet, Coins, Briefcase } from 'lucide-react';
 import NotificationBell from '@/components/notifications/NotificationBell';
 import ChatbotWidget from '@/components/chatbot/ChatbotWidget';
 import { Toaster } from 'sonner';
@@ -682,6 +682,12 @@ export default function Layout({ children, currentPageName }) {
                                            </DropdownMenuItem>
                                        </>
                                        )}
+                                       <DropdownMenuItem asChild>
+                                           <a href="https://business.mealdrop.co.uk" target="_blank" rel="noopener" className="flex items-center gap-2">
+                                               <Briefcase className="h-4 w-4" />
+                                               For Businesses
+                                           </a>
+                                       </DropdownMenuItem>
                                        <DropdownMenuSeparator />
                                         {user && (
                                             <>
@@ -772,6 +778,11 @@ export default function Layout({ children, currentPageName }) {
                                         <Link to={createPageUrl('Messages')} className="hover:text-white transition-colors">
                                             Contact Us
                                         </Link>
+                                    </li>
+                                    <li>
+                                        <a href="https://business.mealdrop.co.uk" target="_blank" rel="noopener" className="hover:text-white transition-colors">
+                                            For Businesses
+                                        </a>
                                     </li>
                                 </ul>
                             </div>
