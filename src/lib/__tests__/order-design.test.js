@@ -1,0 +1,68 @@
+import { describe, it, expect } from 'vitest';
+import { tilesDesignOn, missingChoice, missingLabel, choicesText, stepChoice } from '../orderDesign';
+
+const burger = {
+    customization_options: [
+        { name: 'Flavour', type: 'single', options: [{ label: 'Normal' }, { label: 'Spicy' }] },
+        { name: 'Meal', type: 'meal_upgrade', options: [{ label: 'On its own' }, { label: 'Meal', price: 2 }],
+          meal_customizations: [{ name: 'Drink', type: 'single', required: true, options: [{ label: 'Pepsi' }] }] },
+        { name: 'Extras', type: 'multiple', max_quantity: 3, options: [{ label: 'Cheese' }, { label: 'BBQ dip' }] },
+    ],
+};
+
+describe('tilesDesignOn', () => {
+    it('follows the restaurant, and a link can preview or turn it off', () => {
+        expect(tilesDesignOn({ menu_layout: 'tiles' })).toBe(true);
+        expect(tilesDesignOn({ menu_layout: 'grid' })).toBe(false);
+        expect(tilesDesignOn({ menu_layout: 'grid' }, '?id=1&design=tiles')).toBe(true);
+        expect(tilesDesignOn({ menu_layout: 'tiles' }, '?design=classic')).toBe(false);
+        expect(tilesDesignOn(null)).toBe(false);
+    });
+});
+
+describe('missingChoice', () => {
+    it('asks for a meal drink only once Meal is chosen', () => {
+        expect(missingChoice(burger, { Flavour: 'Normal', Meal: 'On its own' })).toBeNull();
+        expect(missingChoice(burger, { Flavour: 'Normal', Meal: 'Meal', Meal_meal_customizations: {} })).toEqual({ name: 'Drink', meal: true });
+        expect(missingChoice(burger, { Meal: 'Meal', Meal_meal_customizations: { Drink: 'Pepsi' } })).toBeNull();
+    });
+    it('treats an empty list as unanswered', () => {
+        const item = { customization_options: [{ name: 'Sauce', type: 'multiple', required: true, options: [] }] };
+        expect(missingChoice(item, { Sauce: [] })).toEqual({ name: 'Sauce', meal: false });
+        expect(missingLabel({ name: 'Drink' })).toBe('Choose drink');
+    });
+});
+
+describe('choicesText', () => {
+    it('lists the choices, meal questions after the meal, with counts', () => {
+        expect(choicesText(
+            { Flavour: 'Spicy ', Meal: 'Meal', Meal_meal_customizations: { Drink: 'Pepsi' }, Extras: ['Cheese', 'BBQ dip'] },
+            { Extras_Cheese: 1, 'Extras_BBQ dip': 2 },
+        )).toBe('Spicy, Meal, Pepsi, Cheese, 2× BBQ dip');
+        expect(choicesText(null)).toBe('');
+    });
+});
+
+describe('stepChoice', () => {
+    const start = { customizations: { Extras: [] }, itemQuantities: { Extras_Cheese: 0, 'Extras_BBQ dip': 0 } };
+    const step = (s, label, delta) => stepChoice(s, { path: ['Extras'], prefix: 'Extras_', label, delta, max: 3 });
+    it('adds, counts and removes a choice', () => {
+        let s = step(start, 'Cheese', 1);
+        expect(s.customizations.Extras).toEqual(['Cheese']);
+        s = step(s, 'Cheese', 1);
+        expect(s.itemQuantities.Extras_Cheese).toBe(2);
+        expect(s.customizations.Extras).toEqual(['Cheese']);
+        s = step(s, 'Cheese', -2);
+        expect(s.customizations.Extras).toEqual([]);
+    });
+    it('stops at the question limit', () => {
+        let s = step(start, 'Cheese', 1); s = step(s, 'Cheese', 1); s = step(s, 'BBQ dip', 1);
+        expect(step(s, 'BBQ dip', 1)).toBeNull();
+    });
+    it('works inside a meal', () => {
+        const s = stepChoice({ customizations: {}, itemQuantities: {} },
+            { path: ['Meal_meal_customizations', 'Dips'], prefix: 'Meal_meal_Dips_', label: 'BBQ', delta: 1 });
+        expect(s.customizations.Meal_meal_customizations.Dips).toEqual(['BBQ']);
+        expect(s.itemQuantities.Meal_meal_Dips_BBQ).toBe(1);
+    });
+});
