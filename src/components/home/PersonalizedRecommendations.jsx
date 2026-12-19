@@ -78,7 +78,7 @@ export default function PersonalizedRecommendations({ restaurants }) {
         queryKey: ['user-reviews-for-ai', user?.email],
         queryFn: async () => {
             if (!user?.email) return [];
-            return base44.entities.Review.filter({ created_by: user.email });
+            return myReviews().catch(() => []);
         },
         enabled: !!user?.email,
     });
