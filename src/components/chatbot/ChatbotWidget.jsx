@@ -503,7 +503,7 @@ export default function ChatbotWidget() {
                 whileHover={{ scale: 1.06 }}
                 whileTap={{ scale: 0.94 }}
                 onClick={() => setIsOpen(o => !o)}
-                className="fixed bottom-24 md:bottom-6 right-4 z-50 w-14 h-14 rounded-full bg-gradient-to-br from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 shadow-lg flex items-center justify-center transition-all"
+                className="chat-launcher fixed bottom-24 md:bottom-6 right-4 z-50 w-14 h-14 rounded-full bg-gradient-to-br from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 shadow-lg flex items-center justify-center transition-all"
             >
                 <AnimatePresence mode="wait">
                     {isOpen ? (

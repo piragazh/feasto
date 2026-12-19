@@ -40,7 +40,7 @@ export function LineStepper({ line, onChange, size = 'm' }) {
 export function OrderBasketBar({ count, total, disabled, onOpen, className = '' }) {
     const { money } = useMoney();
     return (
-        <div className={`fixed left-0 right-0 bottom-0 z-40 px-3 pt-2 pb-[calc(env(safe-area-inset-bottom)+5rem)] md:pb-4 pointer-events-none ${className}`}>
+        <div className={`order-basket-bar fixed left-0 right-0 bottom-0 z-40 px-3 pt-2 pb-[calc(env(safe-area-inset-bottom)+5rem)] md:pb-4 pointer-events-none ${className}`}>
             <div className="max-w-xl mx-auto pointer-events-auto">
                 <button type="button" onClick={onOpen} disabled={disabled} style={disabled ? undefined : accent}
                     className={`${POS_FOCUS} w-full h-16 rounded-[20px] flex items-center gap-3 px-4 shadow-[0_8px_24px_rgba(0,0,0,0.22)] disabled:bg-pos-kbd disabled:text-pos-muted disabled:cursor-not-allowed`}>

@@ -609,3 +609,7 @@ html.brand-font body { font-family: var(--brand-font); }
 /* ── Online ordering in the new design (src/lib/orderDesign.js) ──────────────
    Keeps the restaurant's own font rather than the POS one. */
 .order-v2[data-pos-v2], .order-v2 [data-pos-v2] { font-family: inherit; }
+/* The chat button moves up while the basket bar is on screen, so neither covers the other. */
+body:has(.order-basket-bar) .chat-launcher { bottom: 10rem; }
+@media (min-width: 768px) { body:has(.order-basket-bar) .chat-launcher { bottom: 6.5rem; } }
+@media (min-width: 1024px) { body:has(.order-basket-bar) .chat-launcher { bottom: 1.5rem; } }
