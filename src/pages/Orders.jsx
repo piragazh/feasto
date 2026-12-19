@@ -15,6 +15,7 @@ import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import LeaveReviewDialog from '@/components/reviews/LeaveReviewDialog';
+import { myReviews, canReview } from '@/lib/reviews';
 import OrderStatusTimeline from '@/components/restaurant/OrderStatusTimeline';
 import RequestRefundDialog from '@/components/customer/RequestRefundDialog';
 import CustomerMessaging from '@/components/customer/CustomerMessaging';
@@ -170,7 +171,7 @@ export default function Orders() {
             try {
                 const user = await base44.auth.me();
                 if (!user?.email) return [];
-                return base44.entities.Review.filter({ created_by: user.email });
+                return await myReviews();
             } catch (e) {
                 return [];
             }
@@ -821,7 +822,7 @@ export default function Orders() {
                                                                 }
                                                                 {reordering === order.id ? 'Checking...' : 'Quick Reorder'}
                                                             </Button>
-                                                            {order?.status === 'delivered' && !reviews.find(r => r.order_id === order?.id) && (
+                                                            {canReview(order, reviews) && (
                                                                 <Button
                                                                     onClick={() => setReviewingOrder(order)}
                                                                     variant="outline"
