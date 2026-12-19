@@ -58,6 +58,7 @@ const ALLOWED_FIELDS = new Set([
     'collection_enabled',
     'accepts_cash_on_delivery',
     'show_review_count',
+    'google_review_url',
     'logo_url',
     'food_hygiene_rating',
     'food_hygiene_certificate_url',
@@ -423,6 +424,30 @@ Deno.serve(async (req) => {
         // Shop phone: printed on receipts, digits and + ( ) - and spaces only.
         if ('phone' in safeUpdates) {
             safeUpdates.phone = String(safeUpdates.phone ?? '').replace(/[^0-9+() -]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
+        }
+
+        // Google review link: shown to every customer after they review an order,
+        // so only a real https Google address is accepted ('' clears it).
+        if ('google_review_url' in safeUpdates) {
+            const raw = String(safeUpdates.google_review_url ?? '').trim();
+            if (!raw) {
+                safeUpdates.google_review_url = null;
+            } else {
+                let host = '';
+                try {
+                    const u = new URL(raw);
+                    if (u.protocol !== 'https:') throw new Error('not https');
+                    host = u.hostname.toLowerCase();
+                } catch {
+                    return Response.json({ error: 'The Google review link must start with https://' }, { status: 400 });
+                }
+                const googleHost = host === 'g.page' || host === 'maps.app.goo.gl' || host === 'goo.gl'
+                    || /(^|\.)google\.[a-z.]+$/.test(host);
+                if (!googleHost) {
+                    return Response.json({ error: 'Paste the review link from your Google Business Profile (g.page or google.com)' }, { status: 400 });
+                }
+                safeUpdates.google_review_url = raw.slice(0, 500);
+            }
         }
 
         // VAT number: printed on receipts, so letters, digits and spaces only.
