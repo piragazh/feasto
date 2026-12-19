@@ -79,9 +79,10 @@ export default function RestaurantFormDialog({ open, onClose, restaurant }) {
                 cuisine_type: data.cuisine_types?.[0] || data.cuisine_type || '',
                 delivery_fee: parseFloat(data.delivery_fee),
                 minimum_order: parseFloat(data.minimum_order),
-                rating: restaurant?.rating || 4.5,
-                review_count: restaurant?.review_count || 0
             };
+            // The star rating comes only from real reviews (reviews function), never this form.
+            delete payload.rating;
+            delete payload.review_count;
             // Country decides currency, clock, phone format, address lookup and
             // card payments (src/lib/region.js). Only write it, and the matching
             // clock, when it is new or changed, so saving an existing UK shop
