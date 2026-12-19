@@ -91,7 +91,7 @@ function Question({ group, count, children }) {
  * window on a computer. ItemCustomizationModal keeps the state and the rules;
  * this only draws them.
  */
-export default function OrderItemSheetV2({ open, onClose, item, color, icon, customizations, itemQuantities, quantity, setQuantity,
+export default function OrderItemSheetV2({ open, onClose, item, color, vars, customizations, itemQuantities, quantity, setQuantity,
     onSingle, onMealSingle, onStep, missing, total, onAdd }) {
     const { money } = useMoney();
     const [broken, setBroken] = useState(false);
@@ -100,7 +100,7 @@ export default function OrderItemSheetV2({ open, onClose, item, color, icon, cus
 
     return (
         <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-            <DialogContent hideClose data-pos-v2="light"
+            <DialogContent hideClose data-pos-v2="light" style={vars}
                 className="order-v2 p-0 gap-0 max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden bg-pos-surface text-pos-text border-0 sm:rounded-[28px]
                     max-sm:top-auto max-sm:bottom-0 max-sm:translate-y-0 max-sm:rounded-t-[28px] max-sm:rounded-b-none max-sm:max-h-[94vh]">
                 <div className={`pos-tint-${color} pos-tile-tint flex-shrink-0 px-3.5 pt-3.5 pb-4 flex gap-3 items-start`}>
