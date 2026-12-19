@@ -613,3 +613,27 @@ html.brand-font body { font-family: var(--brand-font); }
 body:has(.order-basket-bar) .chat-launcher { bottom: 10rem; }
 @media (min-width: 768px) { body:has(.order-basket-bar) .chat-launcher { bottom: 6.5rem; } }
 @media (min-width: 1024px) { body:has(.order-basket-bar) .chat-launcher { bottom: 1.5rem; } }
+
+/* ── Checkout in the new design (Checkout.jsx, tiles) ───────────────────────
+   The page's own sections keep their markup; inside .checkout-v2 they take
+   the tile look: rounded white panels, big fields, a full-width pay button. */
+.checkout-v2 .bg-card { background-color: rgb(var(--pos-surface)); border-color: rgb(var(--pos-line)); border-radius: 24px; box-shadow: none; }
+.checkout-v2 .bg-card.bg-orange-50 { background-color: rgb(255 239 191); border-color: transparent; }
+.checkout-v2 .bg-card.bg-orange-50 .text-orange-900, .checkout-v2 .bg-card.bg-orange-50 .text-orange-800 { color: #6b4500; }
+.checkout-v2 .bg-card .tracking-tight { font-size: 19px; font-weight: 800; letter-spacing: 0; color: rgb(var(--pos-text)); }
+.checkout-v2 .bg-card .tracking-tight > svg { box-sizing: content-box; width: 20px; height: 20px; padding: 8px; border-radius: 12px; background-color: rgb(255 229 206); color: #B84300; flex-shrink: 0; }
+.checkout-v2 label { font-weight: 700; color: rgb(var(--pos-text)); }
+.checkout-v2 input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+.checkout-v2 textarea,
+.checkout-v2 button[role="combobox"] {
+    min-height: 48px; border-radius: 14px; font-size: 16px; /* 16px: phones do not zoom into the field */
+    background-color: rgb(var(--pos-raised)); border-color: rgb(var(--pos-line)); color: rgb(var(--pos-text));
+}
+.checkout-v2 input:focus-visible, .checkout-v2 textarea:focus-visible, .checkout-v2 button[role="combobox"]:focus-visible {
+    outline: none; border-color: var(--order-accent, #C2410C); box-shadow: 0 0 0 3px color-mix(in srgb, var(--order-accent, #C2410C) 25%, transparent);
+}
+.checkout-v2 button[type="submit"] {
+    min-height: 60px; border-radius: 18px; font-size: 17px; font-weight: 800;
+    background: var(--order-accent, #C2410C) !important; color: var(--order-on-accent, #fff) !important;
+}
+.checkout-v2 button[type="submit"]:disabled { background: rgb(var(--pos-kbd)) !important; color: rgb(var(--pos-muted)) !important; opacity: 1; }
