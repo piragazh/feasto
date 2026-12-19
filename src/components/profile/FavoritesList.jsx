@@ -89,8 +89,10 @@ export default function FavoritesList({ user, onUpdate }) {
                                             <p className="text-sm text-gray-600 mb-2">{restaurant.cuisine_type}</p>
                                             <div className="flex items-center gap-1 text-yellow-500 mb-3">
                                                 <Star className="h-4 w-4 fill-current" />
-                                                <span className="text-sm font-medium">{restaurant.rating}</span>
-                                                <span className="text-xs text-gray-500">({restaurant.review_count})</span>
+                                                <span className="text-sm font-medium">{restaurant.review_count > 0 && restaurant.rating ? restaurant.rating.toFixed(1) : 'New'}</span>
+                                                {restaurant.review_count > 0 && (
+                                                    <span className="text-xs text-gray-500">({restaurant.review_count})</span>
+                                                )}
                                             </div>
                                             <div className="flex gap-2">
                                                 <Link to={createPageUrl('Restaurant') + `?id=${restaurant.id}`} className="flex-1">
