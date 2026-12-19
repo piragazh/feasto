@@ -848,7 +848,8 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
                 };
             }
 
-            if (restaurant.rating) {
+            // Only real, approved reviews (the reviews function keeps these in step).
+            if (restaurant.rating && restaurant.review_count > 0) {
                 structuredData.aggregateRating = {
                     "@type": "AggregateRating",
                     "ratingValue": restaurant.rating,
@@ -1263,8 +1264,10 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
                         <div className="flex flex-wrap items-center gap-2">
                             <div className="flex items-center gap-1.5 bg-black/30 backdrop-blur-sm rounded-full px-3 py-1.5 border border-white/10">
                                 <Star className="h-4 w-4 fill-yellow-400 text-yellow-400 flex-shrink-0" />
-                                <span className="text-white font-semibold text-sm">{restaurant.rating?.toFixed(1) || '4.5'}</span>
-                                {restaurant.show_review_count !== false && (
+                                <span className="text-white font-semibold text-sm">
+                                    {restaurant.review_count > 0 && restaurant.rating ? restaurant.rating.toFixed(1) : 'New'}
+                                </span>
+                                {restaurant.show_review_count !== false && restaurant.review_count > 0 && (
                                     <span className="text-white/70 text-xs">({restaurant.review_count || 0})</span>
                                 )}
                             </div>
