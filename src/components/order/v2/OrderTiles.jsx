@@ -20,7 +20,7 @@ export function OrderTile({ item, color, icon, inBasket = 0, promotion, offLabel
     const tag = out ? 'Sold out' : offLabel != null ? (offLabel ? `From ${offLabel}` : 'Not available now')
         : promotion ? (promotion.promotion_type === 'buy_one_get_one' ? 'Buy 1 get 1 free' : 'Buy 2 get 1 free')
         : hasOptions ? 'Options' : '';
-    const label = `${item.name}, ${money(item.price)}${inBasket ? `, ${inBasket} in your basket` : ''}${blocked ? `, ${tag}` : ''}`;
+    const label = `${item.name}, ${Number(item.price) > 0 || !hasOptions ? money(item.price) : 'price depends on options'}${inBasket ? `, ${inBasket} in your basket` : ''}${blocked ? `, ${tag}` : ''}`;
 
     return (
         <button type="button" onClick={() => !blocked && onAdd(item)} aria-disabled={blocked || undefined} aria-label={label}
@@ -43,7 +43,7 @@ export function OrderTile({ item, color, icon, inBasket = 0, promotion, offLabel
             {item.description && <span className="hidden sm:block px-1 mt-0.5 text-[13px] leading-snug text-pos-muted line-clamp-2">{item.description}</span>}
             <span className="mt-auto pt-2 px-1 pb-0.5 flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-lg sm:text-xl font-extrabold tabular-nums">{money(item.price)}</span>
+                    <span className="text-lg sm:text-xl font-extrabold tabular-nums">{Number(item.price) > 0 || !hasOptions ? money(item.price) : <span className="text-[15px]">See options</span>}</span>
                     {item.is_vegetarian && <Leaf className="h-4 w-4 pos-tile-ink" aria-label="Vegetarian" />}
                     {item.is_spicy && <Flame className="h-4 w-4 pos-tile-ink" aria-label="Spicy" />}
                 </span>

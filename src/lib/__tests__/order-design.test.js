@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { tilesDesignOn, missingChoice, missingLabel, choicesText, stepChoice } from '../orderDesign';
+import { tilesDesignOn, missingChoice, missingLabel, questionName, choicesText, stepChoice } from '../orderDesign';
 
 const burger = {
     customization_options: [
@@ -30,6 +30,9 @@ describe('missingChoice', () => {
         const item = { customization_options: [{ name: 'Sauce', type: 'multiple', required: true, options: [] }] };
         expect(missingChoice(item, { Sauce: [] })).toEqual({ name: 'Sauce', meal: false });
         expect(missingLabel({ name: 'Drink' })).toBe('Choose drink');
+        expect(missingLabel({ name: 'Choose A Drink:' })).toBe('Choose A Drink');
+        expect(questionName({ name: 'Tower Burger:', type: 'meal_upgrade' })).toBe('Make it a meal?');
+        expect(questionName({ name: 'Extras:' })).toBe('Extras');
     });
 });
 

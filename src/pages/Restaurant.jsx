@@ -1316,7 +1316,7 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
             </div>
 
             {tiles ? (
-                <div data-pos-v2="light" style={orderVars} className="order-v2 bg-pos-surface border-b border-pos-line sticky top-0 z-30">
+                <div data-pos-v2="light" style={orderVars} className="order-v2 bg-pos-surface border-b border-pos-line">
                     <div className="max-w-6xl mx-auto px-4 py-3">
                         <OrderTypeSwitch value={orderType} onChange={setOrderType} collectionEnabled={restaurant?.collection_enabled} />
                     </div>

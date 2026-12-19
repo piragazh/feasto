@@ -44,8 +44,16 @@ export function missingChoice(item, customizations = {}) {
 /** What the add button says while a question is unanswered. */
 export function missingLabel(missing) {
     if (!missing) return '';
-    const name = String(missing.name || '').trim();
-    return name ? `Choose ${name.charAt(0).toLowerCase()}${name.slice(1)}` : 'Choose an option';
+    const name = questionName({ name: missing.name });
+    if (!name || name === 'Options') return 'Choose an option';
+    if (/^(choose|pick|select)\b/i.test(name)) return name.charAt(0).toUpperCase() + name.slice(1);
+    return `Choose ${name.charAt(0).toLowerCase()}${name.slice(1)}`;
+}
+
+/** A question's name as shown: "Tower Burger:" becomes "Make it a meal?", "Drink:" becomes "Drink". */
+export function questionName(group) {
+    if (group?.type === 'meal_upgrade') return 'Make it a meal?';
+    return String(group?.name || '').replace(/\s*:+\s*$/, '').trim() || 'Options';
 }
 
 /** One line for a basket: "Spicy, Meal, Pepsi 330ml, 2× BBQ dip". */
