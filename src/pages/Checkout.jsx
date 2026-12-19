@@ -48,6 +48,9 @@ import { getRegion, hasCardPayments } from '@/lib/region';
 import { isValidCustomerPhone, phoneForOrder, phoneFieldText } from '@/lib/phone';
 import { formatMoney, currencyCode } from '@/lib/money';
 import { MoneyProvider } from '@/lib/MoneyContext';
+import { tilesDesignOn, orderAccentVars } from '@/lib/orderDesign';
+import { brandTokens, contrastRatio } from '@/lib/branding';
+import { POS_FOCUS } from '@/lib/posDesign';
 
 // Main Checkout Component
 export default function Checkout() {
@@ -1096,6 +1099,25 @@ export default function Checkout() {
 
 
 
+    // New design (colour tiles): follows the restaurant page, see src/lib/orderDesign.js.
+    const tiles = !!restaurant && tilesDesignOn(restaurant, typeof window !== 'undefined' ? window.location.search : '');
+    const orderVars = tiles ? orderAccentVars(brandTokens(restaurant), contrastRatio) : undefined;
+
+    if (orderPlaced && tiles) {
+        return (
+            <div data-pos-v2="light" style={orderVars} className="order-v2 min-h-screen bg-pos-ground flex items-center justify-center p-4">
+                <div role="status" className="pos-tint-green pos-tile-tint rounded-[28px] p-8 text-center max-w-md w-full">
+                    <span className="w-20 h-20 rounded-3xl bg-pos-surface pos-tile-ink flex items-center justify-center mx-auto mb-5">
+                        <CheckCircle className="h-11 w-11" aria-hidden="true" />
+                    </span>
+                    <h2 className="text-[26px] font-extrabold text-pos-text mb-2">Order placed</h2>
+                    <p className="text-base font-semibold pos-tile-ink mb-5">{restaurantName ? `${restaurantName} has your order.` : 'The restaurant has your order.'}</p>
+                    <p className="text-sm text-pos-muted">Taking you to your orders…</p>
+                </div>
+            </div>
+        );
+    }
+
     if (orderPlaced) {
         return (
             <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
@@ -1143,10 +1165,37 @@ export default function Checkout() {
 
     // Prices in this restaurant's currency (src/lib/money.js); UK shops show £ as before.
     const money = (amount) => formatMoney(amount, restaurant);
+    const goBackToMenu = () => {
+        if (restaurantId) {
+            const isCustomDomainRestaurant = sessionStorage.getItem('customDomainRestaurantId') === restaurantId;
+            navigate(isCustomDomainRestaurant ? '/' : createPageUrl('Restaurant') + `?id=${restaurantId}`);
+        } else {
+            navigate(sessionStorage.getItem('customDomainRestaurantId') ? '/' : createPageUrl('Home'));
+        }
+    };
     return (
         <MoneyProvider restaurant={restaurant}>
-        <div className="min-h-screen bg-gray-50">
+        <div className={tiles ? 'checkout-v2 order-v2 min-h-screen bg-pos-ground' : 'min-h-screen bg-gray-50'}
+            data-pos-v2={tiles ? 'light' : undefined} style={orderVars}>
+            {tiles && (
+                <header className="bg-pos-surface border-b border-pos-line sticky top-0 z-10">
+                    <div className="max-w-5xl mx-auto px-4 py-3 flex items-center gap-3">
+                        <button type="button" aria-label="Back to the menu" onClick={goBackToMenu}
+                            className={`${POS_FOCUS} w-11 h-11 rounded-[14px] bg-pos-ground text-pos-text flex items-center justify-center flex-shrink-0`}>
+                            <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+                        </button>
+                        <div className="min-w-0 flex-1">
+                            <h1 className="text-[21px] font-extrabold leading-tight text-pos-text">Checkout</h1>
+                            {restaurantName && <p className="text-[13px] font-semibold text-pos-muted truncate">{restaurantName}</p>}
+                        </div>
+                        <span className={`${orderType === 'delivery' ? 'pos-tint-orange' : 'pos-tint-blue'} pos-tile-tint pos-tile-ink rounded-full px-3.5 py-2 text-sm font-extrabold flex-shrink-0`}>
+                            {orderType === 'delivery' ? 'Delivery' : 'Collection'}
+                        </span>
+                    </div>
+                </header>
+            )}
             {/* Header */}
+            {!tiles && (
             <div className="bg-white border-b sticky top-0 z-10">
                 <div className="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between gap-4">
                     <div className="flex items-center gap-4">
@@ -1154,14 +1203,7 @@ export default function Checkout() {
                             size="icon"
                             variant="ghost"
                             className="rounded-full"
-                            onClick={() => {
-                                if (restaurantId) {
-                                    const isCustomDomainRestaurant = sessionStorage.getItem('customDomainRestaurantId') === restaurantId;
-                                    navigate(isCustomDomainRestaurant ? '/' : createPageUrl('Restaurant') + `?id=${restaurantId}`);
-                                } else {
-                                    navigate(sessionStorage.getItem('customDomainRestaurantId') ? '/' : createPageUrl('Home'));
-                                }
-                            }}
+                            onClick={goBackToMenu}
                         >
                             <ArrowLeft className="h-5 w-5" />
                         </Button>
@@ -1178,6 +1220,7 @@ export default function Checkout() {
                     </div>
                 </div>
                 </div>
+            )}
 
             {recoveryError && (
                 <div className="max-w-4xl mx-auto px-4 pt-4">
@@ -1201,11 +1244,11 @@ export default function Checkout() {
                 </div>
             )}
 
-            <div className="max-w-4xl mx-auto px-4 py-8">
-                <div className="grid md:grid-cols-5 gap-8">
+            <div className={tiles ? 'max-w-5xl mx-auto px-4 py-6' : 'max-w-4xl mx-auto px-4 py-8'}>
+                <div className={tiles ? 'grid md:grid-cols-5 gap-5 md:gap-6 items-start' : 'grid md:grid-cols-5 gap-8'}>
                     {/* Form */}
                     <div className="md:col-span-3">
-                        <form onSubmit={handleSubmit} className="space-y-6">
+                        <form onSubmit={handleSubmit} className={tiles ? 'space-y-4' : 'space-y-6'}>
                             {isGuest && (
                                 <Card>
                                     <CardHeader>
@@ -1722,6 +1765,7 @@ export default function Checkout() {
                                         }}
                                         acceptsCash={restaurant?.accepts_cash_on_delivery !== false}
                                         acceptsCard={hasCardPayments(restaurant)}
+                                        design={tiles ? 'tiles' : undefined}
                                     />
                                 );
                             })()}
@@ -1786,7 +1830,7 @@ export default function Checkout() {
                                 <Button
                                     type="submit"
                                     disabled={isSubmitting}
-                                    className="w-full h-14 bg-orange-500 hover:bg-orange-600 text-white font-semibold rounded-xl text-lg"
+                                    className="order-pay-btn w-full h-14 bg-orange-500 hover:bg-orange-600 text-white font-semibold rounded-xl text-lg"
                                 >
                                     {isSubmitting ? (
                                         <>
@@ -1804,6 +1848,7 @@ export default function Checkout() {
                     {/* Order Summary */}
                     <div className="md:col-span-2">
                         <CheckoutOrderSummary
+                            design={tiles ? 'tiles' : undefined}
                             cart={cart}
                             restaurantName={restaurantName}
                             subtotal={subtotal}

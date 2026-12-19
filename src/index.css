@@ -632,8 +632,8 @@ body:has(.order-basket-bar) .chat-launcher { bottom: 10rem; }
 .checkout-v2 input:focus-visible, .checkout-v2 textarea:focus-visible, .checkout-v2 button[role="combobox"]:focus-visible {
     outline: none; border-color: var(--order-accent, #C2410C); box-shadow: 0 0 0 3px color-mix(in srgb, var(--order-accent, #C2410C) 25%, transparent);
 }
-.checkout-v2 button[type="submit"] {
+.checkout-v2 .order-pay-btn {
     min-height: 60px; border-radius: 18px; font-size: 17px; font-weight: 800;
     background: var(--order-accent, #C2410C) !important; color: var(--order-on-accent, #fff) !important;
 }
-.checkout-v2 button[type="submit"]:disabled { background: rgb(var(--pos-kbd)) !important; color: rgb(var(--pos-muted)) !important; opacity: 1; }
+.checkout-v2 .order-pay-btn:disabled { background: rgb(var(--pos-kbd)) !important; color: rgb(var(--pos-muted)) !important; opacity: 1; }

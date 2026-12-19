@@ -217,7 +217,7 @@ export default function StripePaymentForm({ onSuccess, amount, clientSecret, exp
                 type="button"
                 onClick={handleSubmit}
                 disabled={!stripe || !elements || isProcessing || !isFormComplete}
-                className="w-full h-14 bg-orange-500 hover:bg-orange-600 text-white font-semibold rounded-xl text-lg disabled:opacity-50 disabled:cursor-not-allowed"
+                className="order-pay-btn w-full h-14 bg-orange-500 hover:bg-orange-600 text-white font-semibold rounded-xl text-lg disabled:opacity-50 disabled:cursor-not-allowed"
             >
                 {isProcessing ? (
                     <>
