@@ -145,10 +145,11 @@
       "enum": [
         "list",
         "grid",
-        "compact"
+        "compact",
+        "tiles"
       ],
       "default": "list",
-      "description": "How menu items are displayed on the restaurant page (list, grid, compact)"
+      "description": "How menu items are displayed on the restaurant page (list, grid, compact, tiles = the new colour-tile design)"
     },
     "branding_config": {
       "type": "object",

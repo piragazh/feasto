@@ -605,3 +605,7 @@ html.brand-font body { font-family: var(--brand-font); }
 [data-pos-v2] .pos-tile-dot  { background-color: rgb(var(--tile-ink)); }
 [data-pos-v2] .pos-tile-chosen { background-color: rgb(var(--tile-ink)); color: rgb(var(--pos-surface)); }
 [data-pos-v2] .pos-tile-selected { box-shadow: inset 0 0 0 3px rgb(var(--pos-accent-600, 234 88 12)); }
+
+/* ── Online ordering in the new design (src/lib/orderDesign.js) ──────────────
+   Keeps the restaurant's own font rather than the POS one. */
+.order-v2[data-pos-v2], .order-v2 [data-pos-v2] { font-family: inherit; }

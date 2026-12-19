@@ -242,11 +242,12 @@ export default function ProfileManagement({ restaurantId }) {
                 </CardHeader>
                 <CardContent>
                     <p className="text-sm text-gray-500 mb-4">Choose how menu items are displayed on your restaurant page.</p>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                         {[
                             { value: 'list', label: 'List', desc: 'Classic card with image and details side by side', preview: '📋' },
                             { value: 'grid', label: 'Grid', desc: 'Square image tiles in a multi-column grid', preview: '⊞' },
-                            { value: 'compact', label: 'Compact', desc: 'Dense single-line rows for quick scanning', preview: '☰' }
+                            { value: 'compact', label: 'Compact', desc: 'Dense single-line rows for quick scanning', preview: '☰' },
+                            { value: 'tiles', label: 'Colour tiles', desc: 'The new design: tiles in your menu colours, like the POS and kiosk', preview: '🟧' }
                         ].map(opt => (
                             <button
                                 key={opt.value}
