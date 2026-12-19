@@ -76,7 +76,7 @@ function SomeOf({ group, prefix, quantities, onStep }) {
 
 function Question({ group, count, children }) {
     return (
-        <section aria-label={questionName(group)}>
+        <section aria-label={questionName(group)} className="flex-shrink-0">
             <div className="flex items-center gap-2 mb-2 min-h-[24px]">
                 <h3 className="text-[17px] font-extrabold leading-tight text-pos-text">{questionName(group)}</h3>
                 <Hint group={group} count={count} />
@@ -118,7 +118,7 @@ export default function OrderItemSheetV2({ open, onClose, item, color, vars, cus
                 </div>
 
                 <div className={`pos-tint-${color} flex-1 min-h-0 overflow-y-auto p-4 flex flex-col gap-[18px]`}>
-                    {item.description && <p className="text-[15px] leading-relaxed text-pos-muted line-clamp-3">{item.description}</p>}
+                    {item.description && <p className="text-[15px] leading-relaxed text-pos-muted line-clamp-3 flex-shrink-0">{item.description}</p>}
                     {(item.customization_options || []).map(group => {
                         const value = customizations[group.name];
                         if (group.type === 'multiple') {
