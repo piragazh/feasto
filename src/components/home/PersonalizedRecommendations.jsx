@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { base44 } from '@/api/base44Client';
+import { myReviews } from '@/lib/reviews';
 import { useQuery } from '@tanstack/react-query';
 import RestaurantCard from './RestaurantCard';
 import { Sparkles } from 'lucide-react';
