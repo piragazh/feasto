@@ -302,10 +302,16 @@
       }
     },
     "rating": {
-      "type": "number"
+      "type": "number",
+      "description": "Average of approved MealDrop reviews, 1 decimal. Set only by the reviews function - never typed in. Empty when there are no reviews."
     },
     "review_count": {
-      "type": "number"
+      "type": "number",
+      "description": "Number of approved MealDrop reviews. Set only by the reviews function."
+    },
+    "google_review_url": {
+      "type": "string",
+      "description": "The restaurant's Google 'write a review' link (from Google Business Profile > Ask for reviews). Offered to every customer after they leave a MealDrop review."
     },
     "show_review_count": {
       "type": "boolean",
@@ -591,11 +597,30 @@
       "items": {
         "type": "object",
         "properties": {
-          "id": { "type": "string" },
-          "name": { "type": "string" },
-          "categories": { "type": "array", "items": { "type": "string" }, "description": "Menu categories this station makes. Empty = takes everything not claimed elsewhere (or, with order_types set, every line of those order types)." },
-          "order_types": { "type": "array", "items": { "type": "string" }, "description": "Only orders of these types (dine_in, takeaway, collection, delivery). Empty = all." },
-          "is_default": { "type": "boolean", "description": "Receives lines no other station claims." }
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Menu categories this station makes. Empty = takes everything not claimed elsewhere (or, with order_types set, every line of those order types)."
+          },
+          "order_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only orders of these types (dine_in, takeaway, collection, delivery). Empty = all."
+          },
+          "is_default": {
+            "type": "boolean",
+            "description": "Receives lines no other station claims."
+          }
         }
       }
     },
