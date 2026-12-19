@@ -1,6 +1,6 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { base44 } from '@/api/base44Client';
+import { publicReviews } from '@/lib/reviews';
 import { Card, CardContent } from "@/components/ui/card";
 import { Star, User } from 'lucide-react';
 import { format } from 'date-fns';
@@ -9,11 +9,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 export default function ReviewsSection({ restaurantId }) {
     const { data: reviews = [], isLoading } = useQuery({
         queryKey: ['restaurant-reviews', restaurantId],
-        queryFn: async () => {
-            const allReviews = await base44.entities.Review.filter({ restaurant_id: restaurantId }, '-created_date', 50);
-            // Only show approved reviews (or reviews without moderation status for backward compatibility)
-            return allReviews.filter(r => !r.moderation_status || r.moderation_status === 'approved');
-        },
+        // Approved reviews only, without emails (the server decides what is public).
+        queryFn: () => publicReviews(restaurantId, 50),
         enabled: !!restaurantId,
     });
 
@@ -42,6 +39,10 @@ export default function ReviewsSection({ restaurantId }) {
     return (
         <div>
             <h2 className="text-2xl font-bold text-gray-900 mb-6">Customer Reviews</h2>
+            <p className="text-xs text-gray-500 -mt-4 mb-6">
+                Every review comes from a customer who ordered here and is shown whatever its rating.
+                Restaurants can reply but cannot edit or remove reviews.
+            </p>
 
             {reviews.length > 0 ? (
                 <div className="space-y-6">
