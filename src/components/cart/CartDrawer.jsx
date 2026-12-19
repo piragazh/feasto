@@ -75,9 +75,9 @@ export default function CartDrawer({ open, onOpenChange, cart, updateQuantity, r
         const ctaOff = subtotal < minimumOrder;
         return (
             <Sheet open={open} onOpenChange={onOpenChange}>
-                <SheetContent data-pos-v2="light" style={vars} className="order-v2 w-full sm:max-w-lg flex flex-col p-0 gap-0 bg-pos-ground text-pos-text border-pos-line">
+                <SheetContent data-pos-v2="light" style={vars} className="order-v2 w-full sm:max-w-lg flex flex-col p-0 gap-0 bg-pos-ground text-pos-text border-pos-line [&>button.absolute]:hidden">
                     <SheetHeader className="px-4 py-3 bg-pos-surface border-b border-pos-line text-left space-y-0">
-                        <div className="flex items-center gap-3 pr-10">
+                        <div className="flex items-center gap-3">
                             <button type="button" onClick={() => onOpenChange(false)} aria-label="Back to the menu"
                                 className={`${POS_FOCUS} w-11 h-11 rounded-[14px] bg-pos-ground flex items-center justify-center flex-shrink-0`}>
                                 <ArrowLeft className="h-5 w-5" aria-hidden="true" />
@@ -128,9 +128,7 @@ export default function CartDrawer({ open, onOpenChange, cart, updateQuantity, r
                             </ul>
                         )}
                         {cart.length > 0 && restaurantId && (
-                            <div className="rounded-[18px] bg-pos-surface border border-pos-line overflow-hidden">
-                                <CartPromotions restaurantId={restaurantId} subtotal={subtotal} onPromotionApply={onPromotionApply} />
-                            </div>
+                            <CartPromotions restaurantId={restaurantId} subtotal={subtotal} onPromotionApply={onPromotionApply} />
                         )}
                         <CartQuickAddContainer restaurantId={restaurantId} onAddToCart={onAddItem} onClose={() => onOpenChange(false)} />
                     </div>
