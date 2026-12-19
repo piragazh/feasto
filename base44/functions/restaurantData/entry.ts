@@ -37,7 +37,7 @@
  *   write           { entity, op, id?, data?, items? }
  *                   entity: MenuItem | Coupon | StaffMember | StaffPayRate | Order | RestaurantTable | Customer
  *                           | Promotion | MealDeal | DeliveryZone
- *                           | NotificationTemplate | RestaurantMessage (update/delete) | Review (update)
+ *                           | NotificationTemplate | RestaurantMessage (update/delete)
  *                           | Screen | MediaFile | PromotionalContent | MediaWallContent | MediaWallPlaylist
  *                           | LayoutTemplate | WidgetConfiguration | WidgetLayout
  *   count_shared_file_download { id }  - a restaurant opened a shared file
@@ -67,11 +67,11 @@ const OPS = {
     Promotion:       ['create', 'update', 'delete'],
     MealDeal:        ['create', 'update', 'delete'],
     DeliveryZone:    ['create', 'update', 'delete'],
-    // A restaurant's own message templates, its copy of platform messages
-    // (read / delete), and replies to or moderation of its reviews.
+    // A restaurant's own message templates and its copy of platform messages
+    // (read / delete). Review replies go through the reviews function, which
+    // only lets a restaurant change its reply - never the stars, words or status.
     NotificationTemplate: ['create', 'update', 'delete'],
     RestaurantMessage:    ['update', 'delete'],
-    Review:               ['update'],
     // Screen Studio: a restaurant's own screens, media, ads, playlists,
     // templates and widgets. Platform templates (no restaurant) stay admin-only.
     Screen:               ['create', 'update', 'delete', 'bulkCreate'],
