@@ -10,6 +10,8 @@ import { Plus, Minus } from 'lucide-react';
 import { Badge } from "@/components/ui/badge";
 import { toast } from 'sonner';
 import { useMoney } from '@/lib/MoneyContext';
+import { missingChoice, stepChoice } from '@/lib/orderDesign';
+import OrderItemSheetV2 from '@/components/order/v2/OrderItemSheetV2';
 
 const ALLERGEN_ICONS = {
     gluten: '🌾', crustaceans: '🦞', eggs: '🥚', fish: '🐟', peanuts: '🥜',
@@ -17,7 +19,8 @@ const ALLERGEN_ICONS = {
     sesame: '🌱', sulphites: '🍷', lupin: '🌸', molluscs: '🐚'
 };
 
-export default function ItemCustomizationModal({ item: itemProp, open, onClose, onAddToCart }) {
+/** design 'tiles': the new design (OrderItemSheetV2), with color and vars from the menu. */
+export default function ItemCustomizationModal({ item: itemProp, open, onClose, onAddToCart, design, color = 'grey', vars }) {
     // Option groups with nothing in them are not shown (src/lib/option-groups.js).
     const item = useMemo(() => withUsableOptions(itemProp), [itemProp]);
     const { money } = useMoney();
@@ -177,6 +180,41 @@ export default function ItemCustomizationModal({ item: itemProp, open, onClose, 
     if (!item) return null;
 
     const hasCustomizations = item.customization_options?.length > 0;
+
+    if (design === 'tiles') {
+        const groups = item.customization_options || [];
+        const pick = (name, label) => {
+            const group = groups.find(g => g.name === name);
+            if (group?.type === 'meal_upgrade' && label !== 'Meal') {
+                // Leaving the meal: its drink and sides no longer apply, or count in the price.
+                setCustomizations(prev => ({ ...prev, [name]: label, [`${name}_meal_customizations`]: {} }));
+                setItemQuantities(prev => Object.fromEntries(Object.entries(prev).map(([k, v]) => [k, k.startsWith(`${name}_meal_`) ? 0 : v])));
+                return;
+            }
+            handleSingleChoice(name, label);
+        };
+        const pickMeal = (name, sub, label) => setCustomizations(prev => ({
+            ...prev,
+            [`${name}_meal_customizations`]: { ...(prev[`${name}_meal_customizations`] || {}), [sub]: label },
+        }));
+        const step = (args) => {
+            const next = stepChoice({ customizations, itemQuantities }, args);
+            if (!next) {
+                const max = Number(args.max) > 0 ? Number(args.max) : 10;
+                toast.error(`You can choose up to ${max} here`);
+                return;
+            }
+            setCustomizations(next.customizations);
+            setItemQuantities(next.itemQuantities);
+        };
+        const missing = missingChoice(item, customizations);
+        return (
+            <OrderItemSheetV2 open={open} onClose={onClose} item={item} color={color} vars={vars}
+                customizations={customizations} itemQuantities={itemQuantities} quantity={quantity} setQuantity={setQuantity}
+                onSingle={pick} onMealSingle={pickMeal} onStep={step} missing={missing} total={calculatePrice()}
+                onAdd={() => (missing ? toast.error(`Please choose ${missing.name}`) : handleAddToCart())} />
+        );
+    }
 
     return (
         <Dialog open={open} onOpenChange={onClose}>
