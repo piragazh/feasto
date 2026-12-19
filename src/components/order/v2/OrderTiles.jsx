@@ -40,7 +40,7 @@ export function OrderTile({ item, color, icon, inBasket = 0, promotion, offLabel
                     style={{ background: 'var(--order-accent, #C2410C)', color: 'var(--order-on-accent, #fff)' }}>{inBasket}</span>
             )}
             <span className="px-1 pt-2 text-[15px] font-bold leading-snug line-clamp-2">{item.name}</span>
-            {item.description && <span className="hidden sm:block px-1 mt-0.5 text-[13px] leading-snug text-pos-muted line-clamp-2">{item.description}</span>}
+            {item.description && <span className="hidden sm:line-clamp-2 px-1 mt-0.5 text-[13px] leading-snug text-pos-muted">{item.description}</span>}
             <span className="mt-auto pt-2 px-1 pb-0.5 flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 min-w-0">
                     <span className="text-lg sm:text-xl font-extrabold tabular-nums">{Number(item.price) > 0 || !hasOptions ? money(item.price) : <span className="text-[15px]">See options</span>}</span>
