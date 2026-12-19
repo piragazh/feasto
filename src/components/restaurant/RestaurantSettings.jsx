@@ -56,6 +56,7 @@ export default function RestaurantSettings({ restaurantId, onOpenBranding }) {
         collection_enabled: false,
         accepts_cash_on_delivery: true,
         show_review_count: true,
+        google_review_url: '',
         logo_url: '',
         food_hygiene_rating: '',
         food_hygiene_certificate_url: '',
@@ -132,6 +133,7 @@ export default function RestaurantSettings({ restaurantId, onOpenBranding }) {
                 collection_enabled: restaurant.collection_enabled || false,
                 accepts_cash_on_delivery: restaurant.accepts_cash_on_delivery ?? true,
                 show_review_count: restaurant.show_review_count ?? true,
+                google_review_url: restaurant.google_review_url || '',
                 logo_url: restaurant.logo_url || '',
                 food_hygiene_rating: restaurant.food_hygiene_rating || '',
                 food_hygiene_certificate_url: restaurant.food_hygiene_certificate_url || '',
@@ -239,6 +241,7 @@ export default function RestaurantSettings({ restaurantId, onOpenBranding }) {
             collection_enabled: formData.collection_enabled,
             accepts_cash_on_delivery: formData.accepts_cash_on_delivery,
             show_review_count: Boolean(formData.show_review_count),
+            google_review_url: (formData.google_review_url || '').trim(),
             // logo_url is owned by Brand Studio — not saved here.
             food_hygiene_rating: formData.food_hygiene_rating ? parseInt(formData.food_hygiene_rating) : null,
             food_hygiene_certificate_url: formData.food_hygiene_certificate_url,
@@ -672,6 +675,19 @@ export default function RestaurantSettings({ restaurantId, onOpenBranding }) {
                                         Show number of reviews in the rating badge on restaurant page
                                     </p>
                                 </div>
+                            </div>
+                            <div className="p-4 bg-blue-50 rounded-lg border border-blue-200 md:col-span-2">
+                                <Label className="text-sm font-semibold">Google review link</Label>
+                                <p className="text-xs text-gray-600 mt-1 mb-2">
+                                    In Google Business Profile, choose "Ask for reviews" and copy the link. After a customer reviews an order here,
+                                    they're invited to post on Google too. Everyone is asked, whatever their stars, as Google requires.
+                                </p>
+                                <Input
+                                    type="url"
+                                    value={formData.google_review_url}
+                                    onChange={(e) => setFormData({ ...formData, google_review_url: e.target.value })}
+                                    placeholder="https://g.page/r/.../review"
+                                />
                             </div>
                         </div>
 
