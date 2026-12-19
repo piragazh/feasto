@@ -128,7 +128,7 @@ export default function RestaurantCardDark({ restaurant, distance, showFavoriteB
                             </h3>
                             <div className="flex items-center gap-1 bg-white/20 backdrop-blur-sm border border-white/30 px-2.5 py-1.5 rounded-xl flex-shrink-0">
                                 <Star className="h-4 w-4 fill-yellow-400 text-yellow-400" />
-                                <span className="font-bold text-sm text-white">{restaurant.rating?.toFixed(1) || '4.5'}</span>
+                                <span className="font-bold text-sm text-white">{restaurant.review_count > 0 && restaurant.rating ? restaurant.rating.toFixed(1) : 'New'}</span>
                             </div>
                         </div>
                         <div className="flex items-center gap-2 flex-wrap">

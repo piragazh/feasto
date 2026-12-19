@@ -162,7 +162,7 @@ export default function RestaurantCard({ restaurant, distance, showFavoriteButto
                             </h3>
                             <div className="flex items-center gap-1 bg-gradient-to-br from-orange-50 to-orange-100 px-2.5 py-1.5 rounded-xl whitespace-nowrap shadow-sm">
                                 <Star className="h-4 w-4 fill-orange-500 text-orange-500" />
-                                <span className="font-bold text-sm text-gray-900">{restaurant.rating?.toFixed(1) || '4.5'}</span>
+                                <span className="font-bold text-sm text-gray-900">{restaurant.review_count > 0 && restaurant.rating ? restaurant.rating.toFixed(1) : 'New'}</span>
                                 <span className="text-gray-600 text-xs hidden sm:inline">({restaurant.review_count || 0})</span>
                             </div>
                         </div>

@@ -108,7 +108,7 @@ export default function RestaurantCardHorizontal({ restaurant, distance, showFav
                                 </h3>
                                 <div className="flex items-center gap-0.5 bg-orange-50 px-2 py-1 rounded-lg flex-shrink-0">
                                     <Star className="h-3.5 w-3.5 fill-orange-500 text-orange-500" />
-                                    <span className="font-bold text-xs text-gray-900">{restaurant.rating?.toFixed(1) || '4.5'}</span>
+                                    <span className="font-bold text-xs text-gray-900">{restaurant.review_count > 0 && restaurant.rating ? restaurant.rating.toFixed(1) : 'New'}</span>
                                 </div>
                             </div>
                             <div className="flex flex-wrap gap-1 mb-2">
