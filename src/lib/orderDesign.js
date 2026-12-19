@@ -13,13 +13,36 @@
  */
 export const TILES = 'tiles';
 
-/** Is the new design on for this visit? search is location.search. */
-export function tilesDesignOn(restaurant, search = '') {
+const PREVIEW_KEY = 'mealdrop.order.design';
+
+function sessionStore() {
+    try { return typeof window !== 'undefined' ? window.sessionStorage : null; } catch { return null; }
+}
+
+/**
+ * Is the new design on for this visit? search is location.search. A ?design=
+ * preview is remembered for the browser tab, so it carries on to the checkout.
+ */
+export function tilesDesignOn(restaurant, search = '', store = sessionStore()) {
     let asked = '';
     try { asked = new URLSearchParams(search).get('design') || ''; } catch { asked = ''; }
+    if (asked === TILES || asked === 'classic') {
+        try { store?.setItem(PREVIEW_KEY, asked); } catch { /* private mode */ }
+    } else {
+        try { asked = store?.getItem(PREVIEW_KEY) || ''; } catch { asked = ''; }
+    }
     if (asked === TILES) return true;
     if (asked === 'classic') return false;
     return restaurant?.menu_layout === TILES;
+}
+
+/**
+ * The colour of main buttons: the restaurant's brand colour when text on it is
+ * readable (4.5:1), else the POS's dark orange. As CSS variables.
+ */
+export function orderAccentVars(brand, contrast) {
+    const ok = brand?.primary && brand?.onPrimary && contrast(brand.primary, brand.onPrimary) >= 4.5;
+    return { '--order-accent': ok ? brand.primary : '#C2410C', '--order-on-accent': ok ? brand.onPrimary : '#ffffff' };
 }
 
 const empty = (v) => !v || (Array.isArray(v) && v.length === 0);

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { tilesDesignOn, missingChoice, missingLabel, questionName, choicesText, stepChoice } from '../orderDesign';
+import { tilesDesignOn, orderAccentVars, missingChoice, missingLabel, questionName, choicesText, stepChoice } from '../orderDesign';
 
 const burger = {
     customization_options: [
@@ -12,11 +12,27 @@ const burger = {
 
 describe('tilesDesignOn', () => {
     it('follows the restaurant, and a link can preview or turn it off', () => {
-        expect(tilesDesignOn({ menu_layout: 'tiles' })).toBe(true);
-        expect(tilesDesignOn({ menu_layout: 'grid' })).toBe(false);
-        expect(tilesDesignOn({ menu_layout: 'grid' }, '?id=1&design=tiles')).toBe(true);
-        expect(tilesDesignOn({ menu_layout: 'tiles' }, '?design=classic')).toBe(false);
-        expect(tilesDesignOn(null)).toBe(false);
+        expect(tilesDesignOn({ menu_layout: 'tiles' }, '', null)).toBe(true);
+        expect(tilesDesignOn({ menu_layout: 'grid' }, '', null)).toBe(false);
+        expect(tilesDesignOn({ menu_layout: 'grid' }, '?id=1&design=tiles', null)).toBe(true);
+        expect(tilesDesignOn({ menu_layout: 'tiles' }, '?design=classic', null)).toBe(false);
+        expect(tilesDesignOn(null, '', null)).toBe(false);
+    });
+    it('remembers a preview for the tab, so checkout matches the menu', () => {
+        const box = new Map();
+        const store = { getItem: k => box.get(k) ?? null, setItem: (k, v) => box.set(k, v) };
+        expect(tilesDesignOn({ menu_layout: 'list' }, '?design=tiles', store)).toBe(true);
+        expect(tilesDesignOn({ menu_layout: 'list' }, '', store)).toBe(true);
+        expect(tilesDesignOn({ menu_layout: 'tiles' }, '?design=classic', store)).toBe(false);
+        expect(tilesDesignOn({ menu_layout: 'tiles' }, '', store)).toBe(false);
+    });
+});
+
+describe('orderAccentVars', () => {
+    it('keeps a readable brand colour and replaces a pale one', () => {
+        const contrast = (a) => (a === '#111111' ? 12 : 2.8);
+        expect(orderAccentVars({ primary: '#111111', onPrimary: '#ffffff' }, contrast)['--order-accent']).toBe('#111111');
+        expect(orderAccentVars({ primary: '#f97316', onPrimary: '#ffffff' }, contrast)).toEqual({ '--order-accent': '#C2410C', '--order-on-accent': '#ffffff' });
     });
 });
 

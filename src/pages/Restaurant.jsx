@@ -21,7 +21,7 @@ import RestaurantSectionErrorBoundary from '@/components/restaurant/RestaurantSe
 import TemporaryClosureBanner from '@/components/restaurant/TemporaryClosureBanner';
 import { sellsAt, inHours, nextOpening, restaurantTz } from '@/lib/item-availability';
 import { sanitizeBranding, brandTokens, ensureBrandFont, contrastRatio } from '@/lib/branding';
-import { tilesDesignOn } from '@/lib/orderDesign';
+import { tilesDesignOn, orderAccentVars } from '@/lib/orderDesign';
 import { itemColor, categoryColor } from '@/lib/posTileColors';
 import { OrderTile, OrderTileGrid, OrderCategoryChips, OrderTypeSwitch } from '@/components/order/v2/OrderTiles';
 import { OrderBasketBar, OrderBasketPanel, lineKey } from '@/components/order/v2/OrderBasket';
@@ -1058,8 +1058,7 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
     const tileColors = { categoryColors: restaurant?.category_colors, categories };
     const menuById = new Map(menuItems.map(i => [i.id, i]));
     const colorOfLine = (line) => itemColor(menuById.get(line.menu_item_id) || {}, tileColors);
-    const orderAccent = contrastRatio(brand.primary, brand.onPrimary) >= 4.5 ? brand.primary : '#C2410C';
-    const orderVars = { '--order-accent': orderAccent, '--order-on-accent': orderAccent === brand.primary ? brand.onPrimary : '#ffffff' };
+    const orderVars = orderAccentVars(brand, contrastRatio);
     const inBasket = {};
     for (const line of cart) inBasket[line.menu_item_id] = (inBasket[line.menu_item_id] || 0) + (Number(line.quantity) || 0);
     const closedNow = !!restaurant?.temporary_closure?.enabled;
