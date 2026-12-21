@@ -274,6 +274,23 @@ Deno.serve(async (req) => {
             return errorResponse('INVALID_ITEMS', 'items must be a non-empty array');
         }
 
+        // ── 4a. Money a customer can't choose (21 Dec 2026 audit) ──────────────
+        // Refused BEFORE the card is charged (verifyAndCreateOrder repeats it).
+        // A negative delivery fee turned a GBP 25 order into GBP 5, and 0.2 of an
+        // item was accepted.
+        for (const it of items) {
+            const q = Number(it?.quantity ?? it?.qty ?? 1);
+            if (!Number.isInteger(q) || q < 1 || q > 99) {
+                return errorResponse('INVALID_QUANTITY', `Invalid quantity for "${it?.name || 'an item'}". Please refresh and try again.`);
+            }
+        }
+        for (const [v, label] of [[delivery_fee, 'delivery fee'], [small_order_surcharge, 'small order charge'], [discount, 'discount']]) {
+            if (v === undefined || v === null) continue;
+            if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
+                return errorResponse('INVALID_AMOUNT', `Invalid ${label}. Please refresh and try again.`);
+            }
+        }
+
         // ── 4b. Every item can be sold ONLINE at the time the order is for ───
         // Payment is taken BEFORE verifyAndCreateOrder checks the basket, so an
         // item that is POS-only, switched off, or outside its hours must be
