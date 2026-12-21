@@ -21,7 +21,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { base44 } from '@/api/base44Client';
 import {
-    ArrowLeft, CreditCard, Banknote, CheckCircle2, Loader2,
+    ArrowLeft, CreditCard, Banknote, Loader2,
     XCircle, AlertTriangle, Clock, RotateCcw, ShieldCheck, UserRound, Printer, QrCode
 } from 'lucide-react';
 import KioskScanToPay from './KioskScanToPay';
@@ -29,7 +29,6 @@ import { defaultKioskMethod, kioskMethodOrder } from '@/lib/kiosk-scan-to-pay';
 import { StaffHelpBanner } from './KioskStaffHelp';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { KioskButton, KioskFigure, KioskState, KioskTopBar } from './v2/KioskUI';
-import { toast } from 'sonner';
 import { printWithCentralizedConfig } from '@/lib/printUtils';
 import { getKioskPaymentOptions } from '@/lib/kioskTerminalReadiness';
 import { functionErrorMessage } from '@/lib/kiosk-payment';
