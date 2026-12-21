@@ -9,8 +9,11 @@ import fs from 'node:fs';
 
 const load = (name) => fs.readFileSync(new URL(`../base44/functions/${name}/entry.ts`, import.meta.url), 'utf8')
     .split('\n').filter((l) => !/^import /.test(l)).join('\n');
-const checks = []; const ck = (l, ok, d = '') => { checks.push(!!ok); console.log(`  ${ok ? '✓' : '✗ WRONG'}  ${l.padEnd(70)} ${typeof d === 'string' ? d : JSON.stringify(d)}`); };
-const quiet = async (fn) => { const s = [console.log, console.warn, console.error]; console.log = console.warn = console.error = () => {}; try { return await fn(); } finally { [console.log, console.warn, console.error] = s; } };
+const checks = []; const ck = (l, ok, d = '') => { checks.push(!!ok); REAL[0](`  ${ok ? '✓' : '✗ WRONG'}  ${l.padEnd(70)} ${typeof d === 'string' ? d : JSON.stringify(d)}`); };
+const REAL = [console.log, console.warn, console.error];
+const mute = () => { console.log = console.warn = console.error = () => {}; };
+const unmute = () => { [console.log, console.warn, console.error] = REAL; };
+const quiet = async (fn) => { mute(); try { return await fn(); } finally { unmute(); } };
 
 function world({ user = { email: 'admin@md', role: 'admin' } } = {}) {
     let n = 0;
@@ -54,9 +57,11 @@ function world({ user = { email: 'admin@md', role: 'admin' } } = {}) {
     const env = { STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_WEBHOOK_SECRET: 'whsec_x', AI_CORE_API_KEY: 'k', SCHEDULED_DIGEST_SECRET: 'sched' };
     const handlers = {};
     const client = () => ({ auth: { me: async () => user }, asServiceRole: { entities, functions: { invoke: async () => ({ data: {} }) } } });
+    mute();
     for (const name of ['verifyAndCreateOrder', 'createPaymentIntent', 'stripeWebhook', 'rejectOrderWithRefund', 'posVoidOrder', 'reconcileOrphanedPayments']) {
-        quiet(async () => new Function('Deno', 'createClientFromRequest', 'Stripe', load(name))({ serve: (f) => { handlers[name] = f; }, env: { get: (k) => env[k] } }, client, FakeStripe));
+        new Function('Deno', 'createClientFromRequest', 'Stripe', load(name))({ serve: (f) => { handlers[name] = f; }, env: { get: (k) => env[k] } }, client, FakeStripe);
     }
+    unmute();
     const call = (name, body, headers = {}) => quiet(async () => {
         const r = await handlers[name](new Request('http://x', { method: 'POST', body: JSON.stringify(body), headers: { 'stripe-signature': 's', authorization: 'Bearer t', ...headers } }));
         const j = await r.json(); return { http: r.status, ...j };
