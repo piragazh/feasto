@@ -16,6 +16,13 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 import Stripe from 'npm:stripe';
 
+// Card, Apple Pay and Google Pay are all Stripe payments - including kiosk
+// Scan to Pay orders, which are always one of the three. Only 'card' used to be
+// refunded, so a rejected Apple Pay / Google Pay order kept the customer's money.
+const STRIPE_METHODS = ['card', 'apple_pay', 'google_pay'];
+/** Paid through MealDrop's Stripe (a real PaymentIntent, not a card-machine ref). */
+const isStripePaid = (o) => STRIPE_METHODS.includes(o?.payment_method) && String(o?.payment_intent_id || '').startsWith('pi_');
+
 Deno.serve(async (req) => {
   try {
     const base44 = createClientFromRequest(req);
@@ -62,7 +69,7 @@ Deno.serve(async (req) => {
     // crashed after cancelling) resumes at the refund step instead of silently reporting success.
     let resumeRefund = false;
     if (['cancelled', 'refunded'].includes(order.status)) {
-      if (order.status === 'cancelled' && order.payment_method === 'card' && order.payment_intent_id) {
+      if (order.status === 'cancelled' && isStripePaid(order)) {
         const pts = await base44.asServiceRole.entities.PaymentTransaction.filter({
           payment_intent_id: order.payment_intent_id,
         });
@@ -138,14 +145,19 @@ Deno.serve(async (req) => {
     // AUTO-REFUND LOGIC: Only for paid card orders
     // ─────────────────────────────────────────────────────────────────────────
 
-    // Check if payment was by card and was actually authorized
-    if (order.payment_method !== 'card' || !order.payment_intent_id) {
-      // No refund needed — unpaid, cash, or pay-at-counter
-      console.log(`[REJECT] No refund needed for ${order_id}: payment_method=${order.payment_method}`);
+    // Check if payment went through MealDrop's Stripe
+    if (!isStripePaid(order)) {
+      // A card taken on the restaurant's own card machine (till, kiosk reader)
+      // is not in MealDrop's Stripe: it can only be refunded on that machine.
+      const onMachine = STRIPE_METHODS.includes(order.payment_method) && order.payment_status === 'paid_card';
+      console.log(`[REJECT] No Stripe refund for ${order_id}: payment_method=${order.payment_method}${onMachine ? ' (card machine)' : ''}`);
       return Response.json({
         success: true,
-        message: 'Order rejected. No refund issued (unpaid or cash payment)',
+        message: onMachine
+          ? 'Order rejected. This card payment was taken on your card machine - refund it there.'
+          : 'Order rejected. No refund issued (unpaid or cash payment)',
         refunded: false,
+        ...(onMachine ? { refund_on_card_machine: true } : {}),
       });
     }
 
@@ -194,7 +206,7 @@ Deno.serve(async (req) => {
           rejection_reason: rejection_reason.slice(0, 200),
           actor_email: user.email,
         },
-      });
+      }, { idempotencyKey: `reject_refund_${order_id}` });
 
       refundId = refund.id;
       refundResult = refund;
