@@ -772,12 +772,8 @@ Deno.serve(async (req) => {
             });
         }
 
-        let order = null;
-        try {
-            order = await base44.asServiceRole.entities.Order.create(orderPayload);
-        } catch (createErr) {
-            throw createErr; // the outer catch hands a Scan to Pay record back
-        }
+        // If this throws, the outer catch hands a locked Scan to Pay record back.
+        const order = await base44.asServiceRole.entities.Order.create(orderPayload);
 
         if (isQrOrder && order?.id) {
             qrLockedId = null; // the order exists: never hand this payment back
