@@ -49,12 +49,6 @@ const DEFAULT_ROLE_PERMISSIONS = {
 };
 
 /**
- * Verify an HMAC-signed token from posVerifyStaffPin or posAuthorizeAction.
- *
- * The UI hides actions a role lacks, but hiding is not enforcement - anyone can
- * call this function directly. This is where the decision is actually made.
- */
-/**
  * Refund a voided Stripe-paid order in full. Safe to repeat (idempotency key;
  * an already-refunded charge counts as done). Never throws.
  */
@@ -100,6 +94,12 @@ async function refundVoided(base44, order, actor, reasonCode) {
     return { refunded: !!refundId, refund_id: refundId };
 }
 
+/**
+ * Verify an HMAC-signed token from posVerifyStaffPin or posAuthorizeAction.
+ *
+ * The UI hides actions a role lacks, but hiding is not enforcement - anyone can
+ * call this function directly. This is where the decision is actually made.
+ */
 async function verifySignedToken(token) {
     try {
         if (!token || typeof token !== 'string') return null;
