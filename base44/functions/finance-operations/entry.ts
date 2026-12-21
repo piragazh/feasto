@@ -501,6 +501,14 @@ async function restaurantBalances(ctx: Ctx, company: any, body: any) {
 // order_ids; voiding the payout releases it automatically.
 const PAYOUT_SETTLED = new Set(["delivered", "collected", "refund_rejected_by_restaurant", "refunded"]);
 const NOT_ONLINE = new Set(["pos", "kiosk", "third_party"]);
+// Kiosk Scan to Pay: paid on the customer's phone into MealDrop's Stripe, so it
+// IS money we owe the restaurant. No commission; Stripe's card fee is passed on.
+const isScanToPay = (o: any) => o?.order_source === "kiosk" && o?.kiosk_scan_to_pay === true;
+const inMarketplace = (o: any) => !NOT_ONLINE.has(String(o?.order_source || "online")) || isScanToPay(o);
+// Stripe's fee for a Scan to Pay order, in pence: the one Stripe reported, else a
+// standard UK-card estimate (1.5% + 20p) so a payout never forgets the fee.
+const scanToPayFeePence = (o: any) => Number.isFinite(Number(o?.stripe_fee)) && o?.stripe_fee !== null && o?.stripe_fee !== ""
+  ? toPence(o.stripe_fee) : Math.round(Math.max(0, toPence(o?.total)) * 0.015 + 20);
 const CARD_METHODS = new Set(["card", "apple_pay", "google_pay"]);
 const CARD_PAID = new Set(["payment_confirmed", "paid_card"]);
 const toPence = (v: unknown) => Math.round((Number(v) || 0) * 100);
@@ -551,7 +559,7 @@ async function buildPayout(ctx: Ctx, body: any) {
   const live = (await all(ctx.db.Payout, { restaurant_id: restaurantId })).filter(isLivePayout)
     .sort((a: any, b: any) => Date.parse(a.period_end) - Date.parse(b.period_end));
   const last = live[live.length - 1] || null;
-  const online = (await all(ctx.db.Order, { restaurant_id: restaurantId })).filter((o: any) => !NOT_ONLINE.has(String(o.order_source || "online")));
+  const online = (await all(ctx.db.Order, { restaurant_id: restaurantId })).filter(inMarketplace);
 
   // Periods are continuous: each payout starts the instant the last one ended.
   let periodStart: string;
@@ -580,8 +588,8 @@ async function buildPayout(ctx: Ctx, body: any) {
       if (o.status === "refunded" && o.refund_approved_date && Date.parse(o.refund_approved_date) <= made) refundDone.add(o.id);
     }
   }
-  const c = { gross: 0, card: 0, cash: 0, refundsDeducted: 0, refundsPlatform: 0, cashRefunds: 0, cancelledValue: 0, unpaidCardValue: 0, heldValue: 0, delivery: 0, collection: 0, dineIn: 0 };
-  const n = { paid: 0, late: 0, held: 0, cancelled: 0, unpaidCard: 0, refunded: 0, earlierRefunds: 0, disputed: 0, delivery: 0, collection: 0, dineIn: 0 };
+  const c = { gross: 0, card: 0, cash: 0, refundsDeducted: 0, refundsPlatform: 0, cashRefunds: 0, cancelledValue: 0, unpaidCardValue: 0, heldValue: 0, delivery: 0, collection: 0, dineIn: 0, qr: 0, qrFees: 0 };
+  const n = { paid: 0, late: 0, held: 0, cancelled: 0, unpaidCard: 0, refunded: 0, earlierRefunds: 0, disputed: 0, delivery: 0, collection: 0, dineIn: 0, qr: 0, qrFeeEstimated: 0 };
   const orderIds: string[] = [], refundIds: string[] = [];
   for (const o of online) {
     const created = Date.parse(o.created_date);
@@ -602,8 +610,12 @@ async function buildPayout(ctx: Ctx, body: any) {
       continue;
     }
     if (o.status === "cancelled") { if (created >= startMs) { n.cancelled++; c.cancelledValue += total; } continue; }
+    const qr = isScanToPay(o);
     // Unfinished or refund still being decided: wait for a later payout, never drop.
-    if (!PAYOUT_SETTLED.has(o.status)) { n.held++; c.heldValue += total; continue; }
+    // A Scan to Pay order is money already taken, so it doesn't wait for the kitchen
+    // to mark it collected - only for a refund that is still being decided.
+    const settled = qr ? !["refund_requested", "refund_under_platform_review"].includes(o.status) : PAYOUT_SETTLED.has(o.status);
+    if (!settled) { n.held++; c.heldValue += total; continue; }
     // Card order whose payment never went through: no money to pay out or charge on.
     if (isCard && o.payment_status && !CARD_PAID.has(o.payment_status)) { n.unpaidCard++; c.unpaidCardValue += total; continue; }
     let kept = total;
@@ -614,10 +626,18 @@ async function buildPayout(ctx: Ctx, body: any) {
     orderIds.push(o.id);
     if (created < startMs) n.late++;
     if (o.status === "refund_rejected_by_restaurant") n.disputed++;
+    if (qr) {
+      // Stripe keeps its fee even when the payment is refunded, so it is passed on either way.
+      c.qrFees += scanToPayFeePence(o);
+      if (!Number.isFinite(Number(o.stripe_fee)) || o.stripe_fee === null || o.stripe_fee === "") n.qrFeeEstimated++;
+    }
     if (kept <= 0) continue;
     n.paid++;
-    c.gross += kept;
-    if (isCard) c.card += kept; else c.cash += kept;
+    if (qr) { n.qr++; c.qr += kept; }
+    else {
+      c.gross += kept; // the commission base: Scan to Pay is not in it
+      if (isCard) c.card += kept; else c.cash += kept;
+    }
     const type = o.order_type || "delivery";
     if (type === "delivery") { n.delivery++; c.delivery += kept; }
     else if (type === "collection" || type === "takeaway") { n.collection++; c.collection += kept; }
@@ -649,14 +669,14 @@ async function buildPayout(ctx: Ctx, body: any) {
   if (commissionType === "fixed") { months = monthEndsIn(periodStart, periodEnd); commission = toPence(restaurant.fixed_commission_amount) * months; }
   else commission = Math.round(c.gross * rate / 100);
   const broughtForward = last ? toPence(last.shortfall_amount) : 0;
-  const beforeReserve = c.card - commission - c.refundsDeducted - broughtForward + a.total;
+  const beforeReserve = c.card + c.qr - c.qrFees - commission - c.refundsDeducted - broughtForward + a.total;
   // Reserve: new restaurants (no payout yet) get the default; it's saved on the restaurant
   // when their first payout is generated. Never holds more than would be paid.
   const firstPayout = live.length === 0;
   const reservePct = Number(restaurant.reserve_percent ?? (firstPayout ? DEFAULT_RESERVE_PCT : 0)) || 0;
   const reserveUntil: string | null = restaurant.reserve_until || (firstPayout && reservePct > 0 ? ukEndOfDay(addDays(ukDay(periodStart), RESERVE_DAYS)) : null);
   const reserveHeld = reservePct > 0 && reserveUntil && endMs < Date.parse(reserveUntil)
-    ? Math.max(0, Math.min(Math.round(c.card * reservePct / 100), beforeReserve)) : 0;
+    ? Math.max(0, Math.min(Math.round((c.card + c.qr) * reservePct / 100), beforeReserve)) : 0;
   const raw = beforeReserve - reserveHeld;
   const net = Math.max(0, raw), shortfall = Math.max(0, -raw);
 
@@ -664,6 +684,7 @@ async function buildPayout(ctx: Ctx, body: any) {
   if (shortfall > 0) notes.push(`⚠️ Deductions exceeded card takings by £${fromPence(shortfall).toFixed(2)}. This is carried forward and taken from the next payout.`);
   if (broughtForward > 0) notes.push(`Includes £${fromPence(broughtForward).toFixed(2)} brought forward from the previous payout.`);
   if (n.late > 0) notes.push(`Includes ${n.late} order(s) from before this period that were completed late.`);
+  if (n.qr > 0 || c.qrFees > 0) notes.push(`Includes ${n.qr} kiosk Scan to Pay order(s): £${fromPence(c.qr).toFixed(2)}, less Stripe card fees of £${fromPence(c.qrFees).toFixed(2)}. No commission is charged on Scan to Pay.${n.qrFeeEstimated > 0 ? ` (${n.qrFeeEstimated} fee(s) estimated at 1.5% + 20p because Stripe had not reported them.)` : ""}`);
   if (n.disputed > 0) notes.push(`Includes ${n.disputed} order(s) where the restaurant declined a refund request.`);
   if (n.held > 0) notes.push(`ℹ️ ${n.held} order(s) (£${fromPence(c.heldValue).toFixed(2)}) not finished or refund pending — they'll be paid in a later payout once completed.`);
   if (n.unpaidCard > 0) notes.push(`ℹ️ ${n.unpaidCard} card order(s) (£${fromPence(c.unpaidCardValue).toFixed(2)}) were marked completed but the card payment never went through — not included.`);
@@ -684,6 +705,7 @@ async function buildPayout(ctx: Ctx, body: any) {
     delivery_orders: n.delivery, collection_orders: n.collection, dine_in_orders: n.dineIn,
     delivery_earnings: fromPence(c.delivery), collection_earnings: fromPence(c.collection),
     gross_earnings: fromPence(c.gross), card_payment_amount: fromPence(c.card), cash_payment_amount: fromPence(c.cash),
+    scan_to_pay_orders: n.qr, scan_to_pay_amount: fromPence(c.qr), scan_to_pay_card_fees: fromPence(c.qrFees),
     platform_commission: fromPence(commission), commission_type: commissionType,
     ...(commissionType === "percentage" ? { commission_rate: rate } : { fixed_commission_amount: fromPence(toPence(restaurant.fixed_commission_amount)), commission_months: months }),
     refunds_paid_by_platform: fromPence(c.refundsPlatform), refunds_paid_by_restaurant: fromPence(c.refundsDeducted),
