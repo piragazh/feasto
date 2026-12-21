@@ -33,6 +33,10 @@ Deno.serve(async (req: Request) => {
       // POS, kiosk and third-party (Uber/Deliveroo/Just Eat) orders are paid elsewhere.
       const CARD = new Set(["card", "apple_pay", "google_pay"]);
       const EXCLUDED_SOURCES = new Set(["pos", "kiosk", "third_party"]);
+      // Kiosk Scan to Pay is the exception: paid on the customer's phone into
+      // MealDrop's Stripe. No commission (the restaurant pays Stripe's fee instead,
+      // on the payout statement).
+      const isScanToPay = (o: any) => o?.order_source === "kiosk" && o?.kiosk_scan_to_pay === true;
       const orders: any[] = [];
       for (let skip = 0; skip < 20000; skip += 500) {
         const page = await db.entities.Order.filter({
@@ -40,6 +44,13 @@ Deno.serve(async (req: Request) => {
           status: { $in: ["delivered", "collected", "refunded"] }
         }, "-created_date", 500, skip);
         orders.push(...(page || []));
+        if (!page || page.length < 500) break;
+      }
+      // Scan to Pay orders are money taken whatever the kitchen status says.
+      const seen = new Set(orders.map((o: any) => o.id));
+      for (let skip = 0; skip < 20000; skip += 500) {
+        const page = await db.entities.Order.filter({ kiosk_scan_to_pay: true, payment_status: "paid_card" }, "-created_date", 500, skip);
+        for (const o of page || []) if (!seen.has(o.id) && o.status !== "cancelled") { orders.push(o); seen.add(o.id); }
         if (!page || page.length < 500) break;
       }
       const existing: any[] = [];
@@ -54,7 +65,8 @@ Deno.serve(async (req: Request) => {
       for (const order of orders) {
         if (!order?.id) continue;
         const source = String(order.order_source || "online");
-        const eligible = !EXCLUDED_SOURCES.has(source) && CARD.has(String(order.payment_method || ""));
+        const scanToPay = isScanToPay(order);
+        const eligible = (!EXCLUDED_SOURCES.has(source) || scanToPay) && CARD.has(String(order.payment_method || ""));
         const refundFields = order.status === "refunded"
           ? { refund_amount: roundMoney(Number(order.refund_amount ?? order.total ?? 0)), refund_paid_by: String(order.refund_paid_by || "restaurant"), ...((order.refund_approved_date || order.updated_date) ? { refunded_at: new Date(order.refund_approved_date || order.updated_date).toISOString() } : {}) }
           : {};
@@ -81,21 +93,23 @@ Deno.serve(async (req: Request) => {
         const gross = roundMoney(Math.max(0, Number(order.total || 0)));
         const configuredRate = Number(restaurant?.commission_rate ?? 15);
         const rate = Number.isFinite(configuredRate) && configuredRate >= 0 && configuredRate <= 100 ? configuredRate : 15;
-        const commission = Math.min(gross, restaurant?.commission_type === "fixed" ? roundMoney(Number(restaurant?.fixed_commission_amount || 0)) : roundMoney(gross * rate / 100));
+        const commission = scanToPay ? 0 : Math.min(gross, restaurant?.commission_type === "fixed" ? roundMoney(Number(restaurant?.fixed_commission_amount || 0)) : roundMoney(gross * rate / 100));
         await db.entities.FinanceOrderCommission.create({
           company_id: companyId, order_id: String(order.id), order_number: String(order.order_number || ""),
           restaurant_id: restaurantId, restaurant_name: String(order.restaurant_name || restaurant?.name || "Unknown restaurant"),
           ...(order.created_date ? { order_date: new Date(order.created_date).toISOString() } : {}),
-          order_source: source, currency: "GBP", gross_order_value: gross, commission_rate: rate,
+          order_source: source, currency: "GBP", gross_order_value: gross, commission_rate: scanToPay ? 0 : rate,
           commission_amount: commission, commission_vat: 0, restaurant_earnings: roundMoney(gross - commission),
           payment_method: String(order.payment_method || ""), payment_intent_id: String(order.payment_intent_id || ""),
           order_status: String(order.status || ""), payment_status: String(order.payment_status || ""),
           ...refundFields, reconciliation_status: "recorded", source_type: "order_sync",
-          notes: "Online card order paid into MealDrop's Stripe account. Commission shown is an estimate; the payout statement is what's posted."
+          notes: scanToPay
+            ? "Kiosk Scan to Pay order paid into MealDrop's Stripe account. No commission; Stripe's card fee is recharged on the payout statement."
+            : "Online card order paid into MealDrop's Stripe account. Commission shown is an estimate; the payout statement is what's posted."
         });
         created++;
       }
-      return Response.json({ success: true, action, fetched: orders.length, created, updated, skipped, excluded, message: `${created} new online card order(s) recorded, ${updated} updated, ${excluded} excluded (POS, kiosk, third-party or cash).` });
+      return Response.json({ success: true, action, fetched: orders.length, created, updated, skipped, excluded, message: `${created} new online and Scan to Pay card order(s) recorded, ${updated} updated, ${excluded} excluded (POS, kiosk counter or card reader, third-party or cash).` });
     }
 
     if (action === "sync_stripe_payouts") {
