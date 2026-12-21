@@ -72,7 +72,7 @@
     },
     "cash_amount": {
       "type": "number",
-      "description": "Cash that went INTO the drawer for this order, net of change and including any cash tip. Structured on purpose: split payments used to be recorded as payment_method 'cash' for the WHOLE total with the real breakdown only in free-text notes, so a £10 cash + £20 card bill counted as £30 of cash - making the drawer look £20 short and the Reports cash/card split wrong. Derived server-side as (total + tip) - card_amount so the two always reconcile."
+      "description": "Cash that went INTO the drawer for this order, net of change and including any cash tip. Structured on purpose: split payments used to be recorded as payment_method 'cash' for the WHOLE total with the real breakdown only in free-text notes, so a \u00a310 cash + \u00a320 card bill counted as \u00a330 of cash - making the drawer look \u00a320 short and the Reports cash/card split wrong. Derived server-side as (total + tip) - card_amount so the two always reconcile."
     },
     "card_amount": {
       "type": "number",
@@ -115,6 +115,18 @@
       "type": "string",
       "description": "Stripe PaymentIntent ID or kiosk terminal transaction ref"
     },
+    "kiosk_scan_to_pay": {
+      "type": "boolean",
+      "description": "Kiosk order paid by Scan to Pay (QR on the kiosk, paid on the customer's phone). The money is in MealDrop's Stripe account, so it is paid to the restaurant in its payout, minus Stripe's fee and no commission."
+    },
+    "kiosk_qr_ref": {
+      "type": "string",
+      "description": "KioskQrPayment.ref for a Scan to Pay order"
+    },
+    "stripe_fee": {
+      "type": "number",
+      "description": "Stripe's processing fee for this payment, in pounds (Scan to Pay orders)"
+    },
     "restaurant_id": {
       "type": "string"
     },
@@ -123,7 +135,7 @@
     },
     "customer_email": {
       "type": "string",
-      "description": "Email of the customer who placed the order — authenticated user email or guest email. Used for order lookup on Orders page."
+      "description": "Email of the customer who placed the order \u2014 authenticated user email or guest email. Used for order lookup on Orders page."
     },
     "customer_phone": {
       "type": "string",
