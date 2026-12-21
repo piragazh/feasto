@@ -49,10 +49,11 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
                 override: overrideToken || undefined,
             });
             if (result?.data?.success) {
-                const msg = result.data.card_paid_flagged_for_review
-                    ? 'Order voided. Card refund flagged for review.'
-                    : 'Order voided successfully';
-                toast.success(msg);
+                const d = result.data;
+                if (d.refund_error) toast.warning(d.refund_error, { duration: 10000 });
+                else if (d.refunded) toast.success('Order voided. The customer has been refunded.');
+                else if (d.refund_on_card_machine) toast.success('Order voided. Refund the customer on your card machine.', { duration: 8000 });
+                else toast.success('Order voided successfully');
                 setReasonCode('');
                 setReasonNote('');
                 onUpdate?.();
