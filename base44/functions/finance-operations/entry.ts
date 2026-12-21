@@ -452,7 +452,16 @@ async function report(ctx: Ctx, company: any, body: any) {
 async function postPayoutCommission(ctx: Ctx, company: any, p: any, accounts: Map<string, any>, attempt: (fn: () => Promise<any>) => Promise<any>) {
   const date = String(p.period_end).slice(0, 10);
   const amt = r2(p.platform_commission);
-  const entry = await attempt(() => postEntry(ctx, company, { date, source_type: "commission", source_id: p.id, source_reference: `Payout ${date}`, restaurant_id: p.restaurant_id, restaurant_name: p.restaurant_name, description: `Commission ${String(p.period_start).slice(0, 10)} to ${date} — ${p.restaurant_name}${p.commission_rate ? ` (${p.commission_rate}%)` : ""}`, lines: [{ account_code: HELD, debit: amt, credit: 0 }, { account_code: COMMISSION, debit: 0, credit: amt, memo: p.restaurant_name }] }, accounts));
+  // Stripe card fees on kiosk Scan to Pay orders, passed on to the restaurant:
+  // taken from what we hold for them, and off MealDrop's Stripe fee cost.
+  const fees = r2(p.scan_to_pay_card_fees || 0);
+  const lines = [
+    { account_code: HELD, debit: r2(amt + fees), credit: 0 },
+    ...(amt > 0 ? [{ account_code: COMMISSION, debit: 0, credit: amt, memo: p.restaurant_name }] : []),
+    ...(fees > 0 ? [{ account_code: STRIPE_FEES, debit: 0, credit: fees, memo: `Scan to Pay card fees recharged — ${p.restaurant_name}` }] : []),
+  ];
+  const what = amt > 0 ? `Commission${fees > 0 ? " and Scan to Pay card fees" : ""}` : "Scan to Pay card fees";
+  const entry = await attempt(() => postEntry(ctx, company, { date, source_type: "commission", source_id: p.id, source_reference: `Payout ${date}`, restaurant_id: p.restaurant_id, restaurant_name: p.restaurant_name, description: `${what} ${String(p.period_start).slice(0, 10)} to ${date} — ${p.restaurant_name}${amt > 0 && p.commission_rate ? ` (${p.commission_rate}%)` : ""}`, lines }, accounts));
   if (entry) await ctx.db.Payout.update(p.id, { finance_commission_entry_id: entry.id });
   return entry;
 }
@@ -758,7 +767,7 @@ async function markPayoutPaid(ctx: Ctx, p: any, body: any) {
     if (company.marketplace_from && company.chart_seeded) {
       const accounts = await accountMap(ctx, company.id);
       const attempt = async (fn: () => Promise<any>) => { try { return await fn(); } catch (e) { posting_error = e instanceof Error ? e.message : String(e); return null; } };
-      if (!updated.finance_commission_entry_id && String(updated.period_end).slice(0, 10) >= company.marketplace_from && Number(updated.platform_commission) > 0) {
+      if (!updated.finance_commission_entry_id && String(updated.period_end).slice(0, 10) >= company.marketplace_from && (Number(updated.platform_commission) > 0 || Number(updated.scan_to_pay_card_fees) > 0)) {
         const e = await postPayoutCommission(ctx, company, updated, accounts, attempt); if (e) updated.finance_commission_entry_id = e.id;
       }
       if (paidDate >= company.marketplace_from && Number(updated.net_payout) > 0) posted = !!(await postPayoutPayment(ctx, company, updated, accounts, attempt));
@@ -1194,7 +1203,7 @@ const handlers: Record<string, (ctx: Ctx, body: any) => Promise<any>> = {
     const payouts = await all(ctx.db.Payout, {});
     for (const p of payouts) {
       if (["voided", "failed"].includes(p.status)) continue;
-      if (!p.finance_commission_entry_id && day(p.period_end) >= from && Number(p.platform_commission) > 0) {
+      if (!p.finance_commission_entry_id && day(p.period_end) >= from && (Number(p.platform_commission) > 0 || Number(p.scan_to_pay_card_fees) > 0)) {
         const e = await postPayoutCommission(ctx, company, p, accounts, attempt);
         if (e) { p.finance_commission_entry_id = e.id; out.commissions++; }
       }
@@ -1465,7 +1474,7 @@ const handlers: Record<string, (ctx: Ctx, body: any) => Promise<any>> = {
       const s = Date.parse(p.period_start), e = Date.parse(p.period_end);
       ids = orders.filter((o: any) => !NOT_ONLINE.has(String(o.order_source || "online")) && ["delivered", "collected", "refunded"].includes(o.status) && Date.parse(o.created_date) >= s && Date.parse(o.created_date) <= e).map((o: any) => o.id);
     }
-    const line = (o: any, kind: string) => ({ kind, order_number: o.order_number || o.id.slice(-6).toUpperCase(), date: o.created_date, order_type: o.order_type || "delivery", payment_method: o.payment_method || "", status: o.status, total: r2(o.total || 0), refund_amount: o.status === "refunded" ? r2(Math.min(Number(o.refund_amount ?? o.total ?? 0), Number(o.total || 0))) : 0, refund_paid_by: o.status === "refunded" ? (o.refund_paid_by || "restaurant") : "" });
+    const line = (o: any, kind: string) => ({ kind, order_number: o.order_number || o.id.slice(-6).toUpperCase(), date: o.created_date, order_type: o.order_type || "delivery", payment_method: o.payment_method || "", status: o.status, total: r2(o.total || 0), refund_amount: o.status === "refunded" ? r2(Math.min(Number(o.refund_amount ?? o.total ?? 0), Number(o.total || 0))) : 0, refund_paid_by: o.status === "refunded" ? (o.refund_paid_by || "restaurant") : "", ...(isScanToPay(o) ? { scan_to_pay: true, card_fee: fromPence(scanToPayFeePence(o)) } : {}) });
     const lines = ids.map((id) => byId.get(id)).filter(Boolean).map((o: any) => line(o, "order"));
     for (const id of p.refund_order_ids || []) { const o = byId.get(id); if (o && !ids.includes(id)) lines.push(line(o, "earlier_order_refund")); }
     const adjs = (p.adjustment_ids || []).length ? (await all(ctx.db.PayoutAdjustment, { restaurant_id: p.restaurant_id })).filter((x: any) => p.adjustment_ids.includes(x.id)) : [];
