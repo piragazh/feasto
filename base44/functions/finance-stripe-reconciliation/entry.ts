@@ -41,7 +41,9 @@ Deno.serve(async (req: Request) => {
       for (let skip = 0; skip < 20000; skip += 500) {
         const page = await db.entities.Order.filter({
           payment_status: { $in: ["payment_confirmed", "paid_card"] },
-          status: { $in: ["delivered", "collected", "refunded"] }
+          // The same "finished" statuses the payout engine pays (PAYOUT_SETTLED in
+          // finance-operations): a refund the restaurant declined is still a paid sale.
+          status: { $in: ["delivered", "collected", "refunded", "refund_rejected_by_restaurant"] }
         }, "-created_date", 500, skip);
         orders.push(...(page || []));
         if (!page || page.length < 500) break;
