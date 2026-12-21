@@ -1,5 +1,7 @@
 /**
  * STRIPE WEBHOOK ENDPOINT - Production-Safe Order Reconciliation
+ * Stripe destination "Mealdrop" (live) -> https://mealdrop.base44.app/functions/stripeWebhook,
+ * set up 21 Dec 2026 with 8 events; its signing secret is STRIPE_WEBHOOK_SECRET.
  * 
  * Source of truth for payment success.
  * Responsible for creating orders when frontend fails after charge.
