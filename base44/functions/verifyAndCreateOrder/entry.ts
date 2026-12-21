@@ -817,12 +817,30 @@ Deno.serve(async (req) => {
         }
 
         // ── PaymentIntent dedup check (guards against propagation lag on idempotency_key) ──
-        if (paymentIntentId) {
+        if (paymentIntentId && STRIPE_METHODS.includes(orderData.payment_method || 'cash')) {
             const existingByPI = await base44.asServiceRole.entities.Order.filter({ payment_intent_id: paymentIntentId });
             if (existingByPI?.length > 0) {
                 console.log(`${LOG} Duplicate order request for pi=${paymentIntentId} — returning existing order id=${existingByPI[0].id}`);
                 return Response.json({ success: true, order_id: existingByPI[0].id, order_number: existingByPI[0].order_number, duplicate: true }, { status: 200 });
             }
+        }
+
+        // ── Payment method and money sanity (21 Dec 2026 audit) ────────────────
+        // After the duplicate checks on purpose: a payment that already has its
+        // order is never refused or refunded here.
+        // Card, Apple Pay and Google Pay are all verified with Stripe below and
+        // need a payment reference. Before, only the exact word 'card' was
+        // checked, so an order sent as 'apple_pay' with a made-up reference was
+        // saved as PAID and counted as card money in the restaurant's payout.
+        const paymentMethod = orderData.payment_method || 'cash';
+        const isStripePayment = STRIPE_METHODS.includes(paymentMethod);
+        if (isStripePayment && !paymentIntentId) {
+            return Response.json({ error: 'Card payment was not completed. Please try again.', success: false, code: 'PAYMENT_REFERENCE_MISSING' }, { status: 400 });
+        }
+        const moneyProblem = checkOrderMoney(orderData);
+        if (moneyProblem) {
+            const refunded = isStripePayment ? await refundRefused(paymentIntentId, moneyProblem.code) : false;
+            return Response.json({ error: moneyProblem.error, success: false, code: moneyProblem.code, refunded }, { status: 400 });
         }
 
         // ── Restaurant exists ──────────────────────────────────────────────────
@@ -935,7 +953,7 @@ Deno.serve(async (req) => {
             // their money with no order and nothing to trigger a refund - so the
             // refund is issued here, immediately.
             let refunded = false;
-            if (orderData.payment_method === 'card' && paymentIntentId) {
+            if (isStripePayment && paymentIntentId) {
                 try {
                     const stripe = new Stripe(Deno.env.get('STRIPE_SECRET_KEY'));
                     await stripe.refunds.create({ payment_intent: paymentIntentId });
@@ -957,8 +975,8 @@ Deno.serve(async (req) => {
         const serverSubtotal = clientSubtotal;
         const serverTotal = clientTotal;
 
-        // ── Stripe PaymentIntent verification (card orders) ────────────────────
-        if (orderData.payment_method === 'card' && paymentIntentId) {
+        // ── Stripe PaymentIntent verification (card, Apple Pay, Google Pay) ────
+        if (isStripePayment) {
             const stripe = new Stripe(Deno.env.get('STRIPE_SECRET_KEY'));
             let paymentIntent;
             try {
@@ -1143,11 +1161,14 @@ Deno.serve(async (req) => {
             loyalty_points_earned: loyaltyPointsEarned,
             loyalty_points_awarded: false,
             ...(idempotency_key ? { idempotency_key } : {}),
-            ...(paymentIntentId ? { payment_intent_id: paymentIntentId } : {}),
+            // Paid ONLY when Stripe verified it above. A payment reference sent
+            // with a cash order is ignored: it used to make a cash order show
+            // as paid, so staff could hand food over without taking the money.
+            ...(isStripePayment ? { payment_intent_id: paymentIntentId } : {}),
             status: 'pending',
             order_source: 'online',
-            payment_status: paymentIntentId ? 'payment_confirmed' : 'pending_payment',
-            payment_method: orderData.payment_method || 'cash',
+            payment_status: isStripePayment ? 'payment_confirmed' : 'pending_payment',
+            payment_method: paymentMethod,
             customer_email: customerEmail,
             customer_phone: customerPhone,
             marketing_opt_in: marketingOptIn,
@@ -1155,7 +1176,7 @@ Deno.serve(async (req) => {
         });
 
         // ── Update/create PaymentTransaction record ────────────────────────────
-        if (orderData.payment_method === 'card' && paymentIntentId) {
+        if (isStripePayment) {
             const existingTxns = await base44.asServiceRole.entities.PaymentTransaction.filter({ payment_intent_id: paymentIntentId });
             if (existingTxns?.length > 0) {
                 await base44.asServiceRole.entities.PaymentTransaction.update(existingTxns[0].id, {
