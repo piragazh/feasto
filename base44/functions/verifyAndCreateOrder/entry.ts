@@ -748,6 +748,50 @@ async function restaurantForRegion(base44, restaurantId) {
 }
 // region-limits:end
 
+// Card, Apple Pay and Google Pay are all Stripe payments (finance counts all three as card).
+const STRIPE_METHODS = ['card', 'apple_pay', 'google_pay'];
+const MAX_ITEM_QTY = 99;
+
+/**
+ * Money values a customer can't be allowed to choose. Returns null when fine,
+ * else { code, error }. Pure - tested in scripts/check-checkout-money.mjs.
+ *   - every quantity a whole number from 1 to 99 (0.2 of a GBP 25 item was accepted)
+ *   - delivery fee and small-order surcharge never negative (a -GBP 20 delivery
+ *     fee turned a GBP 25 order into GBP 5), and finite
+ *   - discount never negative
+ */
+function checkOrderMoney(orderData) {
+    for (const item of orderData?.items || []) {
+        const q = Number(item?.quantity ?? 1);
+        if (!Number.isInteger(q) || q < 1 || q > MAX_ITEM_QTY) {
+            return { code: 'INVALID_QUANTITY', error: `Invalid quantity for "${item?.name || 'an item'}". Please refresh and try again.` };
+        }
+    }
+    for (const [field, label] of [['delivery_fee', 'delivery fee'], ['small_order_surcharge', 'small order charge'], ['discount', 'discount']]) {
+        const raw = orderData?.[field];
+        if (raw === undefined || raw === null || raw === '') continue;
+        const v = Number(raw);
+        if (!Number.isFinite(v) || v < 0) {
+            return { code: 'INVALID_AMOUNT', error: `Invalid ${label}. Please refresh and try again.` };
+        }
+    }
+    return null;
+}
+
+/** Refund a refused card order straight away (no order, nothing else would). */
+async function refundRefused(paymentIntentId, code) {
+    if (typeof paymentIntentId !== 'string' || !paymentIntentId.startsWith('pi_')) return false;
+    try {
+        const stripe = new Stripe(Deno.env.get('STRIPE_SECRET_KEY'));
+        await stripe.refunds.create({ payment_intent: paymentIntentId }, { idempotencyKey: `refused_${paymentIntentId}` });
+        console.log(`${LOG} Refunded refused order pi=${paymentIntentId} code=${code}`);
+        return true;
+    } catch (err) {
+        console.error(`${LOG} REFUND_FAILED after refusal pi=${paymentIntentId} code=${code}: ${err?.message}`);
+        return false;
+    }
+}
+
 Deno.serve(async (req) => {
     try {
         if (req.method !== 'POST') {
