@@ -459,7 +459,12 @@ Deno.serve(async (req) => {
             if (qrRecord.restaurant_id !== restaurantId) {
                 return Response.json({ error: 'Scan to Pay payment does not match this restaurant', code: 'QR_MISMATCH', success: false }, { status: 400 });
             }
-            if (qrRecord.status !== 'paid') {
+            // A lock left behind by a delivery that died mid-way (worker timeout)
+            // is taken over after a minute; the idempotency check above has already
+            // ruled out that it got as far as making the order.
+            const lockAge = Date.now() - Number(String(qrRecord.lock_token || '').split('-')[0] || 0);
+            const staleLock = qrRecord.status === 'creating_order' && lockAge > 60 * 1000;
+            if (qrRecord.status !== 'paid' && !staleLock) {
                 // 'creating_order' = another delivery is making it right now; the
                 // caller retries and then finds the order by its idempotency key.
                 return Response.json({
