@@ -262,6 +262,13 @@ async function handlePaymentIntentSucceeded(base44, paymentIntent) {
         return { success: false, error: 'Failed to check for existing order', recoverable: true };
     }
 
+    // Kiosk Scan to Pay: the order is made from the basket saved when the QR was
+    // shown (kioskQrPayment settle). It must never reach createIdempotentOrder,
+    // which cannot rebuild a kiosk order from this metadata and would refund it.
+    if (metadata.source === 'kiosk_qr') {
+        return await handleKioskQrPaid(base44, piId);
+    }
+
     // Order does not exist — attempt to create it from webhook payload
     // createIdempotentOrder handles any race that happened since the check above
     console.log(`[WEBHOOK] No existing order for intent=${piId}. Attempting webhook recovery...`);
@@ -308,6 +315,27 @@ async function handlePaymentIntentSucceeded(base44, paymentIntent) {
     // (DB errors, timeouts, infra issues — Stripe will redeliver the event)
     console.warn(`[WEBHOOK] Recoverable failure for intent=${piId} — Stripe will retry. error=${result?.error}`);
     return { success: false, error: result?.error || 'Order creation failed', recoverable: true };
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// KIOSK SCAN TO PAY — hand over to kioskQrPayment (settle)
+// ─────────────────────────────────────────────────────────────────────
+async function handleKioskQrPaid(base44, piId) {
+    try {
+        const res = await base44.asServiceRole.functions.invoke('kioskQrPayment', {
+            action: 'settle',
+            paymentIntentId: piId,
+            internalKey: Deno.env.get('AI_CORE_API_KEY'),
+        });
+        const result = res?.data || res || {};
+        console.log(`[WEBHOOK] Kiosk Scan to Pay intent=${piId} outcome=${result.outcome}`);
+        return { success: true, status: `kiosk_qr_${result.outcome || 'done'}`, order_id: result.order_id || null };
+    } catch (e) {
+        // 503 (retry) or any failure: let Stripe redeliver. settle is safe to repeat,
+        // and the kiosk's status check retries it too.
+        console.warn(`[WEBHOOK] Kiosk Scan to Pay intent=${piId} not settled yet:`, e?.message);
+        return { success: false, error: e?.message || 'kiosk Scan to Pay settle failed', recoverable: true };
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────
