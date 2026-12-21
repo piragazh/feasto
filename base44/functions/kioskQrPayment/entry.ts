@@ -109,6 +109,11 @@ function walletOf(charge) {
 
 const ORDER_RETRY_AFTER_MS = 15 * 1000;   // status backstop: retry a stuck 'paid' after this
 
+// functions.invoke THROWS on non-2xx. SDK 0.8.x puts the body on err.data and the
+// HTTP status on err.status (see src/lib/function-errors.js); older shapes kept too.
+const errStatus = (err) => Number(err?.status ?? err?.originalError?.response?.status ?? err?.response?.status ?? 0);
+const errBody = (err) => err?.data ?? err?.originalError?.response?.data ?? err?.response?.data ?? {};
+
 async function findRecord(base44, restaurantId, ref) {
     if (typeof ref !== 'string' || !REF_RE.test(ref)) return null;
     const rec = (await base44.asServiceRole.entities.KioskQrPayment.filter({ ref }))?.[0] || null;
@@ -136,8 +141,9 @@ async function start(base44, body) {
         });
         quote = (res?.data || res)?.quote;
     } catch (err) {
-        const data = err?.response?.data || err?.data || {};
-        return Response.json({ success: false, error: data.error || 'Your order could not be checked. Please try again.', code: data.code }, { status: err?.response?.status || 400 });
+        const data = errBody(err);
+        const code = errStatus(err);
+        return Response.json({ success: false, error: data.error || 'Your order could not be checked. Please try again.', code: data.code }, { status: code >= 400 && code < 600 ? code : 400 });
     }
     if (!quote || !(quote.total > 0)) {
         return Response.json({ success: false, error: 'Your order could not be checked. Please try again.' }, { status: 400 });
@@ -274,8 +280,8 @@ async function settlePayment(base44, paymentIntentId) {
             restaurantId: rec.restaurant_id, paymentMethod: 'qr', qrRef: ref,
         });
     } catch (err) {
-        const code = Number(err?.response?.status || err?.status || 0);
-        const data = err?.response?.data || err?.data || {};
+        const code = errStatus(err);
+        const data = errBody(err);
         if (code >= 400 && code < 500) {
             // Another delivery may have made the order in the meantime: never
             // refund a payment that has an order.
