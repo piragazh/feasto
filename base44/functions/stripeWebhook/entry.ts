@@ -50,8 +50,12 @@ async function acquireEventLock(base44, stripeEventId, eventType) {
             stripe_event_id: stripeEventId
         });
 
+        // 'failed' is NOT terminal: a failure we answered with 500 is one Stripe
+        // retries, and that retry must be processed. (Failures that should not be
+        // retried are answered 200, so Stripe never sends them again anyway.)
+        // Treating 'failed' as done meant every retry was thrown away.
         const terminal = (existing || []).find((entry) =>
-            ['processed', 'failed', 'duplicate_ignored'].includes(entry.status)
+            ['processed', 'duplicate_ignored'].includes(entry.status)
         );
         if (terminal) {
             console.log(`[WEBHOOK] Event ${stripeEventId} already terminal with status=${terminal.status}`);
@@ -367,51 +371,79 @@ async function handlePaymentIntentPaymentFailed(base44, paymentIntent) {
 // ─────────────────────────────────────────────────────────────────────
 // CHARGE REFUNDED — Track refund completion
 // ─────────────────────────────────────────────────────────────────────
+/**
+ * What a Stripe refund means for the order. Pure - tested in check-refund-webhook.
+ *   'none'      already refunded in-app, or an in-app refund is mid-way
+ *               (approveRefund / platformRefundOverride write who pays themselves)
+ *   'note_only' the order was CANCELLED (rejected, voided, expired): the money
+ *               goes back to the customer, but the order must stay cancelled.
+ *               Turning it into 'refunded' made payouts treat it as a sale whose
+ *               refund MealDrop absorbed - paying the restaurant in full for an
+ *               order it rejected.
+ *   'refund'    a refund made outside the app (Stripe dashboard) on a live or
+ *               completed order: record it, MealDrop-paid unless already set.
+ */
+function refundEffect(order) {
+    if (!order) return 'none';
+    if (order.status === 'refunded') return 'none';
+    if (['refund_requested', 'refund_under_platform_review'].includes(order.status)) return 'none';
+    if (order.status === 'cancelled') return 'note_only';
+    return 'refund';
+}
+
 async function handleChargeRefunded(base44, charge) {
     const chargeId = charge.id;
     const piId = charge.payment_intent;
-    
-    console.log(`[WEBHOOK] charge.refunded: ${chargeId} for intent=${piId}`);
-    
-    // Update PaymentTransaction and corresponding Order
+    const db = base44.asServiceRole.entities;
+    const refunded = Math.round(Number(charge.amount_refunded || 0)) / 100;
+
+    console.log(`[WEBHOOK] charge.refunded: ${chargeId} for intent=${piId} amount_refunded=£${refunded.toFixed(2)}`);
+
+    // The payment record, if there is one.
+    let pt = null;
     try {
-        const pts = await base44.asServiceRole.entities.PaymentTransaction.filter({ payment_intent_id: piId });
-        if (pts?.[0]) {
-            // Update PaymentTransaction
-            await base44.asServiceRole.entities.PaymentTransaction.update(pts[0].id, {
-                status: 'refunded',
-                refund_confirmed_at: new Date().toISOString()
-            });
-            
-            // Also update the Order to refunded status if it exists
-            if (pts[0].order_id) {
-                try {
-                    // approveRefund / platformRefundOverride record who pays and how much.
-                    // Overwriting them here used to turn restaurant-paid refunds into
-                    // MealDrop's cost and treat partial refunds as full ones. Only fill in
-                    // a refund made outside the app (e.g. from the Stripe dashboard).
-                    const existing = (await base44.asServiceRole.entities.Order.filter({ id: pts[0].order_id }))?.[0];
-                    if (!existing || existing.status === 'refunded') {
-                        console.log(`[WEBHOOK] Order ${pts[0].order_id} already refunded in-app — left unchanged`);
-                        return { success: true, status: 'tracked' };
-                    }
-                    await base44.asServiceRole.entities.Order.update(pts[0].order_id, {
-                        status: 'refunded',
-                        refund_amount: Math.round(Number(charge.amount_refunded || 0)) / 100,
-                        refund_paid_by: existing.refund_paid_by || 'platform',
-                        refund_approved_date: new Date().toISOString(),
-                    });
-                    console.log(`[WEBHOOK] Updated Order ${pts[0].order_id} to refunded status`);
-                } catch (orderErr) {
-                    console.warn(`[WEBHOOK] Failed to update Order ${pts[0].order_id} on refund:`, orderErr.message);
-                }
-            }
+        pt = (await db.PaymentTransaction.filter({ payment_intent_id: piId }))?.[0] || null;
+        if (pt && pt.status !== 'refunded') {
+            await db.PaymentTransaction.update(pt.id, { status: 'refunded', refund_amount: refunded, refund_confirmed_at: new Date().toISOString() });
         }
     } catch (e) {
         console.warn('[WEBHOOK] Failed to update PaymentTransaction on refund:', e.message);
     }
-    
-    return { success: true, status: 'tracked' };
+
+    // The order: by its payment id first (every Stripe-paid order carries it -
+    // including ones with no payment record, e.g. webhook-recovered orders),
+    // then through the payment record.
+    let order = null;
+    try {
+        order = (await db.Order.filter({ payment_intent_id: piId }))?.[0] || null;
+        if (!order && pt?.order_id) order = (await db.Order.filter({ id: pt.order_id }))?.[0] || null;
+    } catch (e) {
+        console.warn('[WEBHOOK] Order lookup failed on refund:', e.message);
+        return { success: false, error: 'order lookup failed', recoverable: true };
+    }
+
+    const effect = refundEffect(order);
+    try {
+        if (effect === 'note_only') {
+            await db.Order.update(order.id, { refund_amount: refunded, refund_approved_date: new Date().toISOString() });
+            console.log(`[WEBHOOK] Cancelled order ${order.id}: refund of £${refunded.toFixed(2)} noted, order stays cancelled`);
+        } else if (effect === 'refund') {
+            await db.Order.update(order.id, {
+                status: 'refunded',
+                refund_amount: refunded,
+                refund_paid_by: order.refund_paid_by || 'platform',
+                refund_approved_date: new Date().toISOString(),
+            });
+            console.log(`[WEBHOOK] Order ${order.id} marked refunded (made outside the app)`);
+        } else {
+            console.log(`[WEBHOOK] Order ${order?.id || '(none)'} left unchanged (${order ? order.status : 'no order'})`);
+        }
+    } catch (orderErr) {
+        console.warn(`[WEBHOOK] Failed to update Order ${order?.id} on refund:`, orderErr.message);
+        return { success: false, error: orderErr.message, recoverable: true };
+    }
+
+    return { success: true, status: `tracked_${effect}` };
 }
 
 // ─────────────────────────────────────────────────────────────────────
