@@ -27,10 +27,13 @@
       "enum": [
         "pending",
         "consumed",
-        "expired"
+        "expired",
+        "abandoned",
+        "refunded",
+        "needs_review"
       ],
       "default": "pending",
-      "description": "pending = awaiting order creation; consumed = order successfully created; expired = TTL passed"
+      "description": "pending = awaiting order creation; consumed = order created; expired = TTL passed; abandoned = the card was never charged; refunded = charged but no order, refunded by reconcileOrphanedPayments (or already refunded); needs_review = charged, no order, too old to refund automatically or the refund failed"
     },
     "consumed_order_id": {
       "type": "string",
@@ -49,9 +52,25 @@
     "amount"
   ],
   "rls": {
-    "read": { "user_condition": { "role": "admin" } },
-    "create": { "user_condition": { "role": "admin" } },
-    "update": { "user_condition": { "role": "admin" } },
-    "delete": { "user_condition": { "role": "admin" } }
+    "read": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
   }
 }
