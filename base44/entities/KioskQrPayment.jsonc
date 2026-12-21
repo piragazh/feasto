@@ -1,0 +1,119 @@
+{
+  "name": "KioskQrPayment",
+  "type": "object",
+  "properties": {
+    "ref": {
+      "type": "string",
+      "description": "Random reference (KQR-...). The kiosk polls with it; it is also in the Stripe metadata."
+    },
+    "restaurant_id": {
+      "type": "string"
+    },
+    "restaurant_name": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "paid",
+        "creating_order",
+        "order_created",
+        "cancelled",
+        "expired",
+        "refunded",
+        "needs_review"
+      ],
+      "default": "pending",
+      "description": "pending: QR on screen. paid: Stripe confirmed, order not made yet. order_created: done. cancelled/expired: no payment. refunded: paid but the order could not be made, money sent back. needs_review: paid, order failed and the refund failed too."
+    },
+    "amount": {
+      "type": "number",
+      "description": "Amount charged, in pounds (server-computed from the live menu)"
+    },
+    "currency": {
+      "type": "string",
+      "default": "gbp"
+    },
+    "cart": {
+      "type": "object",
+      "description": "The verified basket at the time the QR was shown: { items, order_type, selected_table }"
+    },
+    "stripe_session_id": {
+      "type": "string"
+    },
+    "stripe_payment_intent_id": {
+      "type": "string"
+    },
+    "stripe_fee": {
+      "type": "number",
+      "description": "Stripe's processing fee for this payment, in pounds"
+    },
+    "stripe_fee_estimated": {
+      "type": "boolean",
+      "description": "True if Stripe had not reported the fee yet and a standard estimate was used"
+    },
+    "wallet": {
+      "type": "string",
+      "description": "apple_pay, google_pay or card"
+    },
+    "qr_expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the kiosk stops showing the QR"
+    },
+    "session_expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the Stripe Checkout page itself expires (Stripe's minimum is 30 minutes)"
+    },
+    "paid_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "order_id": {
+      "type": "string"
+    },
+    "order_number": {
+      "type": "string"
+    },
+    "lock_token": {
+      "type": "string",
+      "description": "Guards against two webhook deliveries creating two orders"
+    },
+    "refund_id": {
+      "type": "string"
+    },
+    "error": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "ref",
+    "restaurant_id",
+    "status",
+    "amount"
+  ],
+  "rls": {
+    "read": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}
