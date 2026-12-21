@@ -22,8 +22,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import { base44 } from '@/api/base44Client';
 import {
     ArrowLeft, CreditCard, Banknote, CheckCircle2, Loader2,
-    XCircle, AlertTriangle, Clock, RotateCcw, ShieldCheck, UserRound, Printer
+    XCircle, AlertTriangle, Clock, RotateCcw, ShieldCheck, UserRound, Printer, QrCode
 } from 'lucide-react';
+import KioskScanToPay from './KioskScanToPay';
+import { defaultKioskMethod, kioskMethodOrder } from '@/lib/kiosk-scan-to-pay';
 import { StaffHelpBanner } from './KioskStaffHelp';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { KioskButton, KioskFigure, KioskState, KioskTopBar } from './v2/KioskUI';
@@ -74,15 +76,17 @@ export default function KioskPayment({
 }) {
     const { money } = useMoney();
     const v2 = usePosV2();
-    // Default to card if available, otherwise counter
-    const kioskConfigForDefault = restaurant?.kiosk_config || {};
-    const terminalConfigForDefault = kioskConfigForDefault.card_terminal || null;
     // No card provider in the restaurant's country (src/lib/region.js) = counter only.
     const kioskCardAllowed = hasCardPayments(restaurant);
-    const defaultMethod = (kioskCardAllowed && kioskConfigForDefault.payment_card_enabled === true && !!terminalConfigForDefault?.reader_id)
-        ? 'card'
-        : 'cash';
-    const [paymentMethod, setPaymentMethod] = useState(defaultMethod);
+    const kioskConfig = restaurant?.kiosk_config || {};
+    const terminalConfig = kioskConfig.card_terminal || null;
+
+    // Derive payment options via shared readiness logic (same logic used in admin UI + tests)
+    const paymentOptions = getKioskPaymentOptions(kioskConfig, { cardAllowed: kioskCardAllowed });
+    const { showCard: allowCard, showCounter: allowCounter, showQr: allowQr, cardUnavailable, terminalReadiness } = paymentOptions;
+    // Pay at the counter first, then Scan to Pay, then the card reader - and the
+    // first one shown is selected when the screen opens.
+    const [paymentMethod, setPaymentMethod] = useState(() => defaultKioskMethod(paymentOptions));
     const [paymentState, setPaymentState] = useState('idle');
     const [terminalResult, setTerminalResult] = useState(null); // { transaction_id, provider, timestamp, ... }
     const [errorMessage, setErrorMessage] = useState('');
@@ -100,11 +104,6 @@ export default function KioskPayment({
     // A different basket is a different order: it gets a fresh key.
     useEffect(() => { idempotencyKeyRef.current = null; }, [cartTotal, cart?.length]);
 
-    const kioskConfig = restaurant?.kiosk_config || {};
-    const terminalConfig = kioskConfig.card_terminal || null;
-
-    // Derive payment options via shared readiness logic (same logic used in admin UI + tests)
-    const { showCard: allowCard, showCounter: allowCounter, cardUnavailable, terminalReadiness } = getKioskPaymentOptions(kioskConfig, { cardAllowed: kioskCardAllowed });
 
     // On mount: detect if a prior payment was interrupted by a reload
     useEffect(() => {
@@ -367,10 +366,41 @@ export default function KioskPayment({
 
         if (paymentMethod === 'cash') {
             placeCashOrder();
+        } else if (paymentMethod === 'qr') {
+            setErrorMessage('');
+            setPaymentState('qr');
         } else {
             initiateCardPayment();
         }
     };
+
+    // ── Scan to Pay: paid on the customer's phone; the server made the order ──
+    const finishQrOrder = async (order) => {
+        setPaymentState('processing');
+        const placedOrder = { ...order };
+        let didPrinterFail = false;
+        try {
+            const printResult = await printWithCentralizedConfig(placedOrder, restaurant, 'kiosk_order');
+            didPrinterFail = printResult.printed.length === 0;
+        } catch { didPrinterFail = true; }
+        if (didPrinterFail) setPrinterWarning(true);
+        onOrderPlaced(placedOrder, didPrinterFail);
+    };
+
+    if (paymentState === 'qr') {
+        return (
+            <KioskScanToPay
+                cart={cart}
+                orderType={orderType}
+                selectedTable={selectedTable}
+                restaurantId={restaurantId}
+                allowCounter={allowCounter}
+                onPaid={finishQrOrder}
+                onPayAtCounter={() => { setPaymentMethod('cash'); setPaymentState('idle'); placeCashOrder(); }}
+                onCancel={() => setPaymentState('idle')}
+            />
+        );
+    }
 
     // ── New design: the same states, drawn with the kiosk's new look ─────────
     // Every button calls the same handler as the classic screen below.
@@ -405,10 +435,12 @@ export default function KioskPayment({
                 actions={<>{backBtn}{!errorMessage.includes('authorized') && againBtn()}</>} />
         );
 
-        const methods = [
-            ...(allowCard ? [{ id: 'card', label: 'Pay by card', hint: 'Tap, insert or swipe here', icon: CreditCard, color: 'blue' }] : []),
-            ...(allowCounter ? [{ id: 'cash', label: 'Pay at the counter', hint: 'Take your number to the counter', icon: Banknote, color: 'green' }] : []),
-        ];
+        const tiles = {
+            cash: { id: 'cash', label: 'Pay at the counter', hint: 'Take your number to the counter', icon: Banknote, color: 'green' },
+            qr: { id: 'qr', label: 'Scan to pay', hint: 'Apple Pay, Google Pay or card on your phone', icon: QrCode, color: 'purple' },
+            card: { id: 'card', label: 'Pay by card', hint: 'Tap, insert or swipe here', icon: CreditCard, color: 'blue' },
+        };
+        const methods = kioskMethodOrder({ showCounter: allowCounter, showQr: allowQr, showCard: allowCard }).map((id) => tiles[id]);
         if (methods.length === 0) return (
             <KioskState icon={UserRound} tone="accent" title="Ordering is paused right now" text="Please ask a member of staff for help."
                 actions={<KioskButton size="lg" onClick={onBack}>Go back</KioskButton>} />
@@ -426,7 +458,7 @@ export default function KioskPayment({
                                 {printerWarning && <StaffHelpBanner icon={Printer} color="yellow" message="No receipt can be printed. Your order will still go through." />}
                             </div>
                         )}
-                        <div className={`grid gap-5 ${methods.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`} role="radiogroup" aria-label="Payment method">
+                        <div className={`grid gap-5 ${methods.length > 2 ? 'grid-cols-3' : methods.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`} role="radiogroup" aria-label="Payment method">
                             {methods.map(({ id, label, hint, icon: Icon, color }) => {
                                 const on = paymentMethod === id;
                                 return (
@@ -440,10 +472,13 @@ export default function KioskPayment({
                         </div>
                         {errorMessage && <p role="alert" className="rounded-2xl pos-tone-danger px-5 py-4 text-lg font-bold">{errorMessage}</p>}
                         <KioskButton variant="primary" size="hero" block onClick={handleProceed}>
-                            {paymentMethod === 'card' ? `Pay ${money(cartTotal)} by card` : 'Place my order and pay at the counter'}
+                            {paymentMethod === 'card' ? `Pay ${money(cartTotal)} by card`
+                                : paymentMethod === 'qr' ? `Pay ${money(cartTotal)} with my phone`
+                                : 'Place my order and pay at the counter'}
                         </KioskButton>
                         <p className="text-center text-base font-medium text-pos-muted">
-                            {paymentMethod === 'card' ? 'Your order is placed once your card is approved. ' : ''}Need help? Ask a member of staff.
+                            {paymentMethod === 'card' ? 'Your order is placed once your card is approved. '
+                                : paymentMethod === 'qr' ? 'Your order is placed once your phone payment goes through. ' : ''}Need help? Ask a member of staff.
                         </p>
                     </div>
                 </main>
@@ -628,20 +663,12 @@ export default function KioskPayment({
     }
 
     // ── Payment method selection (idle) ───────────────────────────────────────
-    const paymentMethods = [
-        ...(allowCard ? [{
-            id: 'card',
-            label: 'Pay by Card',
-            icon: CreditCard,
-            description: 'Tap, insert or swipe your card',
-        }] : []),
-        ...(allowCounter ? [{
-            id: 'cash',
-            label: 'Pay at Counter',
-            icon: Banknote,
-            description: 'Take your order number to the counter to pay',
-        }] : []),
-    ];
+    const classicMethods = {
+        cash: { id: 'cash', label: 'Pay at Counter', icon: Banknote, description: 'Take your order number to the counter to pay' },
+        qr: { id: 'qr', label: 'Scan to Pay', icon: QrCode, description: 'Pay on your phone with Apple Pay, Google Pay or a card' },
+        card: { id: 'card', label: 'Pay by Card', icon: CreditCard, description: 'Tap, insert or swipe your card' },
+    };
+    const paymentMethods = kioskMethodOrder({ showCounter: allowCounter, showQr: allowQr, showCard: allowCard }).map((id) => classicMethods[id]);
 
     // No payment methods available at all — block ordering
     if (paymentMethods.length === 0) {
@@ -754,7 +781,9 @@ export default function KioskPayment({
                     onClick={handleProceed}
                     className="w-full bg-orange-500 hover:bg-orange-600 text-white font-bold py-5 rounded-2xl text-xl transition-all active:scale-[0.98] shadow-lg shadow-orange-500/30"
                 >
-                    {paymentMethod === 'card' ? `Pay ${money(cartTotal)} by Card` : `Confirm Order — Pay at Counter`}
+                    {paymentMethod === 'card' ? `Pay ${money(cartTotal)} by Card`
+                        : paymentMethod === 'qr' ? `Pay ${money(cartTotal)} with my Phone`
+                        : `Confirm Order — Pay at Counter`}
                 </button>
 
                 {paymentMethod === 'card' && (
