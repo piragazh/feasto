@@ -147,9 +147,9 @@ else ok('a missing LK httpSMS phone never falls back to the UK SIM');
     else ok('server money text matches src/lib/money.js');
 }
 
-// 7. The server card-provider copy (createPaymentIntent, processCardTerminal).
+// 7. The server card-provider copy (createPaymentIntent, processCardTerminal, kiosk Scan to Pay).
 {
-    const CARD_MIRRORS = ['base44/functions/createPaymentIntent/entry.ts', 'base44/functions/processCardTerminal/entry.ts', 'base44/functions/aiOrderingCore/entry.ts'];
+    const CARD_MIRRORS = ['base44/functions/createPaymentIntent/entry.ts', 'base44/functions/processCardTerminal/entry.ts', 'base44/functions/aiOrderingCore/entry.ts', 'base44/functions/kioskCreateOrder/entry.ts', 'base44/functions/kioskQrPayment/entry.ts'];
     const cb = (s) => (s.match(/\/\/ region-card:start[\s\S]*?\/\/ region-card:end/) || [null])[0];
     const canon = cb(fs.readFileSync('scripts/region-card.snippet.js', 'utf8'));
     for (const file of CARD_MIRRORS) {

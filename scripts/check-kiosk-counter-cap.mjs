@@ -46,7 +46,7 @@ ck('safe with no orders and no config', !counterIsFull(undefined, undefined));
 // 3. Where it runs in the handler (comments stripped, so a comment alone can't pass).
 const code = src.slice(b).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 const at = (s) => code.indexOf(s);
-const iIdem = at('idempotency_key })'), iCounter = at("payment_counter_enabled"), iCap = at('counterIsFull('),
+const iIdem = at('idempotency_key: effectiveKey })'), iCounter = at("payment_counter_enabled"), iCap = at('counterIsFull('),
       iMenu = at('MenuItem.filter'), iCard = at('if (isCardPayment) {');
 ck('the cap is actually called by the handler', iCap > 0);
 ck('it runs after the idempotency check (retries still get their order)', iCap > iIdem && iIdem > 0);
