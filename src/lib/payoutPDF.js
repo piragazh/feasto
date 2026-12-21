@@ -154,6 +154,10 @@ export function generatePayoutPDF(payout) {
         { label: 'Card / online payments held by MealDrop', value: currency(payout.card_payment_amount), bold: true },
         { label: commissionLabel, value: `-${currency(payout.platform_commission)}`, negative: true },
     ];
+    if (n(payout.scan_to_pay_amount) > 0 || n(payout.scan_to_pay_card_fees) > 0) {
+        rows.push({ label: `Kiosk Scan to Pay held by MealDrop (${payout.scan_to_pay_orders ?? 0} orders, no commission)`, value: currency(payout.scan_to_pay_amount), bold: true });
+        rows.push({ label: 'Stripe card fees on Scan to Pay', value: `-${currency(payout.scan_to_pay_card_fees)}`, negative: true });
+    }
     if (n(payout.refunds_paid_by_restaurant) > 0) {
         rows.push({ label: 'Refunds on orders paid to you earlier', value: `-${currency(payout.refunds_paid_by_restaurant)}`, negative: true });
     }

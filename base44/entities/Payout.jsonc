@@ -130,6 +130,21 @@
       "default": 0,
       "type": "number"
     },
+    "scan_to_pay_orders": {
+      "default": 0,
+      "type": "number",
+      "description": "Kiosk Scan to Pay orders paid in this payout"
+    },
+    "scan_to_pay_amount": {
+      "default": 0,
+      "type": "number",
+      "description": "Kiosk Scan to Pay takings held by MealDrop (no commission)"
+    },
+    "scan_to_pay_card_fees": {
+      "default": 0,
+      "type": "number",
+      "description": "Stripe card fees on those Scan to Pay orders, deducted from the payout"
+    },
     "cash_payment_amount": {
       "default": 0,
       "type": "number"

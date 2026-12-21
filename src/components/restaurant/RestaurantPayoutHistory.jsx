@@ -78,6 +78,8 @@ export default function RestaurantPayoutHistory({ restaurantId }) {
                         <div className="flex justify-between"><span>Card / online payments ({balance.total_orders} orders)</span><span>{money(balance.card_payment_amount)}</span></div>
                         <div className="flex justify-between text-gray-500"><span>Cash you collected yourself</span><span>{money(balance.cash_payment_amount)}</span></div>
                         <div className="flex justify-between text-orange-700"><span>Commission</span><span>−{money(balance.platform_commission)}</span></div>
+                        {balance.scan_to_pay_amount > 0 && <div className="flex justify-between"><span>Kiosk Scan to Pay ({balance.scan_to_pay_orders} orders, no commission)</span><span>{money(balance.scan_to_pay_amount)}</span></div>}
+                        {balance.scan_to_pay_card_fees > 0 && <div className="flex justify-between text-orange-700"><span>Card fees on Scan to Pay</span><span>−{money(balance.scan_to_pay_card_fees)}</span></div>}
                         {balance.refunds_paid_by_restaurant > 0 && <div className="flex justify-between text-red-700"><span>Refunds on earlier orders</span><span>−{money(balance.refunds_paid_by_restaurant)}</span></div>}
                         {balance.adjustments_total !== 0 && <div className="flex justify-between"><span>Adjustments (disputes, credits, reserve released)</span><span>{balance.adjustments_total < 0 ? '−' : '+'}{money(Math.abs(balance.adjustments_total))}</span></div>}
                         {balance.brought_forward_amount > 0 && <div className="flex justify-between text-red-700"><span>Owed from last statement</span><span>−{money(balance.brought_forward_amount)}</span></div>}
