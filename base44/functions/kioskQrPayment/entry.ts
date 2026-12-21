@@ -277,6 +277,10 @@ async function settlePayment(base44, paymentIntentId) {
         const code = Number(err?.response?.status || err?.status || 0);
         const data = err?.response?.data || err?.data || {};
         if (code >= 400 && code < 500) {
+            // Another delivery may have made the order in the meantime: never
+            // refund a payment that has an order.
+            const made = (await db.Order.filter({ payment_intent_id: pi.id }))?.[0];
+            if (made) return { outcome: 'order_created', order_id: made.id };
             // The order was refused for good (item gone, price changed, ...).
             return await refundUnmade(base44, rec, pi, data.code || `HTTP_${code}`, data.error || 'Order refused');
         }
