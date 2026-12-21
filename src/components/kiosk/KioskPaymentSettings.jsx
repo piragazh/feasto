@@ -6,6 +6,7 @@
  * Responsibilities:
  *   - Enable/disable card payment toggle
  *   - Enable/disable pay-at-counter toggle
+ *   - Enable/disable Scan to Pay (QR on the kiosk, customer pays on their phone)
  *   - Mark card reader as temporarily unavailable (runtime toggle)
  *   - Hardware readiness status row (card reader + printer)
  *   - Validation: blocks save when both methods disabled
@@ -19,9 +20,10 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import {
     CreditCard, Save, CheckCircle, AlertCircle, Info,
-    ShieldCheck, Circle, Banknote
+    ShieldCheck, Circle, Banknote, QrCode
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { hasCardPayments } from '@/lib/region';
 
 // ── Small helpers ─────────────────────────────────────────────────────────────
 
@@ -88,6 +90,9 @@ export default function KioskPaymentSettings({
 }) {
     const cardEnabled = kioskConfig.payment_card_enabled === true;
     const counterEnabled = kioskConfig.payment_counter_enabled !== false;
+    // Scan to Pay goes through MealDrop's Stripe, so only where Stripe is the card provider.
+    const qrAllowed = hasCardPayments(savedRestaurant);
+    const qrEnabled = qrAllowed && kioskConfig.payment_qr_enabled === true;
     const readerConfigured = !!(cardTerminal?.reader_id?.trim());
     const terminalUnavailable = kioskConfig.terminal_unavailable === true;
 
@@ -100,7 +105,7 @@ export default function KioskPaymentSettings({
     const savedPrinterName = savedRestaurant?.kiosk_config?.kiosk_printer?.name;
 
     const handleSave = () => {
-        if (!cardEnabled && !counterEnabled) {
+        if (!cardEnabled && !counterEnabled && !qrEnabled) {
             toast.error('At least one payment method must be enabled before saving.');
             return;
         }
@@ -172,16 +177,44 @@ export default function KioskPaymentSettings({
                         />
                     </div>
 
+                    {/* Toggle: Scan to Pay */}
+                    {qrAllowed && (
+                        <div className="flex items-center justify-between p-3 border rounded-lg">
+                            <div>
+                                <p className="font-medium flex items-center gap-2">
+                                    <QrCode className="h-4 w-4 text-gray-400" />
+                                    Scan to Pay
+                                </p>
+                                <p className="text-sm text-gray-500 mt-0.5">
+                                    The kiosk shows a QR code; customers pay on their own phone with Apple Pay, Google Pay or a card.
+                                    No card reader needed.
+                                </p>
+                            </div>
+                            <Switch
+                                checked={qrEnabled}
+                                onCheckedChange={(v) => setKioskConfig({ ...kioskConfig, payment_qr_enabled: v })}
+                            />
+                        </div>
+                    )}
+
+                    {qrEnabled && (
+                        <Banner type="info">
+                            Scan to Pay orders go straight to the kitchen once paid. The money is collected in MealDrop&apos;s
+                            Stripe account and paid to you in your payout, minus Stripe&apos;s card fee (no commission).
+                            {counterEnabled ? ' Pay at Counter is shown first.' : ''}
+                        </Banner>
+                    )}
+
                     {/* Info D — counter only */}
-                    {!cardEnabled && counterEnabled && (
+                    {!cardEnabled && !qrEnabled && counterEnabled && (
                         <Banner type="info">
                             Customers will place orders at the kiosk and pay at the counter.
                             Orders will be marked as <strong>pending</strong> until staff confirm payment.
                         </Banner>
                     )}
 
-                    {/* Warning B — both disabled */}
-                    {!cardEnabled && !counterEnabled && (
+                    {/* Warning B — all disabled */}
+                    {!cardEnabled && !counterEnabled && !qrEnabled && (
                         <Banner type="error">
                             <strong>No payment methods are enabled.</strong>{' '}
                             Customers will be blocked at checkout. Enable at least one method before opening the kiosk.
@@ -206,7 +239,7 @@ export default function KioskPaymentSettings({
 
                     <Button
                         onClick={handleSave}
-                        disabled={isSaving || (!cardEnabled && !counterEnabled)}
+                        disabled={isSaving || (!cardEnabled && !counterEnabled && !qrEnabled)}
                         className="w-full mt-1"
                     >
                         <Save className="h-4 w-4 mr-2" />
