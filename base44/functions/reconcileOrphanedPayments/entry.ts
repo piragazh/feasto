@@ -35,6 +35,110 @@ function validateStripeKeys() {
 const ORPHAN_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_BATCH = 20; // process at most 20 per run to avoid timeouts
 
+// ── Online card payments (OrderDraft) — added 21 Dec 2026 ─────────────────
+// The online checkout never wrote an 'authorized' PaymentTransaction, so this
+// job never saw a customer who was charged but got no order. createPaymentIntent
+// DOES write an OrderDraft for every card payment it starts, so that is checked.
+const DRAFT_MIN_AGE_MS = 30 * 60 * 1000;            // leave a checkout alone for 30 minutes
+const DRAFT_ABANDON_AFTER_MS = 24 * 60 * 60 * 1000;   // never charged after a day = abandoned
+const DRAFT_AUTO_REFUND_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // older ones go to a person
+const DRAFT_BATCH = 60;                                // Stripe look-ups per run
+
+/**
+ * What to do with one pending checkout draft. Pure - tested in
+ * scripts/check-orphan-drafts.mjs.
+ *   consume          an order exists for this payment
+ *   wait             too young, or the payment is still processing
+ *   abandon          the card was never charged and the checkout is a day old
+ *   already_refunded charged, no order, but already refunded (e.g. a refused order)
+ *   refund           charged, no order, recent: give the money back
+ *   review           charged, no order, too old to refund automatically
+ */
+function draftDecision({ ageMs, orderExists, piStatus, chargeRefunded }) {
+    if (orderExists) return 'consume';
+    if (ageMs < DRAFT_MIN_AGE_MS) return 'wait';
+    if (piStatus === 'processing') return 'wait';
+    if (piStatus !== 'succeeded') return ageMs >= DRAFT_ABANDON_AFTER_MS || piStatus === 'canceled' ? 'abandon' : 'wait';
+    if (chargeRefunded) return 'already_refunded';
+    return ageMs <= DRAFT_AUTO_REFUND_MAX_AGE_MS ? 'refund' : 'review';
+}
+
+/** created_date comes back as UTC without a Z. */
+const ageOf = (raw, now = Date.now()) => {
+    const s = String(raw || '');
+    const t = Date.parse(/Z|[+-]\d\d:?\d\d$/.test(s) ? s : s + 'Z');
+    return Number.isFinite(t) ? now - t : 0;
+};
+
+async function reconcileDrafts(base44, stripe, runId, results) {
+    const db = base44.asServiceRole.entities;
+    // Recent ones first (they can still be refunded), then the oldest backlog.
+    const recent = await db.OrderDraft.filter({ status: 'pending' }, '-created_date', DRAFT_BATCH);
+    const oldest = await db.OrderDraft.filter({ status: 'pending' }, 'created_date', DRAFT_BATCH);
+    const seen = new Set();
+    const batch = [...(recent || []), ...(oldest || [])].filter((d) => d?.id && !seen.has(d.id) && seen.add(d.id)).slice(0, DRAFT_BATCH);
+    for (const d of batch) {
+        try {
+            const ageMs = ageOf(d.created_date);
+            if (ageMs < DRAFT_MIN_AGE_MS) { results.drafts_waiting++; continue; }
+            let order = (await db.Order.filter({ payment_intent_id: d.payment_intent_id }))?.[0];
+            if (!order && d.idempotency_key) order = (await db.Order.filter({ idempotency_key: d.idempotency_key }))?.[0];
+            let pi = null;
+            if (!order) pi = await stripe.paymentIntents.retrieve(d.payment_intent_id, { expand: ['latest_charge'] });
+            const decision = draftDecision({
+                ageMs, orderExists: !!order, piStatus: pi?.status,
+                chargeRefunded: !!(pi?.latest_charge && typeof pi.latest_charge === 'object' && (pi.latest_charge.refunded || Number(pi.latest_charge.amount_refunded) > 0)),
+            });
+            if (decision === 'wait') { results.drafts_waiting++; continue; }
+            if (decision === 'consume') { await db.OrderDraft.update(d.id, { status: 'consumed', consumed_order_id: order.id }); results.drafts_linked++; continue; }
+            if (decision === 'abandon') { await db.OrderDraft.update(d.id, { status: 'abandoned' }); results.drafts_abandoned++; continue; }
+            if (decision === 'already_refunded') { await db.OrderDraft.update(d.id, { status: 'refunded' }); results.drafts_already_refunded++; continue; }
+            if (decision === 'review') {
+                await db.OrderDraft.update(d.id, { status: 'needs_review' });
+                await db.FailureLog.create({
+                    failure_type: 'order_create', severity: 'critical', failure_code: 'PAID_NO_ORDER_OLD',
+                    compensation_status: 'manual_review_required', payment_intent_id: d.payment_intent_id,
+                    customer_email: d.order_data?.guest_email || null, restaurant_id: d.restaurant_id || null,
+                    error_message: `Card payment of £${Number(d.amount || 0).toFixed(2)} was taken but no order exists, and it is too old to refund automatically. Check Stripe and refund or contact the customer.`,
+                    context: { run_id: runId, draft_id: d.id, age_days: Math.floor(ageMs / 86400000) },
+                    logged_at: new Date().toISOString(), alert_triggered: true, alert_condition: 'payment_success_order_failed',
+                }).catch(() => {});
+                results.drafts_review++;
+                continue;
+            }
+            // refund
+            let refundId = null, error = null;
+            try {
+                const r = await stripe.refunds.create(
+                    { payment_intent: d.payment_intent_id, reason: 'requested_by_customer', metadata: { refund_source: 'reconciliation_job_draft', draft_id: d.id } },
+                    { idempotencyKey: `orphan_draft_refund_${d.payment_intent_id}` },
+                );
+                refundId = r.id;
+            } catch (e) {
+                if (e?.code === 'charge_already_refunded') refundId = 'already_refunded';
+                else error = e?.message || 'refund failed';
+            }
+            await db.OrderDraft.update(d.id, { status: refundId ? 'refunded' : 'needs_review' });
+            await db.FailureLog.create({
+                failure_type: refundId ? 'order_create' : 'refund_initiate', severity: 'critical',
+                failure_code: refundId ? 'RECONCILER_REFUND_ISSUED' : 'REFUND_API_ERROR',
+                compensation_status: refundId ? 'refund_issued' : 'manual_review_required',
+                payment_intent_id: d.payment_intent_id, refund_id: refundId,
+                customer_email: d.order_data?.guest_email || null, restaurant_id: d.restaurant_id || null,
+                error_message: refundId
+                    ? `Card payment of £${Number(d.amount || 0).toFixed(2)} had no order after ${Math.round(ageMs / 60000)} minutes - refunded automatically.`
+                    : `Card payment of £${Number(d.amount || 0).toFixed(2)} has no order and the automatic refund failed: ${error}`,
+                context: { run_id: runId, draft_id: d.id },
+                logged_at: new Date().toISOString(), alert_triggered: true, alert_condition: 'payment_success_order_failed',
+            }).catch(() => {});
+            if (refundId) results.drafts_refunded++; else results.drafts_review++;
+        } catch (err) {
+            console.error(`[RECONCILE] draft ${d.id} pi=${d.payment_intent_id} failed: ${err?.message}`);
+            results.drafts_errors++;
+        }
+    }
+}
+
 Deno.serve(async (req) => {
     const runStart = Date.now();
     const runId = `reconcile_${runStart}`;
@@ -60,7 +164,11 @@ Deno.serve(async (req) => {
 
         console.log(`[RECONCILE] ▶ STARTED run_id=${runId} stripe_mode=${stripeMode} cutoff=${cutoff}`);
 
-        const results = { processed: 0, refunded: 0, refund_failed: 0, escalated: 0, skipped: 0, scanned: 0 };
+        const results = {
+            processed: 0, refunded: 0, refund_failed: 0, escalated: 0, skipped: 0, scanned: 0,
+            drafts_linked: 0, drafts_waiting: 0, drafts_abandoned: 0, drafts_already_refunded: 0,
+            drafts_refunded: 0, drafts_review: 0, drafts_errors: 0,
+        };
 
         // ── 1. Find authorized records older than cutoff (order never created) ──
         // NOTE: PaymentTransaction has no 'authorized_at' field.
@@ -207,6 +315,10 @@ Deno.serve(async (req) => {
                 console.error(`[RECONCILE] Could not escalate ptx=${ptx.id}: ${e?.message}`);
             }
         }
+
+        // ── 3. Online card payments that never became an order ────────────────────
+        await reconcileDrafts(base44, stripe, runId, results);
+        console.log(`[RECONCILE] drafts: linked=${results.drafts_linked} abandoned=${results.drafts_abandoned} already_refunded=${results.drafts_already_refunded} refunded=${results.drafts_refunded} review=${results.drafts_review} waiting=${results.drafts_waiting} errors=${results.drafts_errors}`);
 
         const durationMs = Date.now() - runStart;
         console.log(`[RECONCILE] ■ COMPLETE run_id=${runId} stripe_mode=${stripeMode} duration=${durationMs}ms | scanned=${results.scanned} processed=${results.processed} refunded=${results.refunded} refund_failed=${results.refund_failed} skipped=${results.skipped} escalated=${results.escalated}`);
