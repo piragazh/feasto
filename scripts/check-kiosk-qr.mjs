@@ -89,10 +89,12 @@ function world({ restaurant = {}, menu, failOrderCreate = 0 } = {}) {
             },
         },
     });
+    const log = console.log; console.log = () => {};   // the webhook logs its key check on load
     for (const name of ['kioskCreateOrder', 'kioskQrPayment', 'stripeWebhook']) {
         new Function('Deno', 'createClientFromRequest', 'Stripe', SRC[name])(
             { serve: (f) => { handlers[name] = f; }, env: { get: (k) => env[k] } }, client, FakeStripe);
     }
+    console.log = log;
     const quiet = async (fn) => { const e = console.error, w = console.warn, l = console.log; console.error = console.warn = console.log = () => {}; try { return await fn(); } finally { console.error = e; console.warn = w; console.log = l; } };
     const call = (name, body) => quiet(async () => { const r = await handlers[name](new Request('http://x', { method: 'POST', body: JSON.stringify(body), headers: { 'stripe-signature': 't=1,v1=fake' } })); return { status: r.status, ...(await r.json()) }; });
     const qr = (body) => call('kioskQrPayment', { restaurantId: 'r1', ...body });
@@ -267,7 +269,7 @@ function world({ restaurant = {}, menu, failOrderCreate = 0 } = {}) {
     const fns = w.invoked.map((x) => x.fn);
     ck('webhook hands it to kioskQrPayment settle', fns.includes('kioskQrPayment') && w.invoked.find((x) => x.fn === 'kioskQrPayment').body.action === 'settle', fns);
     ck('REGRESSION GUARD: never to the online-order recovery', !fns.includes('createIdempotentOrder'), fns);
-    ck('webhook result: order made, 200', r.status === 200 && w.db.Order.length === 1, r);
+    ck('webhook acknowledges Stripe and the order is made', r.received === true && r.status === 'kiosk_qr_order_created' && w.db.Order.length === 1, r);
 }
 
 const good = checks.filter(Boolean).length;
