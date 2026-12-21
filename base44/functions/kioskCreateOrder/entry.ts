@@ -36,6 +36,14 @@
   *   - order_status = 'new'
   *   - All financial fields from server computation only
   *
+  * SCAN TO PAY (paymentMethod 'qr'):
+  *   quoteOnly: true  - validates the basket and returns the server total. Nothing
+  *                      is written. kioskQrPayment uses it before showing the QR.
+  *   qrRef            - creates the paid order. Only the Stripe webhook calls this,
+  *                      after Stripe confirms the money arrived. The basket comes
+  *                      from the KioskQrPayment record, never from the request, and
+  *                      the record must be 'paid' with a matching amount.
+  *
   * Does NOT support coupons (kiosk has no coupon entry UI).
   * Does NOT support manual discounts (kiosk has no staff auth).
   */
@@ -44,6 +52,23 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 
 // Maximum acceptable difference between terminal-authorized amount and server total (pence-level rounding)
 const AMOUNT_TOLERANCE_GBP = 0.01;
+
+// region-card:start
+// SYNC RULE: server copy of cardProvider in src/lib/region.js. Every copy must
+// be identical to scripts/region-card.snippet.js; scripts/check-region.mjs
+// enforces it. A country with null has no card provider yet (cash / pay at the
+// shop only). No country, an unknown one or no restaurant = GB, as before.
+const REGION_CARD = { GB: 'stripe', LK: null };
+function regionCardProvider(restaurant) {
+    const c = typeof restaurant?.country === 'string' ? restaurant.country.trim().toUpperCase() : '';
+    return Object.prototype.hasOwnProperty.call(REGION_CARD, c) ? REGION_CARD[c] : REGION_CARD.GB;
+}
+// region-card:end
+
+/** Order payment_method for a Scan to Pay wallet (finance counts all three as card). */
+function qrPaymentMethod(wallet) {
+    return wallet === 'apple_pay' || wallet === 'google_pay' ? wallet : 'card';
+}
 
 
 /** Today's date in the UK, as YYYY-MM-DD. */
@@ -329,6 +354,15 @@ function notSellableMessage(name, why) {
 }
 // ── END ITEM AVAILABILITY ────────────────────────────────────────────────────
 
+/** Hand a Scan to Pay record back to 'paid' so a retry of the webhook can make the order. */
+async function releaseQrLock(base44, id) {
+    try {
+        await base44.asServiceRole.entities.KioskQrPayment.update(id, { status: 'paid', lock_token: '' });
+    } catch (e) {
+        console.error('[KIOSK-QR] Could not release lock on', id, e?.message);
+    }
+}
+
 Deno.serve(async (req) => {
     if (req.method !== 'POST') {
         return Response.json({ error: 'POST only' }, { status: 405 });
@@ -354,28 +388,40 @@ Deno.serve(async (req) => {
             terminalLabel,     // informational only — overwritten from DB record
             terminalProvider,  // informational only — overwritten from DB record
             terminalAuthTimestamp, // informational only — overwritten from DB record
+            // Scan to Pay
+            quoteOnly,
+            qrRef,
         } = body;
 
         // Determine which payment path this is
-        const isCardPayment = paymentMethod === 'card' && !!paymentIntentId;
+        const isQrPayment = paymentMethod === 'qr';
+        const isQuote = quoteOnly === true;
+        // Creating a Scan to Pay order (webhook only): the basket comes from the record.
+        const isQrOrder = isQrPayment && !isQuote;
+        const isCardPayment = !isQrPayment && paymentMethod === 'card' && !!paymentIntentId;
+        if (isQrOrder && (typeof qrRef !== 'string' || !/^KQR-[A-Za-z0-9]{16,40}$/.test(qrRef))) {
+            return Response.json({ error: 'A Scan to Pay reference is required', success: false }, { status: 400 });
+        }
+        if (isQuote && !isQrPayment) {
+            return Response.json({ error: 'quoteOnly is only for Scan to Pay', success: false }, { status: 400 });
+        }
+        // One key per Scan to Pay payment, set here so no caller can create a second order for it.
+        const effectiveKey = isQrOrder ? `kiosk-qr-${qrRef}` : (isQuote ? null : idempotency_key);
 
         // ── Basic input validation ────────────────────────────────────────────
         if (!restaurantId || typeof restaurantId !== 'string') {
             return Response.json({ error: 'restaurantId is required', success: false }, { status: 400 });
         }
 
-        if (!Array.isArray(items) || items.length === 0) {
+        if (!isQrOrder && (!Array.isArray(items) || items.length === 0)) {
             return Response.json({ error: 'Order must contain at least one item', success: false }, { status: 400 });
         }
 
-        const allowedOrderTypes = ['takeaway', 'dine_in'];
-        const resolvedOrderType = allowedOrderTypes.includes(orderType) ? orderType : 'takeaway';
-
         // ── Idempotency check ─────────────────────────────────────────────────
-        if (idempotency_key) {
-            const existing = await base44.asServiceRole.entities.Order.filter({ idempotency_key });
+        if (effectiveKey) {
+            const existing = await base44.asServiceRole.entities.Order.filter({ idempotency_key: effectiveKey });
             if (existing?.length > 0) {
-                console.log(`[KIOSK-ORDER] Duplicate idempotency_key=${idempotency_key} → existing order ${existing[0].id}`);
+                console.log(`[KIOSK-ORDER] Duplicate idempotency_key=${effectiveKey} → existing order ${existing[0].id}`);
                 return Response.json({
                     success: true,
                     order: existing[0],
@@ -392,13 +438,56 @@ Deno.serve(async (req) => {
         const restaurant = restaurants[0];
 
         // ── Restaurant open check ─────────────────────────────────────────────
-        if (restaurant.is_open === false) {
+        // Not for a Scan to Pay customer who has already paid: refusing them now
+        // would only mean a refund for food they were promised a minute ago.
+        if (restaurant.is_open === false && !isQrOrder) {
             return Response.json({ error: 'Restaurant is currently closed', success: false }, { status: 400 });
         }
 
+        // ── Scan to Pay record (order path only) ──────────────────────────────
+        // Everything about the order - basket, order type, table - comes from the
+        // record saved when the QR was shown. The request only names which one.
+        let qrRecord = null;
+        if (isQrOrder) {
+            qrRecord = (await base44.asServiceRole.entities.KioskQrPayment.filter({ ref: qrRef }))?.[0] || null;
+            if (!qrRecord) {
+                return Response.json({ error: 'Scan to Pay payment not found', code: 'QR_NOT_FOUND', success: false }, { status: 404 });
+            }
+            if (qrRecord.restaurant_id !== restaurantId) {
+                return Response.json({ error: 'Scan to Pay payment does not match this restaurant', code: 'QR_MISMATCH', success: false }, { status: 400 });
+            }
+            if (qrRecord.status !== 'paid') {
+                // 'creating_order' = another delivery is making it right now; the
+                // caller retries and then finds the order by its idempotency key.
+                return Response.json({
+                    error: `Scan to Pay payment is ${qrRecord.status}, not paid`,
+                    code: qrRecord.status === 'creating_order' ? 'QR_BUSY' : 'QR_NOT_PAID',
+                    success: false,
+                }, { status: qrRecord.status === 'creating_order' ? 503 : 409 });
+            }
+        }
+        const cart = qrRecord?.cart || {};
+        const orderItems = isQrOrder ? cart.items : items;
+        if (!Array.isArray(orderItems) || orderItems.length === 0) {
+            return Response.json({ error: 'Order must contain at least one item', success: false }, { status: 400 });
+        }
+        const allowedOrderTypes = ['takeaway', 'dine_in'];
+        const requestedType = isQrOrder ? cart.order_type : orderType;
+        const resolvedOrderType = allowedOrderTypes.includes(requestedType) ? requestedType : 'takeaway';
+        const tableForOrder = isQrOrder ? (cart.selected_table || null) : selectedTable;
+
         // ── Kiosk payment method enabled check ───────────────────────────────
         const kioskConfig = restaurant.kiosk_config || {};
-        if (isCardPayment) {
+        if (isQrPayment) {
+            // Only a NEW Scan to Pay is refused when it is switched off. A customer
+            // who has already paid still gets their order if staff turn it off meanwhile.
+            if (isQuote && kioskConfig.payment_qr_enabled !== true) {
+                return Response.json({ error: 'Scan to Pay is not available on this kiosk', success: false }, { status: 400 });
+            }
+            if (!regionCardProvider(restaurant)) {
+                return Response.json({ error: 'Card payments are not available for this restaurant', success: false }, { status: 400 });
+            }
+        } else if (isCardPayment) {
             const cardEnabled = kioskConfig.payment_card_enabled === true;
             if (!cardEnabled) {
                 return Response.json({
@@ -439,7 +528,7 @@ Deno.serve(async (req) => {
         const menuMap = new Map(menuItems.map(m => [m.id, m]));
 
         const verifiedItems = [];
-        for (const cartItem of items) {
+        for (const cartItem of orderItems) {
             // Each item must have menu_item_id (kiosk doesn't support ad-hoc items)
             if (!cartItem.menu_item_id) {
                 return Response.json({
@@ -500,6 +589,41 @@ Deno.serve(async (req) => {
         // ── Compute totals server-side ────────────────────────────────────────
         const serverSubtotal = verifiedItems.reduce((sum, i) => sum + (i.price * i.quantity), 0);
         const serverTotal = serverSubtotal; // kiosk: no delivery fee, no discount
+
+        // ── Scan to Pay quote: validation only, nothing written ───────────────
+        if (isQuote) {
+            return Response.json({
+                success: true,
+                quote: {
+                    total: Math.round(serverTotal * 100) / 100,
+                    items: verifiedItems,
+                    order_type: resolvedOrderType,
+                    selected_table: tableForOrder?.id ? { id: tableForOrder.id, table_number: tableForOrder.table_number || null } : null,
+                },
+            }, { status: 200 });
+        }
+
+        // ── Scan to Pay: amount check and lock ────────────────────────────────
+        let qrLock = null;
+        if (isQrOrder) {
+            const amountDiff = Math.abs((Number(qrRecord.amount) || 0) - serverTotal);
+            if (amountDiff > AMOUNT_TOLERANCE_GBP) {
+                console.error(`[KIOSK-QR] Amount mismatch: paid=£${qrRecord.amount} now=£${serverTotal.toFixed(2)} ref=${qrRef}`);
+                return Response.json({
+                    error: `The menu price changed after payment (paid ${Number(qrRecord.amount).toFixed(2)}, now ${serverTotal.toFixed(2)})`,
+                    code: 'QR_AMOUNT_MISMATCH',
+                    success: false,
+                }, { status: 409 });
+            }
+            // Best-effort lock (no transactions on this platform): claim the record,
+            // read it back, and only the delivery whose token stuck goes on.
+            qrLock = `${Date.now()}-${crypto.randomUUID()}`;
+            await base44.asServiceRole.entities.KioskQrPayment.update(qrRecord.id, { status: 'creating_order', lock_token: qrLock });
+            const reread = (await base44.asServiceRole.entities.KioskQrPayment.filter({ id: qrRecord.id }))?.[0];
+            if (reread?.lock_token !== qrLock) {
+                return Response.json({ error: 'This payment is already being turned into an order', code: 'QR_BUSY', success: false }, { status: 503 });
+            }
+        }
 
         // ── CARD AUTHORIZATION VERIFICATION ──────────────────────────────────
         // CRITICAL SECURITY: For card payments, we look up the trusted
@@ -622,16 +746,44 @@ Deno.serve(async (req) => {
                 ? `Kiosk card order — terminal: ${trustedTerminalLabel} — provider: ${trustedProvider} — auth: ${trustedAuthTimestamp}`
                 : 'Kiosk order — awaiting counter payment. Do not prepare until payment confirmed.',
             ...(isCardPayment && paymentIntentId ? { payment_intent_id: paymentIntentId } : {}),
-            ...(idempotency_key ? { idempotency_key } : {}),
-            ...(selectedTable?.id ? {
-                table_id: selectedTable.id,
-                table_number: selectedTable.table_number || `Table ${selectedTable.id}`,
+            ...(effectiveKey ? { idempotency_key: effectiveKey } : {}),
+            ...(tableForOrder?.id ? {
+                table_id: tableForOrder.id,
+                table_number: tableForOrder.table_number || `Table ${tableForOrder.id}`,
             } : {}),
         };
+        if (isQrOrder) {
+            const walletLabel = { apple_pay: 'Apple Pay', google_pay: 'Google Pay' }[qrRecord.wallet] || 'card';
+            Object.assign(orderPayload, {
+                payment_method: qrPaymentMethod(qrRecord.wallet),
+                payment_status: 'paid_card',
+                payment_intent_id: qrRecord.stripe_payment_intent_id,
+                kiosk_scan_to_pay: true,
+                kiosk_qr_ref: qrRef,
+                card_amount: serverTotal,
+                cash_amount: 0,
+                ...(Number.isFinite(Number(qrRecord.stripe_fee)) ? { stripe_fee: Number(qrRecord.stripe_fee) } : {}),
+                notes: `Kiosk Scan to Pay — paid on the customer's phone (${walletLabel}). Already paid: do not take payment.`,
+            });
+        }
 
-        const order = await base44.asServiceRole.entities.Order.create(orderPayload);
+        let order = null;
+        try {
+            order = await base44.asServiceRole.entities.Order.create(orderPayload);
+        } catch (createErr) {
+            if (isQrOrder) await releaseQrLock(base44, qrRecord.id);
+            throw createErr;
+        }
+
+        if (isQrOrder && order?.id) {
+            await base44.asServiceRole.entities.KioskQrPayment.update(qrRecord.id, {
+                status: 'order_created', order_id: order.id, order_number: orderNum, lock_token: '',
+            });
+            console.log(`[KIOSK-QR] Order created ref=${qrRef} order=${order.id} num=${orderNum}`);
+        }
 
         if (!order?.id) {
+            if (isQrOrder) await releaseQrLock(base44, qrRecord.id);
             // If card order: the tx record was already marked redeemed.
             // Log this carefully — staff may need to investigate.
             if (isCardPayment) {
@@ -649,7 +801,7 @@ Deno.serve(async (req) => {
             }).catch(e => console.warn('[KIOSK-CARD] Failed to back-link order to tx record:', e));
         }
 
-        console.log(`[KIOSK-ORDER] Created: id=${order.id} num=${orderNum} restaurant=${restaurantId} total=£${serverTotal.toFixed(2)} items=${verifiedItems.length} type=${resolvedOrderType} payment=${isCardPayment ? 'card' : 'pay_at_counter'}`);
+        console.log(`[KIOSK-ORDER] Created: id=${order.id} num=${orderNum} restaurant=${restaurantId} total=£${serverTotal.toFixed(2)} items=${verifiedItems.length} type=${resolvedOrderType} payment=${isQrOrder ? 'scan_to_pay' : isCardPayment ? 'card' : 'pay_at_counter'}`);
 
         return Response.json({ success: true, order }, { status: 201 });
 
