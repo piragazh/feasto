@@ -406,10 +406,10 @@ export default function Layout({ children, currentPageName }) {
 
 
 
-    const hideHeader = ['TableOrder', 'Checkout', 'WhatsAppCheckout', 'AiCheckout', 'POSDashboard', 'DriverApp', 'MediaScreen', 'MediaScreenManagement', 'Sitemap', 'TabletDashboard', 'KioskDashboard', 'CustomerDisplay', 'RestaurantDashboard', 'KitchenDisplay'].includes(currentPageName);
+    const hideHeader = ['TableOrder', 'KioskPaid', 'Checkout', 'WhatsAppCheckout', 'AiCheckout', 'POSDashboard', 'DriverApp', 'MediaScreen', 'MediaScreenManagement', 'Sitemap', 'TabletDashboard', 'KioskDashboard', 'CustomerDisplay', 'RestaurantDashboard', 'KitchenDisplay'].includes(currentPageName);
     const isFullScreenPage = ['MediaScreen', 'MediaScreenManagement', 'POSDashboard', 'TabletDashboard', 'KioskDashboard', 'CustomerDisplay', 'KitchenDisplay', 'WaiterApp'].includes(currentPageName);
-    const showBottomNav = !['TableOrder', 'Checkout', 'WhatsAppCheckout', 'AiCheckout', 'WhatsAppOrdering', 'RestaurantDashboard', 'AdminDashboard', 'AdminRestaurants', 'SuperAdmin', 'ManageRestaurantManagers', 'IntegrationCreditUsage', 'DriverDashboard', 'POSDashboard', 'PrivacyPolicy', 'TermsOfService', 'DriverApp', 'MediaScreen', 'MediaScreenManagement', 'Sitemap', 'CustomerDisplay', 'KioskDashboard', 'Finance', 'KitchenDisplay'].includes(currentPageName);
-    const hideFooter = ['TableOrder', 'Checkout', 'WhatsAppCheckout', 'AiCheckout', 'WhatsAppOrdering', 'RestaurantDashboard', 'AdminDashboard', 'AdminRestaurants', 'SuperAdmin', 'ManageRestaurantManagers', 'IntegrationCreditUsage', 'DriverDashboard', 'POSDashboard', 'DriverApp', 'MediaScreen', 'MediaScreenManagement', 'Sitemap', 'KitchenDisplay', 'TabletDashboard', 'KioskDashboard', 'CustomerDisplay', 'Finance'].includes(currentPageName);
+    const showBottomNav = !['TableOrder', 'KioskPaid', 'Checkout', 'WhatsAppCheckout', 'AiCheckout', 'WhatsAppOrdering', 'RestaurantDashboard', 'AdminDashboard', 'AdminRestaurants', 'SuperAdmin', 'ManageRestaurantManagers', 'IntegrationCreditUsage', 'DriverDashboard', 'POSDashboard', 'PrivacyPolicy', 'TermsOfService', 'DriverApp', 'MediaScreen', 'MediaScreenManagement', 'Sitemap', 'CustomerDisplay', 'KioskDashboard', 'Finance', 'KitchenDisplay'].includes(currentPageName);
+    const hideFooter = ['TableOrder', 'KioskPaid', 'Checkout', 'WhatsAppCheckout', 'AiCheckout', 'WhatsAppOrdering', 'RestaurantDashboard', 'AdminDashboard', 'AdminRestaurants', 'SuperAdmin', 'ManageRestaurantManagers', 'IntegrationCreditUsage', 'DriverDashboard', 'POSDashboard', 'DriverApp', 'MediaScreen', 'MediaScreenManagement', 'Sitemap', 'KitchenDisplay', 'TabletDashboard', 'KioskDashboard', 'CustomerDisplay', 'Finance'].includes(currentPageName);
     
     // Custom domain home link
     const isRootRestaurantContext = location.pathname === '/' && !!customDomainRestaurantId;
@@ -738,7 +738,7 @@ export default function Layout({ children, currentPageName }) {
             </main>
 
                 {/* AI Chatbot Widget */}
-                {!['TableOrder', 'AdminDashboard', 'AdminRestaurants', 'SuperAdmin', 'ManageRestaurantManagers', 'RestaurantDashboard', 'POSDashboard', 'MediaScreen', 'MediaScreenManagement', 'KioskDashboard', 'KitchenDisplay'].includes(currentPageName) && <ChatbotWidget />}
+                {!['TableOrder', 'KioskPaid', 'AdminDashboard', 'AdminRestaurants', 'SuperAdmin', 'ManageRestaurantManagers', 'RestaurantDashboard', 'POSDashboard', 'MediaScreen', 'MediaScreenManagement', 'KioskDashboard', 'KitchenDisplay'].includes(currentPageName) && <ChatbotWidget />}
 
                 {/* Footer */}
                 {!hideFooter && (

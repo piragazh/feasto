@@ -32,6 +32,7 @@ const Favorites = lazyWithRetry(() => import('./pages/Favorites'));
 const GoogleMenu = lazyWithRetry(() => import('./pages/GoogleMenu'));
 const GroupOrder = lazyWithRetry(() => import('./pages/GroupOrder'));
 const KioskDashboard = lazyWithRetry(() => import('./pages/KioskDashboard'));
+const KioskPaid = lazyWithRetry(() => import('./pages/KioskPaid'));
 const KitchenDisplay = lazyWithRetry(() => import('./pages/KitchenDisplay'));
 const LoyaltyProgram = lazyWithRetry(() => import('./pages/LoyaltyProgram'));
 const AdminDashboard = lazyWithRetry(() => import('./pages/AdminDashboard'));
@@ -76,6 +77,7 @@ export const Pages = {
   "GroupOrder": GroupOrder,
   "Home": Home,
   "KioskDashboard": KioskDashboard,
+  "KioskPaid": KioskPaid,
   "KitchenDisplay": KitchenDisplay,
   "LoyaltyProgram": LoyaltyProgram,
   "ManageCoupons": ManageCoupons,
