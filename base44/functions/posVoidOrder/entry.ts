@@ -5,12 +5,22 @@
  *   - Only managers or admins may void a POS order.
  *   - A structured reason code is required.
  *   - Cash orders: void is always permitted by a manager.
- *   - Card orders already charged (payment_method === 'card'): void is permitted by manager,
- *     but a refund_requested_amount is set automatically and flagged for admin review.
+ *   - Paid through MealDrop's Stripe (online card, Apple Pay, Google Pay, kiosk
+ *     Scan to Pay): the customer is REFUNDED automatically when the order is voided.
+ *     (Until 21 Dec 2026 this only set a refund_requested_amount on an order it had
+ *     just cancelled - and approveRefund refuses cancelled orders, so the flag led
+ *     nowhere and the customer was never refunded.)
+ *   - Card taken on the restaurant's own card machine: flagged, refund on the machine.
  *   - Every void is written to the audit log with before/after status.
  */
 
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
+import Stripe from 'npm:stripe';
+
+const STRIPE_METHODS = ['card', 'apple_pay', 'google_pay'];
+/** Paid through MealDrop's Stripe (a real PaymentIntent, not a card-machine ref). */
+const isStripePaid = (o) => STRIPE_METHODS.includes(o?.payment_method) && String(o?.payment_intent_id || '').startsWith('pi_')
+    && ['payment_confirmed', 'paid_card'].includes(o?.payment_status);
 
 const VALID_REASON_CODES = [
     'customer_changed_mind',
@@ -44,6 +54,52 @@ const DEFAULT_ROLE_PERMISSIONS = {
  * The UI hides actions a role lacks, but hiding is not enforcement - anyone can
  * call this function directly. This is where the decision is actually made.
  */
+/**
+ * Refund a voided Stripe-paid order in full. Safe to repeat (idempotency key;
+ * an already-refunded charge counts as done). Never throws.
+ */
+async function refundVoided(base44, order, actor, reasonCode) {
+    const db = base44.asServiceRole.entities;
+    const now = new Date().toISOString();
+    let refundId = null, error = null;
+    try {
+        const stripe = new Stripe(Deno.env.get('STRIPE_SECRET_KEY'));
+        const r = await stripe.refunds.create(
+            { payment_intent: order.payment_intent_id, reason: 'requested_by_customer', metadata: { order_id: order.id, voided_by: String(actor || '').slice(0, 100), reason: reasonCode } },
+            { idempotencyKey: `void_refund_${order.id}` },
+        );
+        refundId = r.id;
+    } catch (e) {
+        if (e?.code === 'charge_already_refunded') refundId = 'already_refunded';
+        else error = e?.message || 'refund failed';
+    }
+    try {
+        const pt = (await db.PaymentTransaction.filter({ payment_intent_id: order.payment_intent_id }))?.[0];
+        const fields = refundId
+            ? { status: 'refunded', refund_id: refundId, refund_amount: order.total, refund_attempted_at: now, refund_confirmed_at: now }
+            : { status: 'needs_review', failure_reason: `Void refund failed: ${error}`, refund_attempted_at: now };
+        if (pt) await db.PaymentTransaction.update(pt.id, fields);
+        else await db.PaymentTransaction.create({ payment_intent_id: order.payment_intent_id, restaurant_id: order.restaurant_id, order_id: order.id, amount: order.total, currency: 'gbp', ...fields });
+    } catch (e) {
+        console.warn('[POS-VOID] payment record update failed:', e?.message);
+    }
+    if (!refundId) {
+        console.error(`[POS-VOID] REFUND FAILED order=${order.id} pi=${order.payment_intent_id}: ${error}`);
+        try {
+            await db.FailureLog.create({
+                failure_type: 'refund_initiate', severity: 'critical', restaurant_id: order.restaurant_id,
+                payment_intent_id: order.payment_intent_id, order_id: order.id,
+                error_message: `Voided order refund failed: ${error}`,
+                context: { order_total: order.total, actor, reason: reasonCode },
+                logged_at: now, alert_triggered: true, alert_condition: 'critical_payment_issue',
+            });
+        } catch { /* the void stands either way */ }
+    } else {
+        console.log(`[POS-VOID] Refunded order=${order.id} pi=${order.payment_intent_id} refund=${refundId}`);
+    }
+    return { refunded: !!refundId, refund_id: refundId };
+}
+
 async function verifySignedToken(token) {
     try {
         if (!token || typeof token !== 'string') return null;
@@ -232,8 +288,10 @@ Deno.serve(async (req) => {
             ],
         };
 
-        // If card order, flag for potential refund review
-        const cardPaid = order.payment_method === 'card' && order.total > 0;
+        // Card-type payment: refunded below if it went through Stripe, else flagged
+        // for a refund on the restaurant's card machine.
+        const stripePaid = isStripePaid(order) && order.total > 0;
+        const cardPaid = STRIPE_METHODS.includes(order.payment_method) && order.total > 0;
         if (cardPaid) {
             updatePayload.refund_request_type = 'full';
             updatePayload.refund_requested_amount = order.total;
@@ -243,6 +301,10 @@ Deno.serve(async (req) => {
         }
 
         await base44.asServiceRole.entities.Order.update(order_id, updatePayload);
+
+        // ── Refund a Stripe payment straight away ──────────────────────────────────
+        let refund = null;
+        if (stripePaid) refund = await refundVoided(base44, order, user.email, reason_code);
 
         // ── Audit log ─────────────────────────────────────────────────────────────
         const auditDetails = {
@@ -255,7 +317,8 @@ Deno.serve(async (req) => {
             payment_method: order.payment_method,
             order_total: order.total,
             card_paid: cardPaid,
-            flagged_for_refund_review: cardPaid,
+            flagged_for_refund_review: cardPaid && !refund?.refunded,
+            stripe_refund: refund,
             actor_role: isAdmin ? 'admin' : 'manager',
         };
 
@@ -315,7 +378,10 @@ Deno.serve(async (req) => {
             success: true,
             order_id,
             new_status: 'cancelled',
-            card_paid_flagged_for_review: cardPaid,
+            card_paid_flagged_for_review: cardPaid && !refund?.refunded,
+            refunded: refund?.refunded === true,
+            ...(refund && !refund.refunded ? { refund_error: 'The order is voided, but the automatic refund failed. MealDrop has been alerted - do not refund by hand yet.' } : {}),
+            ...(cardPaid && !stripePaid ? { refund_on_card_machine: true } : {}),
         });
 
     } catch (error) {
