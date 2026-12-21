@@ -94,7 +94,7 @@ function world({ restaurant = {}, menu, failOrderCreate = 0 } = {}) {
             { serve: (f) => { handlers[name] = f; }, env: { get: (k) => env[k] } }, client, FakeStripe);
     }
     const quiet = async (fn) => { const e = console.error, w = console.warn, l = console.log; console.error = console.warn = console.log = () => {}; try { return await fn(); } finally { console.error = e; console.warn = w; console.log = l; } };
-    const call = (name, body) => quiet(async () => { const r = await handlers[name](new Request('http://x', { method: 'POST', body: JSON.stringify(body) })); return { status: r.status, ...(await r.json()) }; });
+    const call = (name, body) => quiet(async () => { const r = await handlers[name](new Request('http://x', { method: 'POST', body: JSON.stringify(body), headers: { 'stripe-signature': 't=1,v1=fake' } })); return { status: r.status, ...(await r.json()) }; });
     const qr = (body) => call('kioskQrPayment', { restaurantId: 'r1', ...body });
     const basket = [{ menu_item_id: 'm1', name: 'Wings', quantity: 2 }];
     const start = () => qr({ action: 'start', items: basket, orderType: 'takeaway' });
@@ -141,7 +141,7 @@ function world({ restaurant = {}, menu, failOrderCreate = 0 } = {}) {
 {
     const w = world();
     const s = await w.start();
-    const pid = w.pay(w.stripe.created[0].id, { wallet: 'apple_pay', fee = 32 } = {});
+    const pid = w.pay(w.stripe.created[0].id, { wallet: 'apple_pay', fee: 32 });
     const denied = await w.qr({ action: 'settle', paymentIntentId: pid });
     ck('settle without the internal key is refused', denied.status === 403);
     const r = await w.qr({ action: 'settle', paymentIntentId: pid, internalKey: KEY });
@@ -195,12 +195,11 @@ function world({ restaurant = {}, menu, failOrderCreate = 0 } = {}) {
     const r3 = await w3.qr({ action: 'settle', paymentIntentId: pid3, internalKey: KEY });
     ck('menu price changed after payment: refunded, never re-priced', r3.outcome === 'refunded' && w3.db.Order.length === 0 && w3.record(s3.ref).status === 'refunded', r3);
 
-    const w4 = world({ restaurant: { is_open: false } }); 
-    w4.db.Restaurant[0].is_open = true; const s4 = await w4.start(); w4.db.Restaurant[0].is_open = false;
+    const w4 = world(); await w4.start();
+    w4.db.Restaurant[0].is_open = false;     // closed while they paid
     const pid4 = w4.pay(w4.stripe.created[0].id);
     const r4 = await w4.qr({ action: 'settle', paymentIntentId: pid4, internalKey: KEY });
     ck('shop closed just after they paid: still gets the order', r4.outcome === 'order_created' && w4.db.Order.length === 1, r4);
-    w4.db.KioskQrPayment.length; void s4;
 }
 
 // ── 6. a database blip is retried, not refunded ─────────────────────────────
