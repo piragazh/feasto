@@ -28,7 +28,6 @@ import { functionErrorMessage } from '@/lib/kiosk-payment';
 import { KioskButton, KioskState } from './v2/KioskUI';
 import { scanToPayPollPlan, secondsLeft, formatCountdown } from '@/lib/kiosk-scan-to-pay';
 
-const POLL_MS = 2500;
 const SLOW_AFTER_MS = 45_000;   // paid but no order yet: tell the customer not to pay again
 
 export default function KioskScanToPay({ cart, orderType, selectedTable, restaurantId, allowCounter, onPaid, onPayAtCounter, onCancel }) {
@@ -109,7 +108,7 @@ export default function KioskScanToPay({ cart, orderType, selectedTable, restaur
         const tick = async () => {
             setNow(Date.now());
             if (polling.current || !refRef.current || doneRef.current) return;
-            const plan = scanToPayPollPlan(pollCount.current++, POLL_MS);
+            const plan = scanToPayPollPlan(pollCount.current++);
             if (!plan.poll) return;
             polling.current = true;
             try {
@@ -151,7 +150,7 @@ export default function KioskScanToPay({ cart, orderType, selectedTable, restaur
     const left = payment ? secondsLeft(payment.qr_expires_at, now) : null;
     useEffect(() => {
         if (phase === 'showing' && left === 0 && !busy) {
-            cancelThen('timeout', () => { doneRef.current = false; setPhase('expired'); });
+            cancelThen('timeout', () => setPhase('expired'));
         }
     }, [phase, left, busy, cancelThen]);
 
