@@ -15,6 +15,11 @@
  *           Customer pressed back / chose the counter / the QR timed out. Expires
  *           the Stripe page so it can no longer be paid. If the customer paid in
  *           the last second, says so instead (status 'paid') - never both.
+ *   settle  { paymentIntentId, internalKey }   (server only)
+ *           Stripe says a Scan to Pay payment succeeded: record it, then make the
+ *           order (kioskCreateOrder qrRef). If the order cannot be made, refund.
+ *           Called by stripeWebhook, and by `status` as a backstop when the
+ *           webhook is slow or missing - both are safe to run more than once.
  *
  * TRUST MODEL
  *   The kiosk is unauthenticated, like kioskCreateOrder. Nothing it sends can
@@ -79,6 +84,30 @@ function stripeClient() {
     if (!/^sk_(live|test)_/.test(key)) throw new Error('STRIPE_SECRET_KEY is not configured');
     return new Stripe(key);
 }
+
+// Server-to-server key, compared in constant time (same rule as refundWithRetry).
+function internalCaller(body) {
+    const expected = Deno.env.get('AI_CORE_API_KEY') || '';
+    const key = typeof body?.internalKey === 'string' ? body.internalKey : '';
+    if (!expected || key.length !== expected.length) return false;
+    let diff = 0;
+    for (let i = 0; i < expected.length; i++) diff |= key.charCodeAt(i) ^ expected.charCodeAt(i);
+    return diff === 0;
+}
+
+/** Stripe's fee in pounds, or a standard UK-card estimate if Stripe hasn't reported it yet. */
+function feeOf(charge, amountPence) {
+    const bt = charge?.balance_transaction;
+    if (bt && typeof bt === 'object' && Number.isFinite(Number(bt.fee))) return { fee: Number(bt.fee) / 100, estimated: false };
+    return { fee: Math.round(amountPence * 0.015 + 20) / 100, estimated: true };
+}
+
+function walletOf(charge) {
+    const w = charge?.payment_method_details?.card?.wallet?.type;
+    return w === 'apple_pay' || w === 'google_pay' ? w : 'card';
+}
+
+const ORDER_RETRY_AFTER_MS = 15 * 1000;   // status backstop: retry a stuck 'paid' after this
 
 async function findRecord(base44, restaurantId, ref) {
     if (typeof ref !== 'string' || !REF_RE.test(ref)) return null;
@@ -175,10 +204,151 @@ async function start(base44, body) {
     });
 }
 
+// ── settle ───────────────────────────────────────────────────────────────────
+/**
+ * Turn a succeeded Stripe payment into the kiosk order. Returns one of:
+ *   { outcome: 'order_created', order_id }   done (also when it was already done)
+ *   { outcome: 'refunded' | 'needs_review' } paid, but no order could be made
+ *   { outcome: 'retry', error }              try again later (Stripe redelivers)
+ *   { outcome: 'ignored', reason }           not a Scan to Pay payment we know
+ */
+async function settlePayment(base44, paymentIntentId) {
+    const db = base44.asServiceRole.entities;
+    const stripe = stripeClient();
+    const pi = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ['latest_charge.balance_transaction'] });
+    const ref = pi?.metadata?.kiosk_qr_ref;
+    if (pi?.metadata?.source !== 'kiosk_qr' || !ref) return { outcome: 'ignored', reason: 'not a Scan to Pay payment' };
+    if (pi.status !== 'succeeded') return { outcome: 'ignored', reason: `payment is ${pi.status}` };
+
+    const rec = (await db.KioskQrPayment.filter({ ref }))?.[0];
+    if (!rec) {
+        // Our metadata, but no record: refund rather than keep money for nothing.
+        return await refundUnmade(base44, null, pi, 'QR_RECORD_MISSING', 'No Scan to Pay record for this payment');
+    }
+    if (rec.status === 'order_created' && rec.order_id) return { outcome: 'order_created', order_id: rec.order_id };
+    if (rec.status === 'refunded' || rec.status === 'needs_review') return { outcome: rec.status };
+
+    const amountPence = Math.round(Number(rec.amount) * 100);
+    if (pi.amount_received !== amountPence || String(pi.currency).toLowerCase() !== 'gbp') {
+        return await refundUnmade(base44, rec, pi, 'QR_AMOUNT_MISMATCH', `Stripe received ${pi.amount_received} ${pi.currency}, expected ${amountPence} gbp`);
+    }
+    if (rec.status === 'cancelled' || rec.status === 'expired') {
+        // cancel only marks a record cancelled once Stripe has confirmed the page
+        // expired unpaid, so this should never happen. If it does, the customer was
+        // already sent elsewhere (maybe to the counter): refund, never a second order.
+        return await refundUnmade(base44, rec, pi, 'QR_PAID_AFTER_CANCEL', 'Paid after the kiosk had cancelled this payment');
+    }
+
+    // Safety net: an 'authorized' PaymentTransaction is refunded by the orphaned-
+    // payment job if no order appears within 10 minutes. If that job (or anyone)
+    // has already refunded it, never make the order now.
+    let pt = (await db.PaymentTransaction.filter({ payment_intent_id: pi.id }))?.[0] || null;
+    if (pt && !['authorized', 'order_created'].includes(pt.status)) {
+        await db.KioskQrPayment.update(rec.id, { status: 'refunded', error: `Payment record is ${pt.status}` });
+        return { outcome: 'refunded' };
+    }
+
+    if (rec.status === 'pending') {
+        const charge = typeof pi.latest_charge === 'object' ? pi.latest_charge : null;
+        const { fee, estimated } = feeOf(charge, amountPence);
+        Object.assign(rec, {
+            status: 'paid', stripe_payment_intent_id: pi.id, paid_at: new Date().toISOString(),
+            stripe_fee: fee, stripe_fee_estimated: estimated, wallet: walletOf(charge),
+        });
+        await db.KioskQrPayment.update(rec.id, {
+            status: rec.status, stripe_payment_intent_id: rec.stripe_payment_intent_id, paid_at: rec.paid_at,
+            stripe_fee: rec.stripe_fee, stripe_fee_estimated: rec.stripe_fee_estimated, wallet: rec.wallet,
+        });
+        console.log(`[KIOSK-QR] Paid ref=${ref} pi=${pi.id} £${rec.amount} fee=£${fee}${estimated ? ' (estimated)' : ''} wallet=${rec.wallet}`);
+    }
+    if (!pt) {
+        pt = await db.PaymentTransaction.create({
+            payment_intent_id: pi.id, idempotency_key: `kiosk-qr-${ref}`, restaurant_id: rec.restaurant_id,
+            amount: rec.amount, currency: 'gbp', status: 'authorized', stripe_verified_at: new Date().toISOString(),
+        }).catch((e) => { console.warn('[KIOSK-QR] PaymentTransaction create failed:', e?.message); return null; });
+    }
+
+    let res;
+    try {
+        res = await base44.asServiceRole.functions.invoke('kioskCreateOrder', {
+            restaurantId: rec.restaurant_id, paymentMethod: 'qr', qrRef: ref,
+        });
+    } catch (err) {
+        const code = Number(err?.response?.status || err?.status || 0);
+        const data = err?.response?.data || err?.data || {};
+        if (code >= 400 && code < 500) {
+            // The order was refused for good (item gone, price changed, ...).
+            return await refundUnmade(base44, rec, pi, data.code || `HTTP_${code}`, data.error || 'Order refused');
+        }
+        return { outcome: 'retry', error: data.error || err?.message || 'kioskCreateOrder failed' };
+    }
+    const order = (res?.data || res)?.order;
+    if (!order?.id) return { outcome: 'retry', error: 'kioskCreateOrder returned no order' };
+    if (pt?.id) {
+        await db.PaymentTransaction.update(pt.id, { status: 'order_created', order_id: order.id, order_created_at: new Date().toISOString() })
+            .catch((e) => console.warn('[KIOSK-QR] PaymentTransaction update failed:', e?.message));
+    }
+    return { outcome: 'order_created', order_id: order.id };
+}
+
+/** Paid but no order: refund through refundWithRetry and log it for the admin. */
+async function refundUnmade(base44, rec, pi, code, reason) {
+    const db = base44.asServiceRole.entities;
+    console.error(`[KIOSK-QR] Refunding pi=${pi.id} ref=${rec?.ref || '?'}: [${code}] ${reason}`);
+    let refund = null;
+    try {
+        const r = await base44.asServiceRole.functions.invoke('refundWithRetry', {
+            paymentIntentId: pi.id, reason: `kiosk_qr_${code}`, internalKey: Deno.env.get('AI_CORE_API_KEY'),
+        });
+        refund = r?.data || r;
+    } catch (e) {
+        refund = { success: false, error: e?.message };
+    }
+    const ok = refund?.success === true;
+    if (rec) {
+        await db.KioskQrPayment.update(rec.id, {
+            status: ok ? 'refunded' : 'needs_review', error: `[${code}] ${reason}`, ...(refund?.refund_id ? { refund_id: refund.refund_id } : {}),
+        }).catch(() => {});
+    }
+    await db.FailureLog.create({
+        failure_type: ok ? 'payment_succeeded_order_failed_refund_issued' : 'payment_succeeded_order_failed_refund_failed',
+        severity: ok ? 'high' : 'critical',
+        failure_code: code,
+        compensation_status: ok ? 'refund_issued' : 'manual_review_required',
+        payment_intent_id: pi.id,
+        refund_id: refund?.refund_id || null,
+        restaurant_id: rec?.restaurant_id || pi?.metadata?.restaurant_id || null,
+        error_message: `Kiosk Scan to Pay: [${code}] ${reason}`,
+        context: { kiosk_qr_ref: rec?.ref || pi?.metadata?.kiosk_qr_ref || null, amount: rec?.amount ?? (pi.amount_received / 100), refund_error: refund?.error || null },
+        logged_at: new Date().toISOString(),
+        alert_triggered: true,
+        alert_condition: 'payment_success_order_failed',
+    }).catch((e) => console.error('[KIOSK-QR] FailureLog write failed:', e?.message));
+    return { outcome: ok ? 'refunded' : 'needs_review' };
+}
+
 // ── status ───────────────────────────────────────────────────────────────────
 async function status(base44, body) {
-    const rec = await findRecord(base44, body.restaurantId, body.ref);
+    let rec = await findRecord(base44, body.restaurantId, body.ref);
     if (!rec) return Response.json({ success: false, error: 'Payment not found' }, { status: 404 });
+
+    // Backstop for a slow or missing webhook. The kiosk asks for this every few
+    // polls (check: true), so Stripe is not called every two seconds.
+    try {
+        if (rec.status === 'pending' && body.check === true && rec.stripe_session_id) {
+            const session = await stripeClient().checkout.sessions.retrieve(rec.stripe_session_id);
+            if (sessionIsPaid(session) && session.payment_intent) {
+                await settlePayment(base44, typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent.id);
+                rec = await findRecord(base44, body.restaurantId, body.ref);
+            }
+        } else if (rec.status === 'paid' && rec.stripe_payment_intent_id && Date.now() - Date.parse(rec.paid_at || 0) > ORDER_RETRY_AFTER_MS) {
+            await settlePayment(base44, rec.stripe_payment_intent_id);
+            rec = await findRecord(base44, body.restaurantId, body.ref);
+        }
+    } catch (err) {
+        console.warn(`[KIOSK-QR] Status backstop failed ref=${rec.ref}:`, err?.message);
+    }
+
     let order = null;
     if (rec.status === 'order_created' && rec.order_id) {
         order = (await base44.asServiceRole.entities.Order.filter({ id: rec.order_id }))?.[0] || null;
@@ -231,6 +401,14 @@ Deno.serve(async (req) => {
     try {
         const base44 = createClientFromRequest(req);
         const body = await req.json().catch(() => ({}));
+        if (body?.action === 'settle') {
+            if (!internalCaller(body)) return Response.json({ success: false, error: 'Not allowed' }, { status: 403 });
+            if (typeof body.paymentIntentId !== 'string' || !body.paymentIntentId.startsWith('pi_')) {
+                return Response.json({ success: false, error: 'paymentIntentId is required' }, { status: 400 });
+            }
+            const result = await settlePayment(base44, body.paymentIntentId);
+            return Response.json({ success: result.outcome !== 'retry', ...result }, { status: result.outcome === 'retry' ? 503 : 200 });
+        }
         if (!body?.restaurantId || typeof body.restaurantId !== 'string') {
             return Response.json({ success: false, error: 'restaurantId is required' }, { status: 400 });
         }
