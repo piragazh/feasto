@@ -212,8 +212,15 @@ Deno.serve(async (req) => {
       refundResult = refund;
       console.log(`[REFUND] Success for PI ${paymentIntentId}: refund_id=${refundId}`);
     } catch (stripeErr) {
-      refundError = stripeErr.message;
-      console.error(`[REFUND] FAILED for PI ${paymentIntentId}: ${stripeErr.message}`);
+      if (stripeErr?.code === 'charge_already_refunded') {
+        // Already refunded (e.g. by hand in the Stripe dashboard): the customer
+        // has their money, so record it as refunded rather than raising an alarm.
+        refundId = 'already_refunded';
+        console.log(`[REFUND] PI ${paymentIntentId} was already refunded in Stripe`);
+      } else {
+        refundError = stripeErr.message;
+        console.error(`[REFUND] FAILED for PI ${paymentIntentId}: ${stripeErr.message}`);
+      }
     }
 
     const now = new Date().toISOString();
