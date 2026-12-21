@@ -368,6 +368,9 @@ Deno.serve(async (req) => {
         return Response.json({ error: 'POST only' }, { status: 405 });
     }
 
+    // Set once a Scan to Pay record is locked, so an unexpected error hands it back.
+    let qrLockedId = null;
+    let qrClient = null;
     try {
         const base44 = createClientFromRequest(req);
         // Kiosk is unauthenticated — no base44.auth.me() required.
@@ -623,6 +626,8 @@ Deno.serve(async (req) => {
             if (reread?.lock_token !== qrLock) {
                 return Response.json({ error: 'This payment is already being turned into an order', code: 'QR_BUSY', success: false }, { status: 503 });
             }
+            qrLockedId = qrRecord.id;
+            qrClient = base44;
         }
 
         // ── CARD AUTHORIZATION VERIFICATION ──────────────────────────────────
@@ -771,11 +776,11 @@ Deno.serve(async (req) => {
         try {
             order = await base44.asServiceRole.entities.Order.create(orderPayload);
         } catch (createErr) {
-            if (isQrOrder) await releaseQrLock(base44, qrRecord.id);
-            throw createErr;
+            throw createErr; // the outer catch hands a Scan to Pay record back
         }
 
         if (isQrOrder && order?.id) {
+            qrLockedId = null; // the order exists: never hand this payment back
             await base44.asServiceRole.entities.KioskQrPayment.update(qrRecord.id, {
                 status: 'order_created', order_id: order.id, order_number: orderNum, lock_token: '',
             });
@@ -783,7 +788,7 @@ Deno.serve(async (req) => {
         }
 
         if (!order?.id) {
-            if (isQrOrder) await releaseQrLock(base44, qrRecord.id);
+            if (isQrOrder) { await releaseQrLock(base44, qrRecord.id); qrLockedId = null; }
             // If card order: the tx record was already marked redeemed.
             // Log this carefully — staff may need to investigate.
             if (isCardPayment) {
@@ -806,6 +811,7 @@ Deno.serve(async (req) => {
         return Response.json({ success: true, order }, { status: 201 });
 
     } catch (error) {
+        if (qrLockedId && qrClient) await releaseQrLock(qrClient, qrLockedId);
         console.error('[kioskCreateOrder] Unhandled error:', error);
         return Response.json({ error: 'Order creation failed. Please try again.', success: false }, { status: 500 });
     }
