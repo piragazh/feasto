@@ -89,6 +89,9 @@ export function getKioskPaymentOptions(kioskConfig, { cardAllowed = true } = {})
 
     const showCard = cardConfigEnabled && readiness.configured && readiness.available;
     let showCounter = counterConfigEnabled || counterFallback;
+    // Scan to Pay needs no reader: a QR on screen, paid on the customer's phone
+    // through Stripe - so only where Stripe is the card provider (cardAllowed).
+    const showQr = cardAllowed && kioskConfig?.payment_qr_enabled === true;
 
     // NEVER leave a customer with no way to pay.
     //
@@ -98,12 +101,13 @@ export function getKioskPaymentOptions(kioskConfig, { cardAllowed = true } = {})
     // no option would show, paying at the counter is offered. That overrides an
     // owner who switched counter payment off, deliberately: a kiosk that takes
     // orders it cannot complete is worse than one that sends people to the till.
-    const noOption = !showCard && !showCounter;
+    const noOption = !showCard && !showCounter && !showQr;
     if (noOption) showCounter = true;
 
     return {
         showCard,
         showCounter,
+        showQr,
         // Card was meant to be offered but cannot be right now. Only then is the
         // customer told card is unavailable - a kiosk that never offered card
         // should not announce it as a fault on every order.
