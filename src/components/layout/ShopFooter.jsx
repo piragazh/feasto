@@ -1,7 +1,8 @@
 import React from 'react';
 import FooterLinks, { FooterLink } from './FooterLinks';
+import PoweredByMealDrop from './PoweredByMealDrop';
 
-/** Footer on a shop's own domain: the shop's details first, MealDrop only as a credit. */
+/** Footer on a shop's menu page: the shop's details first, MealDrop only as a credit. */
 export default function ShopFooter({ restaurant }) {
     return (
         <footer className="bg-stone-900 text-stone-300">
@@ -19,7 +20,7 @@ export default function ShopFooter({ restaurant }) {
                                 )}
                             </>
                         )}
-                        <p className="mt-2 text-sm"><strong className="font-semibold text-white">Food allergy?</strong> Speak to us before you order.</p>
+                        <p className="mt-2 text-sm"><strong className="font-semibold text-white">Food allergy?</strong> Speak to the restaurant before you order.</p>
                     </div>
                     <FooterLinks title="Your account">
                         <FooterLink page="Orders">Track an order</FooterLink>
@@ -32,10 +33,7 @@ export default function ShopFooter({ restaurant }) {
                         <FooterLink page="CookiesPolicy">Cookies policy</FooterLink>
                     </FooterLinks>
                 </div>
-                <p className="mt-8 pt-6 border-t border-stone-800 text-sm text-stone-400">
-                    Online ordering by{' '}
-                    <a href="https://business.mealdrop.co.uk" target="_blank" rel="noopener" className="underline underline-offset-4 hover:text-white">MealDrop</a>
-                </p>
+                <PoweredByMealDrop />
             </div>
         </footer>
     );

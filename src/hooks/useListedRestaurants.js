@@ -8,7 +8,7 @@ const FIELDS = [
     'id', 'name', 'description', 'country', 'timezone', 'image_url', 'card_style',
     'cuisine_type', 'cuisine_types', 'rating', 'review_count',
     'delivery_time', 'delivery_fee', 'minimum_order', 'latitude', 'longitude',
-    'is_open', 'temporary_closure', 'opening_hours', 'delivery_hours', 'collection_hours', 'collection_enabled',
+    'is_open', 'hidden_from_list', 'temporary_closure', 'opening_hours', 'delivery_hours', 'collection_hours', 'collection_enabled',
 ];
 
 /** Shops listed for this visitor's country. One request shared by everything that calls it. */

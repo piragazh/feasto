@@ -1,3 +1,4 @@
+import { PRIVACY_EMAIL } from '@/lib/company';
 import React from 'react';
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Cookie } from 'lucide-react';
@@ -174,7 +175,7 @@ export default function CookiesPolicy() {
                                 If you have questions about our use of cookies or this Cookies Policy, please contact us:
                             </p>
                             <div className="space-y-2 text-gray-700">
-                                <p><strong>Email:</strong> privacy@mealdrop.com</p>
+                                <p><strong>Email:</strong> <a href={`mailto:${PRIVACY_EMAIL}`} className="underline">{PRIVACY_EMAIL}</a></p>
                                 <p><strong>Support:</strong> Through the in-app support chat</p>
                             </div>
                         </section>

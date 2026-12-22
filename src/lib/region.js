@@ -174,8 +174,9 @@ export function visitorCountry(timeZone) {
  * Should this restaurant be listed on the home page / search for this visitor?
  * Only restaurants in the visitor's own country (owner decision, 27 Nov 2026):
  * Sri Lankan shops are hidden from UK customers and the other way round.
- * Their own pages, links and QR codes still work.
+ * Their own pages, links and QR codes still work. So do those of a shop an admin has
+ * switched off from the public list (test shops).
  */
 export function isListedForVisitor(restaurant, visitor = visitorCountry()) {
-    return normaliseCountry(restaurant?.country) === visitor;
+    return !restaurant?.hidden_from_list && normaliseCountry(restaurant?.country) === visitor;
 }

@@ -17,8 +17,7 @@ import {
     UtensilsCrossed,
     Monitor,
     ShoppingCart,
-    MessageCircle
-} from 'lucide-react';
+    MessageCircle, Eye } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { createPageUrl } from '@/utils/index.ts';
 import { toast } from 'sonner';
@@ -102,6 +101,17 @@ export default function RestaurantManagement() {
             queryClient.invalidateQueries({ queryKey: ['all-restaurants'] });
             toast.success('Media screen access updated');
         },
+    });
+
+    const updateListed = useMutation({
+        mutationFn: ({ restaurantId, listed }) =>
+            base44.entities.Restaurant.update(restaurantId, { hidden_from_list: !listed }),
+        onSuccess: (_, { listed }) => {
+            queryClient.invalidateQueries({ queryKey: ['all-restaurants'] });
+            queryClient.invalidateQueries({ queryKey: ['restaurants'] });
+            toast.success(listed ? 'Shown on the MealDrop home page' : 'Hidden from the MealDrop home page');
+        },
+        onError: () => toast.error('Could not save that change'),
     });
 
     const updatePOSStatus = useMutation({
@@ -240,6 +250,19 @@ export default function RestaurantManagement() {
                                                 enabled: checked 
                                             })
                                         }
+                                    />
+                                </div>
+
+                                <div className="flex items-center gap-3 p-3 bg-gray-50 rounded-lg">
+                                    <Eye className="h-5 w-5 text-gray-600" />
+                                    <div className="flex-1">
+                                        <Label className="text-sm font-medium">Show on MealDrop home page</Label>
+                                        <p className="text-xs text-gray-500">When off, the shop only opens from its own link or QR code</p>
+                                    </div>
+                                    <Switch
+                                        checked={!restaurant.hidden_from_list}
+                                        aria-label={`Show ${restaurant.name} on the MealDrop home page`}
+                                        onCheckedChange={(listed) => updateListed.mutate({ restaurantId: restaurant.id, listed })}
                                     />
                                 </div>
 

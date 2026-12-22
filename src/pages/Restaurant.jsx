@@ -904,6 +904,11 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
             hours = restaurant.opening_hours?.[dayName];
         }
 
+        // No hours saved at all: the shop follows its open/closed switch, as on the home page and checkout.
+        if (!hours && restaurant.is_open && !restaurant.opening_hours && !restaurant.delivery_hours && !restaurant.collection_hours) {
+            return { available: true, message: '' };
+        }
+
         if (!hours || hours.closed) {
             return {
                 available: false,

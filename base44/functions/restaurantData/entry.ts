@@ -248,6 +248,20 @@ Deno.serve(async (req) => {
             return Response.json({ staff: (rows || []).map(safeStaff) });
         }
 
+        // The shop's own commission terms. Not on the public shop record, so its
+        // managers read them here.
+        if (action === 'commission_terms') {
+            const { restaurant_id } = body;
+            if (!may(restaurant_id)) return deny();
+            const r = (await db.Restaurant.filter({ id: restaurant_id }))?.[0];
+            if (!r) return Response.json({ error: 'Not found' }, { status: 404 });
+            return Response.json({ terms: {
+                commission_rate: r.commission_rate ?? 15,
+                commission_type: r.commission_type || 'percentage',
+                fixed_commission_amount: r.fixed_commission_amount ?? null,
+            } });
+        }
+
         if (action === 'list_pay_rates') {
             const { restaurant_id } = body;
             if (!may(restaurant_id)) return deny();

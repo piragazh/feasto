@@ -1,3 +1,4 @@
+import { COMPANY_LINE, PRIVACY_EMAIL } from '@/lib/company';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { createPageUrl } from '@/utils';
@@ -240,8 +241,8 @@ export default function PrivacyPolicy() {
                                 If you have questions or concerns about this Privacy Policy or our data practices, please contact us:
                             </p>
                             <div className="space-y-2 text-gray-700">
-                                <p><strong>Email:</strong> privacy@mealdrop.com</p>
-                                <p><strong>Address:</strong> MealDrop Limited, London, United Kingdom</p>
+                                <p><strong>Email:</strong> <a href={`mailto:${PRIVACY_EMAIL}`} className="underline">{PRIVACY_EMAIL}</a></p>
+                                <p><strong>Company:</strong> {COMPANY_LINE}</p>
                                 <p><strong>Support:</strong> Through the in-app support chat</p>
                             </div>
                         </section>

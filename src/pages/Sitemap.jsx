@@ -13,7 +13,7 @@ export default function Sitemap() {
     const generateSitemap = async () => {
         try {
             const baseUrl = window.location.origin;
-            const restaurants = await base44.entities.Restaurant.list();
+            const restaurants = (await base44.entities.Restaurant.list()).filter((r) => !r.hidden_from_list);
 
             let xml = '<?xml version="1.0" encoding="UTF-8"?>\n';
             xml += '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n';

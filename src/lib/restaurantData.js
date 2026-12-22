@@ -39,6 +39,10 @@ export const listStaff = async (restaurantId, { activeOnly = false } = {}) =>
 /** The signed-in account's own staff records (matched on its email). */
 export const myStaffRecords = async () => (await call({ action: 'my_staff' })).staff || [];
 
+/** What MealDrop charges this restaurant (its managers and admins). */
+export const commissionTerms = async (restaurantId) =>
+    (await call({ action: 'commission_terms', restaurant_id: restaurantId })).terms;
+
 export const listPayRates = async (restaurantId) =>
     (await call({ action: 'list_pay_rates', restaurant_id: restaurantId })).rates || [];
 

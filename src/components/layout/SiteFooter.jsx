@@ -3,11 +3,10 @@ import { Link } from 'react-router-dom';
 import { createPageUrl } from '@/utils';
 import { useCuisines } from '@/hooks/useCuisines';
 import FooterLinks, { FooterLink } from './FooterLinks';
+import { COMPANY_LINE, COMPANY_NAME, MEALDROP_LOGO } from '@/lib/company';
 import FooterBusinessBand from './FooterBusinessBand';
 
-const LOGO = 'https://res.cloudinary.com/dbbjc1cre/image/upload/f_auto,q_auto,w_96/v1770322839/final_logo_icon_only_rgoqoy.png';
-
-/** Footer for MealDrop's own pages. A shop's own domain shows ShopFooter instead. */
+/** Footer for MealDrop's own pages. A shop's menu page shows ShopFooter instead. */
 export default function SiteFooter() {
     const { cuisines } = useCuisines();
     const year = new Date().getFullYear();
@@ -19,7 +18,7 @@ export default function SiteFooter() {
                 <div className="grid grid-cols-2 md:grid-cols-12 gap-x-6 gap-y-8">
                     <div className="col-span-2 md:col-span-4">
                         <Link to={createPageUrl('Home')} className="inline-flex items-center gap-3 rounded-lg">
-                            <img src={LOGO} alt="" width="40" height="40" loading="lazy" className="w-10 h-10 rounded-xl" />
+                            <img src={MEALDROP_LOGO} alt="" width="40" height="40" loading="lazy" className="w-10 h-10 rounded-xl" />
                             <span className="text-xl font-bold text-white">MealDrop</span>
                         </Link>
                         <p className="mt-3 max-w-xs text-sm leading-relaxed">
@@ -62,7 +61,10 @@ export default function SiteFooter() {
                         <FooterLink page="CookiesPolicy">Cookies policy</FooterLink>
                     </FooterLinks>
                 </div>
-                <p className="mt-8 pt-6 border-t border-stone-800 text-sm text-stone-400">© {year} MealDrop LTD. All rights reserved.</p>
+                <div className="mt-8 pt-6 pr-16 md:pr-0 border-t border-stone-800 space-y-1.5 text-sm text-stone-400">
+                    <p>© {year} {COMPANY_NAME}. All rights reserved.</p>
+                    <p>{COMPANY_LINE}</p>
+                </div>
             </div>
         </footer>
     );

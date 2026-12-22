@@ -10,16 +10,37 @@
         "monthly"
       ],
       "default": "manual",
-      "description": "weekly/monthly: a payout draft is created automatically (Mon for the last full Mon-Sun week; 1st for last month) and waits for admin approval."
+      "description": "weekly/monthly: a payout draft is created automatically (Mon for the last full Mon-Sun week; 1st for last month) and waits for admin approval.",
+      "rls": {
+        "read": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "reserve_percent": {
       "type": "number",
-      "description": "Share of card takings held back from each payout until reserve_until. Set to 10 automatically at a new restaurant's first payout."
+      "description": "Share of card takings held back from each payout until reserve_until. Set to 10 automatically at a new restaurant's first payout.",
+      "rls": {
+        "read": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "reserve_until": {
       "type": "string",
       "format": "date-time",
-      "description": "Reserve stops being held after this; held amounts are released in the next payout after this date."
+      "description": "Reserve stops being held after this; held amounts are released in the next payout after this date.",
+      "rls": {
+        "read": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "name": {
       "type": "string",
@@ -476,10 +497,24 @@
         "in_progress",
         "completed"
       ],
-      "default": "pending"
+      "default": "pending",
+      "rls": {
+        "read": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "onboarding_token": {
-      "type": "string"
+      "type": "string",
+      "rls": {
+        "read": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "address": {
       "type": "string"
@@ -753,6 +788,11 @@
           "default": "info"
         }
       }
+    },
+    "hidden_from_list": {
+      "type": "boolean",
+      "default": false,
+      "description": "Test shops: not shown on the MealDrop home page, search or sitemap. Its own link, domain and QR codes still work."
     }
   },
   "required": [

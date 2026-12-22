@@ -147,6 +147,10 @@ export default function Layout({ children, currentPageName }) {
         enabled: !!customDomainRestaurantId,
     });
 
+    // The shop whose menu is showing, for its footer. The menu page fetches it; this only reads it.
+    const menuRestaurantId = new URLSearchParams(location.search).get('id') || customDomainRestaurantId;
+    const { data: menuRestaurant } = useQuery({ queryKey: ['restaurant', menuRestaurantId], enabled: false });
+
     // SEO Meta Tags & PWA Manifest
     useEffect(() => {
         // Set favicon for custom domain
@@ -755,7 +759,7 @@ export default function Layout({ children, currentPageName }) {
 
                 {/* Footer */}
                 {!hideFooter && (
-                    isRootRestaurantContext ? <ShopFooter restaurant={customDomainRestaurant} /> : <SiteFooter />
+                    currentPageName === 'Restaurant' ? <ShopFooter restaurant={menuRestaurant || customDomainRestaurant} /> : <SiteFooter />
                         )}
 
                 {/* Mobile Bottom Navigation */}

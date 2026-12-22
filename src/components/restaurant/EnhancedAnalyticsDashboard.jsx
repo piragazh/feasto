@@ -1,3 +1,4 @@
+import { commissionTerms } from '@/lib/restaurantData';
 import React, { useState, useMemo } from 'react';
 import { base44 } from '@/api/base44Client';
 import { useQuery } from '@tanstack/react-query';
@@ -69,9 +70,9 @@ export default function EnhancedAnalyticsDashboard({ restaurantId }) {
         }, '-created_date', 500),
     });
 
-    const { data: restaurant } = useQuery({
-        queryKey: ['analytics-restaurant', restaurantId],
-        queryFn: () => base44.entities.Restaurant.filter({ id: restaurantId }).then(r => r[0]),
+    const { data: terms } = useQuery({
+        queryKey: ['commission-terms', restaurantId],
+        queryFn: () => commissionTerms(restaurantId),
     });
 
     const filteredOrders = useMemo(() => {
@@ -82,7 +83,7 @@ export default function EnhancedAnalyticsDashboard({ restaurantId }) {
     const kpis = useMemo(() => {
         if (!filteredOrders.length) return null;
 
-        const commissionRate = (restaurant?.commission_rate ?? 15) / 100;
+        const commissionRate = (terms?.commission_rate ?? 15) / 100;
 
         const totalRevenue = filteredOrders.reduce((s, o) => s + (o.total || 0), 0);
         const totalOrders = filteredOrders.length;
@@ -156,7 +157,7 @@ export default function EnhancedAnalyticsDashboard({ restaurantId }) {
 
     const dailyData = useMemo(() => {
         const days = eachDayOfInterval({ start: subDays(new Date(), Math.min(dateRange, 60)), end: new Date() });
-        const commissionRate = (restaurant?.commission_rate ?? 15) / 100;
+        const commissionRate = (terms?.commission_rate ?? 15) / 100;
 
         return days.map(day => {
             const dayStr = format(day, 'yyyy-MM-dd');
