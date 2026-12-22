@@ -477,7 +477,14 @@
     },
     "commission_rate": {
       "type": "number",
-      "default": 15
+      "default": 15,
+      "rls": {
+        "read": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "commission_type": {
       "type": "string",
@@ -485,10 +492,24 @@
         "percentage",
         "fixed"
       ],
-      "default": "percentage"
+      "default": "percentage",
+      "rls": {
+        "read": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "fixed_commission_amount": {
-      "type": "number"
+      "type": "number",
+      "rls": {
+        "read": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "onboarding_status": {
       "type": "string",
