@@ -82,6 +82,12 @@ export function usePaymentInit({
     deliveryFee,
     discount,
     smallOrderSurcharge,
+    couponCodes = [],
+    promotionCodes = [],
+    restaurantName,
+    groupOrderId = null,
+    aiCheckoutToken = null,
+    phoneOk = true,
 }) {
     const [clientSecret, setClientSecret] = useState('');
     const [showStripeForm, setShowStripeForm] = useState(false);
@@ -123,6 +129,19 @@ export function usePaymentInit({
         paymentInitInFlightRef.current = false;
     }, []);
 
+    const paymentIntentIdRef = useRef(null);
+
+    // The customer can still change the address, phone or notes after the payment was
+    // set up. Sent as they press Pay, so an order rebuilt by the server after a lost
+    // connection goes to the right door. Never throws and never holds up the payment.
+    const saveDetails = useCallback((details) => {
+        const pi = paymentIntentIdRef.current;
+        if (!pi) return Promise.resolve();
+        return base44.functions.invoke('createPaymentIntent', {
+            action: 'update_draft', payment_intent_id: pi, idempotency_key: sessionKeyRef.current, details,
+        }).catch((e) => console.warn('[usePaymentInit] details not saved:', e?.message));
+    }, []);
+
     // Get current session key
     const getSessionKey = useCallback(() => {
         return sessionKeyRef.current;
@@ -157,7 +176,9 @@ export function usePaymentInit({
             const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
             if (!emailRegex.test(formData.guest_email)) return false;
         }
-        if (!formData.phone?.trim()) return false;
+        // A whole number, not its first digit: the saved basket is what a lost order
+        // is rebuilt from, and the restaurant needs to be able to ring it.
+        if (!formData.phone?.trim() || !phoneOk) return false;
         
         if (orderType === 'delivery') {
             if (!formData.delivery_address?.trim()) return false;
@@ -171,7 +192,7 @@ export function usePaymentInit({
         if (!cart?.length || total <= 0 || isNaN(total)) return false;
         
         return true;
-    }, [paymentMethod, isGuest, formData, orderType, isExistingAddress, deliveryCoordinates, zoneCheckComplete, deliveryZoneInfo, isScheduled, scheduledFor, cart, total]);
+    }, [paymentMethod, isGuest, formData, orderType, isExistingAddress, deliveryCoordinates, zoneCheckComplete, deliveryZoneInfo, isScheduled, scheduledFor, cart, total, phoneOk]);
 
     // Main initialization effect — runs when preflight becomes valid or attempt count changes
     useEffect(() => {
@@ -230,6 +251,13 @@ export function usePaymentInit({
                     notes: formData.notes,
                     is_scheduled: isScheduled,
                     scheduled_for: scheduledFor || null,
+                    // Lets the server check the offer before charging, and rebuild the
+                    // whole order if this page never gets to send it.
+                    coupon_codes: couponCodes,
+                    promotion_codes: promotionCodes,
+                    restaurant_name: restaurantName || undefined,
+                    ...(groupOrderId ? { is_group_order: true, group_order_id: groupOrderId } : {}),
+                    ...(aiCheckoutToken ? { ai_checkout_token: aiCheckoutToken } : {}),
                 };
 
                 console.log('[usePaymentInit] PI attempt with key:', currentSessionKey);
@@ -242,6 +270,7 @@ export function usePaymentInit({
                 if (response?.data?.clientSecret) {
                     checkoutTrace.log('create_payment_intent_succeeded', { piId: response.data.paymentIntentId });
                     console.log('[usePaymentInit] ✅ Got clientSecret:', currentSessionKey);
+                    paymentIntentIdRef.current = response.data.paymentIntentId || null;
                     setClientSecret(response.data.clientSecret);
                     setShowStripeForm(true);
                 } else {
@@ -307,5 +336,6 @@ export function usePaymentInit({
         stripeLoadedPromise,
         resetPaymentState,
         getSessionKey,
+        saveDetails,
     };
 }

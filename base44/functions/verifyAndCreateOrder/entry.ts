@@ -381,6 +381,29 @@ function ukInstant(value) {
     return new Date(t);
 }
 
+/** What a simple offer takes off this subtotal; null for types worked out from the items. */
+function promotionAmount(p, subtotal) {
+    const value = Number(p?.discount_value) || 0;
+    if (p?.promotion_type === 'percentage_off') return Math.round(subtotal * value) / 100;
+    if (p?.promotion_type === 'fixed_amount_off') return value;
+    return null;
+}
+
+/**
+ * The most the named offers can take off, when every one of them is a simple
+ * percentage or fixed amount; null when any isn't (then only the 50% cap applies).
+ */
+async function promotionWorth(base44, restaurantId, promotionCodes, subtotal) {
+    const wanted = (promotionCodes || []).map(c => String(c || '').trim().toLowerCase()).filter(Boolean);
+    const now = new Date();
+    const promos = (await base44.asServiceRole.entities.Promotion.filter({ restaurant_id: restaurantId, is_active: true })) || [];
+    const named = promos.filter(p => [p.promotion_code, p.name].some(v => v && wanted.includes(String(v).trim().toLowerCase()))
+        && !(p.start_date && ukInstant(p.start_date) > now) && !(p.end_date && ukInstant(p.end_date) < now));
+    const amounts = named.map(p => (p.minimum_order && subtotal < Number(p.minimum_order) ? 0 : promotionAmount(p, subtotal)));
+    if (amounts.some(a => a === null)) return null;   // a code that names no offer is worth nothing
+    return amounts.reduce((s, a) => s + a, 0);
+}
+
 async function hasActivePromotion(base44, restaurantId, promotionCodes) {
     const wanted = (Array.isArray(promotionCodes) ? promotionCodes : [])
         .map(c => String(c || '').trim().toLowerCase()).filter(Boolean);
@@ -446,7 +469,7 @@ function phoneLoyaltyKey(phone, country = 'GB') {
 }
 // loyalty-phone:end
 
-async function validateOrderPricing(base44, { items, restaurantId, clientSubtotal, clientTotal, deliveryFee, smallOrderSurcharge, discount, isPOS, couponCodes = [], promotionCodes = [], customerPhone = '', customerAccount = '', customerEmail = '', customerCountry = 'GB', availableAt = new Date(), availableTz = AVAILABILITY_TZ }) {
+async function validateOrderPricing(base44, { items, restaurantId, clientSubtotal, clientTotal, deliveryFee, smallOrderSurcharge, discount, isPOS, couponCodes = [], promotionCodes = [], customerPhone = '', customerAccount = '', customerEmail = '', customerCountry = 'GB', availableAt = new Date(), availableTz = AVAILABILITY_TZ, exactOffers = false }) {
     const regularItems = items.filter(i => !String(i.menu_item_id || i.id || '').startsWith('deal_'));
     const dealItems = items.filter(i => String(i.menu_item_id || i.id || '').startsWith('deal_'));
     const requiredIds = [...new Set(regularItems.map(i => i.menu_item_id || i.id).filter(Boolean))];
@@ -598,6 +621,10 @@ async function validateOrderPricing(base44, { items, restaurantId, clientSubtota
             return { valid: false, error: 'That discount could not be verified. Please refresh and try again.', code: 'DISCOUNT_UNSUPPORTED' };
         }
         promoAllowed = capPromotionDiscount(promoClaim, serverSubtotal);
+        if (exactOffers) {
+            const worth = await promotionWorth(base44, restaurantId, promotionCodes, couponBase);
+            if (worth !== null) promoAllowed = Math.min(promoAllowed, worth);
+        }
     }
     // A discount can't exceed the order itself. (Promotions alone stay capped at
     // 50% by capPromotionDiscount - their amounts aren't recomputed here, and
@@ -792,23 +819,125 @@ async function refundRefused(paymentIntentId, code) {
     }
 }
 
+// Server-to-server calls carry the internal key (same rule as createIdempotentOrder).
+function internalCaller(body) {
+    const expected = Deno.env.get('AI_CORE_API_KEY') || '';
+    const key = typeof body?.internalKey === 'string' ? body.internalKey : '';
+    if (!expected || key.length !== expected.length) return false;
+    let diff = 0;
+    for (let i = 0; i < expected.length; i++) diff |= key.charCodeAt(i) ^ expected.charCodeAt(i);
+    return diff === 0;
+}
+
+/**
+ * The saved basket of a refused payment: 'refunded' when the money went back,
+ * 'needs_review' when the refund failed. Either way nothing may turn it into an
+ * order later (createIdempotentOrder checks).
+ */
+async function closeDraft(base44, paymentIntentId, refunded) {
+    try {
+        const db = base44.asServiceRole.entities;
+        for (const d of (await db.OrderDraft.filter({ payment_intent_id: paymentIntentId })) || []) {
+            if (d.status === 'pending') await db.OrderDraft.update(d.id, { status: refunded ? 'refunded' : 'needs_review' });
+        }
+    } catch (e) {
+        console.warn(`${LOG} could not close draft pi=${paymentIntentId}: ${e?.message}`);
+    }
+}
+
+// ── One checkout at a time ───────────────────────────────────────────────────
+// Looking for an existing order and then saving a new one leaves a gap: the
+// checkout and the webhook's recovery (or the same request sent twice) can both
+// look, both find nothing, and both save. The platform has no unique key or
+// transaction, so each request first writes a claim and the oldest claim goes
+// first; the others wait for its order. Same method as awardLoyaltyPoints.
+const CLAIM_SETTLE_MS = 400;
+const CLAIM_TTL_MS = 90 * 1000;   // a claim left by a crashed request stops counting
+const CLAIM_POLLS = 15;           // seconds a later request waits for the first
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const claimTime = (raw) => { const s = String(raw || ''); return Date.parse(/Z|[+-]\d\d:?\d\d$/.test(s) ? s : `${s}Z`); };
+
+/** A brief database hiccup must not cost the guard: try three times before giving up. */
+async function steady(fn) {
+    for (let i = 1; ; i++) {
+        try { return await fn(); } catch (e) { if (i >= 3) throw e; await pause(250 * i); }
+    }
+}
+
+async function claimCheckout(db, key, findOrder) {
+    const tag = `order_claim_${key}`;
+    let mine = null;
+    const release = async () => {
+        if (!mine) return;
+        try { await db.WebhookEventLog.delete(mine.id); } catch (e) { console.warn(`${LOG} claim not released: ${e?.message}`); }
+        mine = null;
+    };
+    try {
+        mine = await steady(() => db.WebhookEventLog.create({
+            stripe_event_id: tag, event_type: 'payment_intent.succeeded', status: 'processing',
+            processed_at: new Date().toISOString(), details: { purpose: 'order_claim' },
+        }));
+        await pause(CLAIM_SETTLE_MS);
+        for (let i = 0; ; i++) {
+            const rows = ((await steady(() => db.WebhookEventLog.filter({ stripe_event_id: tag }))) || [])
+                .filter((r) => r.id === mine.id || !(Date.now() - claimTime(r.created_date) > CLAIM_TTL_MS))
+                .sort((x, y) => String(x.created_date || '').localeCompare(String(y.created_date || '')) || String(x.id).localeCompare(String(y.id)));
+            if (!rows.length || rows[0].id === mine.id) return { release };
+            const order = await steady(findOrder);
+            if (order) { await release(); return { release, order }; }
+            if (i >= CLAIM_POLLS) { await release(); return { release, busy: true }; }
+            await pause(1000);
+        }
+    } catch (e) {
+        // Never block a paying customer because the claim table hiccuped.
+        console.warn(`${LOG} claim unavailable - continuing without it: ${e?.message}`);
+        return { release };
+    }
+}
+
+/**
+ * The code of an active offer that explains this discount, or null. Only for a
+ * recovered basket saved before offer codes were kept with it.
+ */
+async function offerExplaining(base44, restaurantId, discount, subtotal) {
+    const now = new Date();
+    const promos = (await base44.asServiceRole.entities.Promotion.filter({ restaurant_id: restaurantId, is_active: true })) || [];
+    const fits = promos.find((p) => {
+        if (p.start_date && ukInstant(p.start_date) > now) return false;
+        if (p.end_date && ukInstant(p.end_date) < now) return false;
+        if (p.minimum_order && subtotal < Number(p.minimum_order)) return false;
+        const amount = promotionAmount(p, subtotal);
+        return amount !== null && discount <= amount + PRICE_TOLERANCE;
+    });
+    return fits ? (fits.promotion_code || fits.name) : null;
+}
+
 Deno.serve(async (req) => {
+    let release = async () => {};
     try {
         if (req.method !== 'POST') {
             return Response.json({ error: 'POST only', success: false }, { status: 405 });
         }
 
-        const { orderData, paymentIntentId, idempotency_key, stripeChargedAmountPence } = await req.json();
+        const body = await req.json();
+        const { orderData, idempotency_key, stripeChargedAmountPence } = body;
+        const internal = internalCaller(body);
+        // check_only: would this basket be accepted? Asked by createPaymentIntent
+        //             BEFORE the card is charged. Saves nothing, refunds nothing.
+        // recovery:   a charged basket whose browser never came back.
+        const checkOnly = internal && body.check_only === true;
+        const recovery = internal && body.recovery === true;
+        const paymentIntentId = checkOnly ? null : body.paymentIntentId;
         const base44 = createClientFromRequest(req);
         let user = null;
-        try { user = await base44.auth.me(); } catch (_) { user = null; }
+        if (!internal) { try { user = await base44.auth.me(); } catch (_) { user = null; } }
 
         if (!orderData || !orderData.restaurant_id || !Array.isArray(orderData.items) || orderData.items.length === 0) {
             return Response.json({ error: 'Invalid order data', success: false, code: 'INVALID_ORDER_DATA' }, { status: 400 });
         }
 
         // ── Idempotency check ──────────────────────────────────────────────────
-        if (idempotency_key) {
+        if (idempotency_key && !checkOnly) {
             const existing = await base44.asServiceRole.entities.Order.filter({ idempotency_key });
             if (existing?.length > 0) {
                 console.log(`${LOG} Duplicate order request for key=${idempotency_key} — returning existing order`);
@@ -833,13 +962,34 @@ Deno.serve(async (req) => {
         // checked, so an order sent as 'apple_pay' with a made-up reference was
         // saved as PAID and counted as card money in the restaurant's payout.
         const paymentMethod = orderData.payment_method || 'cash';
-        const isStripePayment = STRIPE_METHODS.includes(paymentMethod);
+        const isStripePayment = !checkOnly && STRIPE_METHODS.includes(paymentMethod);
         if (isStripePayment && !paymentIntentId) {
             return Response.json({ error: 'Card payment was not completed. Please try again.', success: false, code: 'PAYMENT_REFERENCE_MISSING' }, { status: 400 });
         }
+
+        // From here to the end only one request per checkout runs at a time.
+        const claimKey = checkOnly ? null : ((isStripePayment && paymentIntentId) || idempotency_key || null);
+        if (claimKey) {
+            const Orders = base44.asServiceRole.entities.Order;
+            const findOrder = async () => (idempotency_key && (await Orders.filter({ idempotency_key }))?.[0])
+                || (isStripePayment && (await Orders.filter({ payment_intent_id: paymentIntentId }))?.[0]) || null;
+            const claim = await claimCheckout(base44.asServiceRole.entities, claimKey, findOrder);
+            release = claim.release;
+            // Look again: the order may have been saved while this request queued.
+            const saved = claim.order || (claim.busy ? null : await steady(findOrder));
+            if (saved) {
+                console.log(`${LOG} Order ${saved.id} was saved by another request for this checkout — returning it`);
+                return Response.json({ success: true, order_id: saved.id, order_number: saved.order_number, duplicate: true }, { status: 200 });
+            }
+            if (claim.busy) {
+                return Response.json({ error: 'Your order is still being saved. Please wait a moment.', success: false, code: 'ORDER_IN_PROGRESS' }, { status: 409 });
+            }
+        }
+
         const moneyProblem = checkOrderMoney(orderData);
         if (moneyProblem) {
             const refunded = isStripePayment ? await refundRefused(paymentIntentId, moneyProblem.code) : false;
+            if (isStripePayment) await closeDraft(base44, paymentIntentId, refunded);
             return Response.json({ error: moneyProblem.error, success: false, code: moneyProblem.code, refunded }, { status: 400 });
         }
 
@@ -909,14 +1059,20 @@ Deno.serve(async (req) => {
         // An internal error is not evidence of fraud, so it falls back to exactly
         // how checkout behaved before validation was restored, and logs loudly.
         let pricing = { valid: true };
+        let promotionCodes = Array.isArray(orderData.promotion_codes) ? orderData.promotion_codes : [];
         if (validationEnabled) {
             try {
+                if (recovery && body.offer_codes_unknown === true && discount > 0) {
+                    const offer = await offerExplaining(base44, orderData.restaurant_id, discount, clientSubtotal);
+                    promotionCodes = offer ? [offer] : [];
+                }
                 pricing = await validateOrderPricing(base44, {
                     items: normalizedItems,
                     restaurantId: orderData.restaurant_id,
                     clientSubtotal, clientTotal, deliveryFee, smallOrderSurcharge, discount, isPOS,
                     couponCodes: Array.isArray(orderData.coupon_codes) ? orderData.coupon_codes : [],
-                    promotionCodes: Array.isArray(orderData.promotion_codes) ? orderData.promotion_codes : [],
+                    promotionCodes,
+                    exactOffers: checkOnly || recovery,
                     // Identities, so a loyalty reward can only be spent by the
                     // customer who earned it. Without these the ownership check
                     // is skipped and anyone with the code could use it.
@@ -945,6 +1101,14 @@ Deno.serve(async (req) => {
         } else {
             console.warn(`${LOG} price validation switched OFF via SystemSettings - accepting order unvalidated`);
         }
+        if (checkOnly) {
+            return Response.json({ success: pricing.valid, valid: pricing.valid, code: pricing.code || null, error: pricing.error || null }, { status: 200 });
+        }
+        // Nobody is waiting on a recovered basket, so there is no reason to accept
+        // one unchecked: Stripe sends the event again later.
+        if (recovery && pricing.failSafe) {
+            return Response.json({ error: 'The basket could not be checked yet', success: false, code: 'VALIDATION_UNAVAILABLE' }, { status: 503 });
+        }
 
         if (!pricing.valid) {
             // A card customer has ALREADY been charged by the time we get here, and
@@ -963,6 +1127,7 @@ Deno.serve(async (req) => {
                     // Loud: a charge with no order and a failed refund needs a person.
                     console.error(`${LOG} REFUND_FAILED after pricing rejection pi=${paymentIntentId} code=${pricing.code}: ${refundErr?.message}`);
                 }
+                await closeDraft(base44, paymentIntentId, refunded);
             }
             return Response.json({
                 error: pricing.error,
@@ -1032,6 +1197,7 @@ Deno.serve(async (req) => {
                  } catch (refundErr) {
                      console.error(`${LOG} REFUND_FAILED after amount mismatch pi=${paymentIntentId}: ${refundErr?.message}`);
                  }
+                 await closeDraft(base44, paymentIntentId, refunded);
                  return Response.json({
                      error: refunded
                          ? 'Payment amount did not match the order, so it has been refunded. Please try again.'
@@ -1118,7 +1284,8 @@ Deno.serve(async (req) => {
         const loyaltySpendPerPoint = regionLimits(restaurantData).loyaltySpendPerPoint;
         const loyaltyPointsEarned = earnLoyalty ? Math.floor((serverTotal / loyaltySpendPerPoint) * loyaltyPointsPerPound * pointsMultiplier) : 0;
 
-        const customerEmail = user?.email || guest_email || null;
+        // account_email is only believed from our own server (the saved basket)
+        const customerEmail = user?.email || (internal && orderData.account_email) || guest_email || null;
         const customerPhone = phone || null;
 
         // ── AI pay link ────────────────────────────────────────────────────────
@@ -1146,7 +1313,7 @@ Deno.serve(async (req) => {
 
         const newOrder = await base44.asServiceRole.entities.Order.create({
             restaurant_id,
-            restaurant_name,
+            restaurant_name: restaurant_name || restaurantData?.name,
             order_type,
             delivery_address,
             delivery_coordinates,
@@ -1179,12 +1346,15 @@ Deno.serve(async (req) => {
             payment_method: paymentMethod,
             customer_email: customerEmail,
             customer_phone: customerPhone,
-            marketing_opt_in: marketingOptIn,
+            // A recovered basket without choices records none, rather than a refusal
+            ...(recovery && !marketing_opt_in ? {} : { marketing_opt_in: marketingOptIn }),
             ...aiLink,
         });
 
         // ── Update/create PaymentTransaction record ────────────────────────────
-        if (isStripePayment) {
+        // The order is saved and paid by now: a hiccup here is logged, never turned
+        // into "your order failed".
+        if (isStripePayment) try {
             const existingTxns = await base44.asServiceRole.entities.PaymentTransaction.filter({ payment_intent_id: paymentIntentId });
             if (existingTxns?.length > 0) {
                 await base44.asServiceRole.entities.PaymentTransaction.update(existingTxns[0].id, {
@@ -1210,6 +1380,8 @@ Deno.serve(async (req) => {
                     order_created_at: new Date().toISOString()
                 });
             }
+        } catch (ptErr) {
+            console.error(`${LOG} PAYMENT_RECORD_NOT_SAVED order=${newOrder.id} pi=${paymentIntentId}: ${ptErr?.message}`);
         }
 
         // ── Count coupon use ─────────────────────────────────────────────────────
@@ -1249,5 +1421,7 @@ Deno.serve(async (req) => {
     } catch (error) {
         console.error(`${LOG} fatal: ${error.message}`, error.stack);
         return Response.json({ error: error.message, success: false, code: 'ORDER_CREATE_FAILED' }, { status: 500 });
+    } finally {
+        await release();
     }
 });

@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
+import { functionErrorMessage } from '@/lib/function-errors';
 import { toast } from 'sonner';
 import {
     ShoppingBag, UtensilsCrossed, Printer,
@@ -210,6 +211,10 @@ function LiveOrdersSection({ restaurantId }) {
             // on the restaurant's chosen channel and wording.
         },
         onSuccess: () => queryClient.invalidateQueries({ queryKey: ['tablet-orders', restaurantId] }),
+        onError: (e) => {
+            queryClient.invalidateQueries({ queryKey: ['tablet-orders', restaurantId] });
+            toast.error(functionErrorMessage(e, 'That change was not saved. Please try again.'), { duration: 10000 });
+        },
     });
 
     const printOrder = async (order) => {
@@ -394,9 +399,10 @@ function LiveOrdersSection({ restaurantId }) {
                 open={!!rejectingOrder}
                 onClose={() => setRejectingOrder(null)}
                 onReject={(reason) => {
-                    updateMutation.mutate({ orderId: rejectingOrder.id, status: 'cancelled', rejection_reason: reason });
+                    // A card order is refunded by the server as part of this
+                    updateMutation.mutate({ orderId: rejectingOrder.id, status: 'cancelled', rejection_reason: reason },
+                        { onSuccess: () => toast.success('Order rejected') });
                     setRejectingOrder(null);
-                    toast.success('Order rejected');
                 }}
                 orderNumber={rejectingOrder?.id.slice(-6)}
             />

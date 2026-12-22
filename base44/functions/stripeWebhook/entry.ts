@@ -153,12 +153,14 @@ async function triggerCompensation(base44, piId, reason, failureCode, metadata) 
             console.error(`[WEBHOOK] ❌ Compensation refund failed for intent=${piId}:`, refundResult?.error);
         }
     } catch (e) {
-        console.error(`[WEBHOOK] ❌ refundWithRetry invocation threw for intent=${piId}:`, e.message);
-        refundResult = { success: false, error: e.message };
+        // invoke throws on a refusal; its reason is on the error
+        const detail = e?.data?.error || e?.response?.data?.error || e.message;
+        console.error(`[WEBHOOK] ❌ refundWithRetry invocation threw for intent=${piId}:`, detail);
+        refundResult = { success: false, error: detail };
     }
 
     // Step 3: Log incident in FailureLog regardless of refund outcome
-    const incidentSeverity = refundResult?.success ? 'high' : 'critical';
+    const incidentSeverity = refundResult?.success ? 'warning' : 'critical';
     const incidentDetails = {
         payment_intent_id: piId,
         failure_code: failureCode,
@@ -291,21 +293,27 @@ async function handlePaymentIntentSucceeded(base44, paymentIntent) {
     // refunds a payment it refuses (wrong amount, item gone), which leaves exactly
     // this: a succeeded payment with no order. On 22 Dec 2026 that was recovered
     // as a PAID order 13 s after its refund. If Stripe can't be asked, retry later.
+    let state;
     try {
-        if (await paymentWasRefunded(piId)) {
-            console.log(`[WEBHOOK] intent=${piId} was already refunded — no order created`);
-            await markDraftRefunded(base44, piId);
-            return { success: true, status: 'refunded_not_recovered' };
-        }
+        state = await paymentState(piId);
     } catch (e) {
         console.error(`[WEBHOOK] Could not check refund state for intent=${piId}:`, e.message);
         return { success: false, error: 'Could not check whether the payment was refunded', recoverable: true };
     }
+    if (state.refunded) {
+        console.log(`[WEBHOOK] intent=${piId} was already refunded — no order created`);
+        await markDraftRefunded(base44, piId);
+        return { success: true, status: 'refunded_not_recovered' };
+    }
 
-    // Order does not exist — attempt to create it from webhook payload
-    // createIdempotentOrder handles any race that happened since the check above
+    // Too late to cook: a delayed or retried event used to make a confirmed order
+    // hours after the customer paid, even with the shop shut. Give the money back.
+    if (state.paidAt && Date.now() - state.paidAt > RECOVERY_MAX_AGE_MS) {
+        return await refundLostPayment(base44, piId, 'Payment had no order after 30 minutes', 'RECOVERED_TOO_LATE', metadata);
+    }
+
+    // Recreate the checkout's request; verifyAndCreateOrder checks and saves it.
     console.log(`[WEBHOOK] No existing order for intent=${piId}. Attempting webhook recovery...`);
-    
     let result;
     try {
         const response = await base44.asServiceRole.functions.invoke('createIdempotentOrder', {
@@ -321,43 +329,42 @@ async function handlePaymentIntentSucceeded(base44, paymentIntent) {
         return { success: false, error: e.message, recoverable: true };
     }
 
-    // ── TERMINAL OUTCOME A: Order created (or found already there) ─────
     if (result?.success) {
-        // createIdempotentOrder also answers success when it finds the checkout's
-        // order by idempotency key; say which, so the log isn't misleading.
+        // Also answers success when it finds the checkout's own order; say which.
         const status = result.status === 'already_exists' ? 'already_reconciled' : 'created_from_webhook';
         console.log(`[WEBHOOK] ✅ ${status === 'already_reconciled' ? 'Order already saved by checkout' : 'Order created from webhook recovery'}: ${result.order_id}`);
         return { success: true, status, order_id: result.order_id };
     }
-
-    // ── CLASSIFY THE FAILURE ─────────────────────────────────────────
-    const isRecoverable = result?.recoverable !== false; // default to recoverable if not specified
-    const isCompensatable = result?.compensatable === true; // must be explicitly set
-
-    console.error(`[WEBHOOK] Order creation failed intent=${piId} code=${result?.code} recoverable=${isRecoverable} compensatable=${isCompensatable} reason=${result?.reason || result?.error}`);
-
-    // ── TERMINAL OUTCOME B: Non-recoverable — trigger compensation ───
-    if (!isRecoverable && isCompensatable) {
-        return await triggerCompensation(
-            base44,
-            piId,
-            result?.reason || result?.error || 'Order creation failed non-recoverably',
-            result?.code || 'UNKNOWN_NON_RECOVERABLE',
-            metadata
-        );
+    console.error(`[WEBHOOK] Order not recovered intent=${piId} code=${result?.code} refunded=${result?.refunded === true} compensatable=${result?.compensatable === true}`);
+    if (result?.refunded === true) {
+        await markDraftRefunded(base44, piId);
+        return { success: true, status: 'refused_and_refunded', code: result.code };
     }
-
-    // ── RECOVERABLE FAILURE: return failure so Stripe retries ────────
-    // (DB errors, timeouts, infra issues — Stripe will redeliver the event)
-    console.warn(`[WEBHOOK] Recoverable failure for intent=${piId} — Stripe will retry. error=${result?.error}`);
+    if (result?.compensatable === true) {
+        return await refundLostPayment(base44, piId, result.error || 'Order could not be created', result.code || 'NOT_RECOVERABLE', metadata);
+    }
+    // DB errors, timeouts: Stripe will redeliver the event
     return { success: false, error: result?.error || 'Order creation failed', recoverable: true };
 }
 
-// Any refund at all, asked of Stripe directly: its events can arrive in any order.
-async function paymentWasRefunded(piId) {
+// Same limit as reconcileOrphanedPayments, which refunds what this never hears about.
+const RECOVERY_MAX_AGE_MS = 30 * 60 * 1000;
+
+async function refundLostPayment(base44, piId, reason, code, metadata) {
+    const outcome = await triggerCompensation(base44, piId, reason, code, metadata);
+    if (outcome.refunded) await markDraftRefunded(base44, piId);
+    // Refund failed: answer 500 so Stripe sends the event again and it is retried.
+    return outcome.refunded ? { ...outcome, success: true } : { ...outcome, recoverable: true };
+}
+
+// Asked of Stripe directly, because its events can arrive in any order.
+async function paymentState(piId) {
     const pi = await stripe.paymentIntents.retrieve(piId, { expand: ['latest_charge'] });
-    const charge = pi?.latest_charge;
-    return !!(charge && typeof charge === 'object' && (charge.refunded || Number(charge.amount_refunded) > 0));
+    const charge = pi?.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null;
+    return {
+        refunded: !!(charge && (charge.refunded || Number(charge.amount_refunded) > 0)),
+        paidAt: Number(charge?.created) > 0 ? Number(charge.created) * 1000 : null,
+    };
 }
 
 // Close the saved basket so no later job treats the payment as waiting for an order.

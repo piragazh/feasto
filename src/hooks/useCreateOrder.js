@@ -15,23 +15,10 @@ import { checkoutTrace } from '@/lib/checkoutTrace';
 import { readAiCheckoutToken, clearAiCheckoutToken } from '@/lib/ai-checkout-token';
 import { pendingPayment } from '@/lib/pendingPayment';
 import { functionErrorMessage } from '@/lib/function-errors';
+import { placeOrder, cashOrderKey, clearCashOrderKey } from '@/lib/place-order';
 import { formatMoney, currencyCode } from '@/lib/money';
 import { getMoneyLimits } from '@/lib/region';
-import { rememberOrderOnThisBrowser } from '@/lib/guestOrders';
-
-// A cash order's idempotency key also proves (to guestOrders) that this browser placed
-// the order, so it needs a secure random part - not just the time.
-function cashOrderKey() {
-    let rand = '';
-    try {
-        const a = new Uint8Array(8);
-        crypto.getRandomValues(a);
-        rand = Array.from(a, b => b.toString(16).padStart(2, '0')).join('');
-    } catch {
-        rand = Math.random().toString(36).slice(2, 10);
-    }
-    return `ps_cash_${Date.now()}_${rand}`;
-}
+import { checkoutStatus, rememberOrderOnThisBrowser } from '@/lib/guestOrders';
 
 export function useCreateOrder({
     // Cart & restaurant
@@ -195,35 +182,36 @@ export function useCreateOrder({
                 setIsSubmitting(false);
                 return;
             }
-            const sessionKeyToUse = paymentIntentId ? _lockedSessionKey : cashOrderKey();
+            // Cash: the same basket sent again is the same order (see place-order.js).
+            const sessionKeyToUse = paymentIntentId ? _lockedSessionKey : cashOrderKey([
+                restaurantId, validatedItems, total, orderType, fullAddress, formData.phone,
+                orderData.notes, orderData.scheduled_for,
+            ]);
 
             checkoutTrace.log('verify_and_create_order_started', { piId: paymentIntentId, total, orderType, sessionKey: sessionKeyToUse });
             console.log('[Checkout] Invoking verifyAndCreateOrder with paymentIntentId:', paymentIntentId, 'session_key:', sessionKeyToUse);
-            const verificationResponse = await base44.functions.invoke('verifyAndCreateOrder', {
-                orderData,
-                paymentIntentId: paymentIntentId || null,
-                idempotency_key: sessionKeyToUse
+            const outcome = await placeOrder({
+                send: () => base44.functions.invoke('verifyAndCreateOrder', {
+                    orderData,
+                    paymentIntentId: paymentIntentId || null,
+                    idempotency_key: sessionKeyToUse
+                }),
+                find: () => checkoutStatus(sessionKeyToUse),
             });
 
-            if (!verificationResponse?.data?.success) {
-                const errorMsg = verificationResponse?.data?.error || 'Order creation failed';
-                const refunded = verificationResponse?.data?.refunded === true;
-                const code = verificationResponse?.data?.code || '';
-                checkoutTrace.error('verify_and_create_order_failed', { error: errorMsg, refunded, duplicate: verificationResponse?.data?.duplicate });
-                setTraceError(`ORDER_FAILED: ${errorMsg}`);
-                console.error('[Checkout] Order creation failed:', errorMsg, 'Refunded:', refunded);
-                if (refunded) {
-                    if (code === 'ITEM_NOT_FOUND' || code === 'ITEM_UNAVAILABLE') {
-                        toast.error('One or more items in your cart are no longer available. Your payment has been fully refunded. Please refresh and reorder.', { duration: 8000 });
-                    } else {
-                        toast.error(errorMsg + ' — Your payment has been automatically refunded.', { duration: 8000 });
-                    }
-                } else {
-                    toast.error(errorMsg);
+            if (!outcome.ok) {
+                checkoutTrace.error('verify_and_create_order_failed', { code: outcome.code, refunded: outcome.refunded, uncertain: outcome.uncertain });
+                setTraceError(`ORDER_FAILED: ${outcome.code || 'NO_ANSWER'}`);
+                console.error('[Checkout] Order not confirmed:', outcome.code || 'no answer', 'Refunded:', outcome.refunded === true);
+                if (outcome.refused) {
+                    const reason = outcome.code === 'ITEM_NOT_FOUND' || outcome.code === 'ITEM_UNAVAILABLE'
+                        ? 'One or more items in your basket are no longer available.'
+                        : (outcome.message || 'Your order could not be placed.');
+                    toast.error(outcome.refunded && !/refund/i.test(reason) ? `${reason} Your card payment has been refunded in full.` : reason, { duration: 10000 });
                 }
-                setIsSubmitting(false);
-                return;
+                return outcome;
             }
+            const verificationResponse = { data: outcome.data };
 
             checkoutTrace.log('verify_and_create_order_succeeded', { orderId: verificationResponse?.data?.order_id, duplicate: verificationResponse?.data?.duplicate });
             console.log('[Checkout] ✅ Order created successfully:', verificationResponse?.data?.order_id);
@@ -247,6 +235,7 @@ export function useCreateOrder({
             localStorage.removeItem('userCoordinates');
             clearAiCheckoutToken();
             pendingPayment.clear();
+            clearCashOrderKey();
 
             window.navigator?.vibrate?.([50, 30, 50]);
 
@@ -333,12 +322,14 @@ export function useCreateOrder({
             setTimeout(() => {
                 navigate(createPageUrl('Orders'));
             }, 2000);
+            return outcome;
         } catch (error) {
             console.error('Order creation error:', error);
             // Customer-facing: only a reason the server gave on purpose ("Coupon
             // expired"), never axios's "status code 400" or an internal error.
             const errorMessage = functionErrorMessage(error, 'Failed to place order. Please check your connection and try again.');
             toast.error(errorMessage);
+            return { ok: false, uncertain: true };
         } finally {
             setIsSubmitting(false);
         }

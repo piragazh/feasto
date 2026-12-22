@@ -29,10 +29,16 @@ export default function PartialRefundDialog({ open, onClose, order, onRefund }) 
     };
 
     const calculateRefundAmount = () => {
-        return selectedItems.reduce((sum, index) => {
+        // Everything = what the customer paid (delivery included, discount taken off).
+        // Some items = their price less the same share of the discount.
+        if (selectedItems.length === order.items.length) return Number(order.total) || 0;
+        const chosen = selectedItems.reduce((sum, index) => {
             const item = order.items[index];
             return sum + (item.price * item.quantity);
         }, 0);
+        const subtotal = Number(order.subtotal) || 0;
+        const paidShare = subtotal > 0 ? Math.max(0, subtotal - (Number(order.discount) || 0)) / subtotal : 1;
+        return Math.min(Math.round(chosen * paidShare * 100) / 100, Number(order.total) || 0);
     };
 
     const handleSubmit = () => {

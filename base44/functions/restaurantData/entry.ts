@@ -140,6 +140,63 @@ async function pinFields(rawPin) {
     };
 }
 
+// ── Paid orders ───────────────────────────────────────────────────────────────
+// Setting an order to 'cancelled' or 'refunded' does not move any money, but three
+// cancel buttons and Order History's refund did exactly that, so customers were told
+// they had been refunded and never were. Every order change made in a browser comes
+// through here, so this is where a paid order is sent the proper way instead:
+// rejectOrderWithRefund and approveRefund, which refund through Stripe.
+const paidThroughStripe = (o) => ['card', 'apple_pay', 'google_pay'].includes(o?.payment_method)
+    && String(o?.payment_intent_id || '').startsWith('pi_');
+// What payouts and commission are worked out from: set at checkout, then only by the
+// server's own refund and edit functions.
+const ORDER_MONEY = ['total', 'subtotal', 'discount', 'delivery_fee', 'small_order_surcharge', 'payment_method',
+    'payment_intent_id', 'order_source', 'refund_paid_by', 'stripe_fee', 'kiosk_scan_to_pay', 'platform_commission_amount', 'restaurant_earnings'];
+const same = (a, b) => (a ?? null) === (b ?? null) || (typeof a === 'number' && Math.abs(a - Number(b)) < 0.005);
+
+/** null = go ahead with the ordinary update; otherwise the finished Response. */
+async function paidOrderChange(base44, order, data, user) {
+    const stripePaid = paidThroughStripe(order);
+    if (!stripePaid && String(order.order_source || 'online') !== 'online') return null;
+
+    const changed = ORDER_MONEY.filter((f) => f in data && !same(order[f], data[f]));
+    if (changed.length) {
+        console.error(`[SECURITY] ${user?.email} tried to change ${changed.join(', ')} on order ${order.id}`);
+        return Response.json({ error: "An online order's price and payment details can't be changed." }, { status: 403 });
+    }
+    if (!stripePaid) return null;
+
+    const to = data.status;
+    const via = async (fn, body) => {
+        try {
+            const res = await base44.asServiceRole.functions.invoke(fn, { ...body, aiCoreKey: Deno.env.get('AI_CORE_API_KEY'), actor: user?.email });
+            return res?.data || {};
+        } catch (e) {
+            const d = e?.data ?? e?.response?.data ?? {};
+            return { failed: true, error: d.message || d.error || 'The refund could not be made. Please try again.' };
+        }
+    };
+    const finish = async (r) => {
+        if (r.failed || r.success === false) return Response.json({ error: r.error || r.message || 'The refund could not be made. Please try again.' }, { status: 502 });
+        const record = (await base44.asServiceRole.entities.Order.filter({ id: order.id }))?.[0];
+        return Response.json({ record, refunded: r.refunded === true });
+    };
+    if (to === 'cancelled' && order.status !== 'cancelled') {
+        return finish(await via('rejectOrderWithRefund', { order_id: order.id, rejection_reason: String(data.rejection_reason || 'Cancelled by the restaurant') }));
+    }
+    if (to === 'refunded' && order.status !== 'refunded') {
+        return finish(await via('approveRefund', { order_id: order.id, refund: { amount: data.refund_amount ?? order.total, items: data.refunded_items, reason: data.refund_reason } }));
+    }
+    if (['refunded', 'cancelled'].includes(order.status) && to && to !== order.status) {
+        return Response.json({ error: `This order's card payment has already gone back to the customer, so it can't be reopened.` }, { status: 409 });
+    }
+    if (('payment_status' in data && !same(order.payment_status, data.payment_status))
+        || ('refund_amount' in data && !same(order.refund_amount, data.refund_amount))) {
+        return Response.json({ error: "A card order's payment details can't be changed." }, { status: 403 });
+    }
+    return null;
+}
+
 const deny = (msg = 'You do not manage this restaurant') => Response.json({ error: msg }, { status: 403 });
 
 const sameList = (a, b) => {
@@ -349,6 +406,10 @@ Deno.serve(async (req) => {
             const p = await pinFields(body.data?.pin);
             if (!p.ok) return Response.json({ error: p.error }, { status: 400 });
             Object.assign(data, p.fields);
+        }
+        if (entity === 'Order') {
+            const handled = await paidOrderChange(base44, existing, data, user);
+            if (handled) return handled;
         }
         const updated = await table.update(id, data);
         return Response.json({ record: out(updated) });

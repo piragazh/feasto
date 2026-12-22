@@ -12,7 +12,7 @@ import { Loader2, Smartphone } from 'lucide-react';
  * Critical isolation: This component manages its own Stripe interaction without
  * interfering with manual card entry in StripePaymentForm.
  */
-export default function ExpressCheckoutFlow({ amount, onSuccess, onError, clientSecret }) {
+export default function ExpressCheckoutFlow({ amount, onBeforePay, onSuccess, onError, clientSecret }) {
     const stripe = useStripe();
     const elements = useElements();
     const [isProcessing, setIsProcessing] = useState(false);
@@ -57,6 +57,7 @@ export default function ExpressCheckoutFlow({ amount, onSuccess, onError, client
                         }
                         confirmFiredRef.current = true;
                         setIsProcessing(true);
+                        onBeforePay?.(); // not awaited: the wallet sheet is open
 
                         try {
                             const result = await stripe.confirmPayment({

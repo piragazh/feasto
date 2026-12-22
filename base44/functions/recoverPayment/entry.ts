@@ -64,6 +64,7 @@ Deno.serve(async (req) => {
         const existingOrders = await base44.asServiceRole.entities.Order.filter({ payment_intent_id: paymentIntentId });
         if (existingOrders?.length > 0) {
             const order = existingOrders[0];
+            if (['refunded', 'cancelled'].includes(order.status)) return Response.json({ status: 'already_refunded' });
             console.log(`${LOG} [trace=${traceId}] order already exists id=${order.id} — returning`);
             return Response.json({
                 status: 'order_found',
@@ -149,6 +150,17 @@ Deno.serve(async (req) => {
         return Response.json({ status: 'already_refunded' });
     }
 
+    // Too late to cook (same limit as the webhook): give the money back.
+    if (Number(charge?.created) > 0 && Date.now() - Number(charge.created) * 1000 > 30 * 60 * 1000) {
+        try {
+            await base44.asServiceRole.functions.invoke('refundWithRetry', { paymentIntentId, reason: 'recovered_too_late', internalKey: Deno.env.get('AI_CORE_API_KEY') });
+            return Response.json({ status: 'already_refunded' });
+        } catch (e) {
+            console.error(`${LOG} [trace=${traceId}] late refund failed: ${e?.data?.error || e?.message}`);
+            return Response.json({ status: 'needs_review' });
+        }
+    }
+
     // ── Step 5: PI succeeded but no order — validate orderData & check recovery limits ─
     // Only possible if orderData was persisted in the pending-payment record
     if (!orderData) {
@@ -221,14 +233,25 @@ Deno.serve(async (req) => {
     // the recovery validation uses the charged amount (source of truth) rather than the
     // stale orderData.total which was set at initial payment time.
     try {
-        const replayResponse = await base44.asServiceRole.functions.invoke('verifyAndCreateOrder', {
-            orderData,
+        let result = null;
+        try {
+            const replayResponse = await base44.asServiceRole.functions.invoke('verifyAndCreateOrder', {
+            orderData: { ...orderData, payment_method: 'card', account_email: user?.email || null },
             paymentIntentId,
             idempotency_key: idempotencyKey,
+            // Checked like a webhook recovery; an older saved copy has no offer codes
+            recovery: true,
+            offer_codes_unknown: !Array.isArray(orderData.promotion_codes),
+            internalKey: Deno.env.get('AI_CORE_API_KEY'),
             stripeChargedAmountPence: paymentIntent.amount, // Authoritative amount Stripe charged
         });
-
-        const result = replayResponse?.data;
+            result = replayResponse?.data;
+        } catch (e) {
+            // invoke throws on a refusal; the reason (and whether it refunded) is on the error
+            result = e?.data ?? e?.response?.data ?? null;
+            if (!result?.code) throw e;
+        }
+        if (result?.refunded === true) return Response.json({ status: 'already_refunded', code: result.code });
         if (result?.success || result?.duplicate) {
             console.log(`${LOG} [trace=${traceId}] ✅ Recovery order created/found id=${result.order_id}`);
 

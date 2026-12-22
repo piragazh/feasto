@@ -19,6 +19,10 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useMoney } from '@/lib/MoneyContext';
 import { updateRecord } from '@/lib/restaurantData';
+import { functionErrorMessage } from '@/lib/function-errors';
+
+/** Paid online by card: the money went back through Stripe, so a refund can't be undone. */
+const paidOnlineByCard = (o) => ['card', 'apple_pay', 'google_pay'].includes(o?.payment_method) && String(o?.payment_intent_id || '').startsWith('pi_');
 
 export default function PastOrders({ restaurantId }) {
     const { money, prefix } = useMoney();
@@ -37,6 +41,9 @@ export default function PastOrders({ restaurantId }) {
         }, '-created_date', 100),
     });
 
+    // For a card order the server refunds the customer through Stripe before the order
+    // is marked refunded (restaurantData -> approveRefund); if Stripe says no, nothing
+    // changes and the reason is shown.
     const refundMutation = useMutation({
         mutationFn: ({ orderId, refundedItems, refundAmount, reason }) => 
             updateRecord('Order', orderId, { 
@@ -48,9 +55,12 @@ export default function PastOrders({ restaurantId }) {
             }),
         onSuccess: () => {
             queryClient.invalidateQueries(['past-orders']);
-            toast.success('Refund processed successfully');
+            toast.success(paidOnlineByCard(refundingOrder)
+                ? "Refund sent to the customer's card"
+                : 'Refund recorded. Please give the customer their money back.', { duration: 8000 });
             setRefundingOrder(null);
         },
+        onError: (e) => toast.error(functionErrorMessage(e, 'The refund was not made. Please try again.'), { duration: 10000 }),
     });
 
     const undoRefundMutation = useMutation({
@@ -66,6 +76,7 @@ export default function PastOrders({ restaurantId }) {
             queryClient.invalidateQueries(['past-orders']);
             toast.success('Refund undone successfully');
         },
+        onError: (e) => toast.error(functionErrorMessage(e, 'Could not undo the refund.')),
     });
 
     const rejectRefundMutation = useMutation({
@@ -204,7 +215,7 @@ export default function PastOrders({ restaurantId }) {
                                                 </p>
                                             )}
                                         </div>
-                                        <Button
+                                        {!paidOnlineByCard(order) && <Button
                                             size="sm"
                                             variant="outline"
                                             onClick={() => undoRefundMutation.mutate({ 
@@ -214,7 +225,7 @@ export default function PastOrders({ restaurantId }) {
                                             className="text-red-600 ml-2"
                                         >
                                             Undo Refund
-                                        </Button>
+                                        </Button>}
                                     </div>
                                 </div>
                             )}

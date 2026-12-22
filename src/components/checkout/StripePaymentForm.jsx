@@ -7,7 +7,7 @@ import { checkoutTrace } from '@/lib/checkoutTrace';
 import { useExpressCheckoutFlag } from '@/hooks/useExpressCheckoutFlag';
 import { useMoney } from '@/lib/MoneyContext';
 
-export default function StripePaymentForm({ onSuccess, amount, clientSecret, expressConfirmFiredRef, sessionKeyAtFormRender, getSessionKey }) {
+export default function StripePaymentForm({ onBeforePay, onSuccess, amount, clientSecret, expressConfirmFiredRef, sessionKeyAtFormRender, getSessionKey }) {
     const { prefix } = useMoney();
     const stripe = useStripe();
     const elements = useElements();
@@ -92,6 +92,9 @@ export default function StripePaymentForm({ onSuccess, amount, clientSecret, exp
                 submitFiredRef.current = false;
                 return false;
             }
+
+            // Save the latest address and phone first; give up waiting after 2.5 s
+            await Promise.race([Promise.resolve(onBeforePay?.()), new Promise(r => setTimeout(r, 2500))]);
 
             console.log('🔵 Confirming payment with Stripe...');
             const result = await stripe.confirmPayment({

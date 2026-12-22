@@ -8,7 +8,7 @@
 // - Order validation and submission
 // - Delivery zone checking
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 // Note: loadStripe and Stripe singleton are now in hooks/usePaymentInit.js
 import { base44 } from '@/api/base44Client';
 import { checkoutStatus, rememberOrderOnThisBrowser } from '@/lib/guestOrders'; // SDK to interact with backend
@@ -80,7 +80,7 @@ export default function Checkout() {
     
     // Discounts and Special Orders
     const [appliedCoupons, setAppliedCoupons] = useState([]); // Applied coupons array
-    const [appliedPromotions, setAppliedPromotions] = useState([]); // Applied promotions array
+    const [savedPromotions, setAppliedPromotions] = useState([]); // As applied; repriced below as appliedPromotions
     const [isScheduled, setIsScheduled] = useState(false); // Is this a scheduled order?
     const [scheduledFor, setScheduledFor] = useState(''); // When to deliver (if scheduled)
     const [groupOrderId, setGroupOrderId] = useState(null); // Group order session ID
@@ -233,10 +233,10 @@ export default function Checkout() {
         setOrderType(savedOrderType);
 
         // Restore applied promotions from cart drawer — guarded against corrupted data
-        const savedPromotions = localStorage.getItem('appliedPromotions');
-        if (savedPromotions) {
+        const storedPromotions = localStorage.getItem('appliedPromotions');
+        if (storedPromotions) {
             try {
-                const parsed = JSON.parse(savedPromotions);
+                const parsed = JSON.parse(storedPromotions);
                 if (Array.isArray(parsed)) {
                     setAppliedPromotions(parsed);
                 }
@@ -649,10 +649,9 @@ export default function Checkout() {
             // This allows restaurants to configure surcharges per their business logic
             const smallOrderSurcharge = restaurant?.small_order_surcharge ?? 0;
 
-    // Offers saved in the basket drawer are repriced for the basket being paid for
-    useEffect(() => {
-        setAppliedPromotions(prev => refreshPromotions(prev, subtotal));
-    }, [subtotal, appliedPromotions]);
+    // Worked out from the basket on every render, never stored: an amount kept from an
+    // earlier basket can't reach the payment, even for a moment.
+    const appliedPromotions = useMemo(() => refreshPromotions(savedPromotions, subtotal), [savedPromotions, subtotal]);
 
     // Discount from applied coupons and promotions
     // MED-4 FIX: Use integer (pence) arithmetic to avoid floating point drift
@@ -675,6 +674,7 @@ export default function Checkout() {
         stripeLoadedPromise,
         resetPaymentState: resetStripePaymentState,
         getSessionKey,
+        saveDetails,
     } = usePaymentInit({
         paymentMethod,
         total,
@@ -694,6 +694,36 @@ export default function Checkout() {
         deliveryFee,
         discount,
         smallOrderSurcharge,
+        couponCodes: appliedCoupons.map(c => c.code),
+        promotionCodes: appliedPromotions.map(p => p.promotion_code || p.name),
+        restaurantName,
+        groupOrderId,
+        aiCheckoutToken: restaurantId ? readAiCheckoutToken(restaurantId) : null,
+        phoneOk: isValidCustomerPhone(formData.phone, restaurant),
+    });
+
+    // Paid, but the server hasn't confirmed the order yet: nothing may be ordered or
+    // paid again from this page until it is known.
+    const [paymentHeld, setPaymentHeld] = useState(false);
+
+    // The order's details as they stand when the customer presses Pay.
+    const beforePay = () => saveDetails({
+        delivery_address: orderType === 'delivery'
+            ? (formData.door_number?.trim() && !String(formData.delivery_address || '').startsWith(formData.door_number.trim())
+                ? `${formData.door_number.trim()}, ${formData.delivery_address}` : formData.delivery_address)
+            : '',
+        delivery_coordinates: orderType === 'delivery' ? deliveryCoordinates : null,
+        phone: phoneForOrder(formData.phone, restaurant),
+        guest_name: formData.guest_name,
+        guest_email: formData.guest_email,
+        notes: formData.notes,
+        is_scheduled: isScheduled,
+        scheduled_for: isScheduled ? scheduledFor : null,
+        marketing_opt_in: {
+            sms: formData.marketing_sms === true,
+            email: formData.marketing_email === true,
+            whatsapp: formData.marketing_whatsapp === true,
+        },
     });
 
     const resetPaymentState = () => {
@@ -850,6 +880,7 @@ export default function Checkout() {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (paymentHeld) return;
         
         // CRITICAL: Block ALL submissions when card is selected
         if (paymentMethod === 'card') {
@@ -984,7 +1015,11 @@ export default function Checkout() {
 
     const confirmCashOrder = async () => {
         setShowCashConfirmation(false);
-        await createOrder();
+        const outcome = await createOrder();
+        if (outcome?.uncertain) {
+            setRecoveryError("We couldn't confirm your order because the connection dropped. You can press Place Order again: if the first one went through, you won't get a second.");
+            window.scrollTo?.({ top: 0, behavior: 'smooth' });
+        }
     };
 
     // ISSUE #4 FIX: Warn users if they try to navigate away during order submission
@@ -1059,7 +1094,8 @@ export default function Checkout() {
                 delivery_fee: deliveryFee,
                 small_order_surcharge: smallOrderSurcharge,
                 discount,
-                coupon_codes: appliedCoupons.length > 0 ? appliedCoupons.map(c => c.code) : [],
+                coupon_codes: appliedCoupons.map(c => c.code),
+                promotion_codes: appliedPromotions.map(p => p.promotion_code || p.name),
                 total,
                 payment_method: 'card',
                 order_type: orderType,
@@ -1088,7 +1124,19 @@ export default function Checkout() {
             // This ensures BOTH normal card entry AND express checkout converge
             // into the same secure order-creation path
             console.log('[Checkout] Initiating order creation with paymentIntentId:', paymentIntentId);
-            await createOrder(paymentIntentId, lockedSessionKey);
+            const outcome = await createOrder(paymentIntentId, lockedSessionKey);
+            if (outcome?.ok) return;
+            if (outcome?.refunded) {
+                // The money is back: forget this payment and offer a fresh one.
+                pendingPayment.clear();
+                resetPaymentState();
+                return;
+            }
+            // Paid but not confirmed. The server finishes the order by itself, or
+            // refunds it, so ordering again here is the one thing that must not happen.
+            setPaymentHeld(true);
+            setRecoveryError(`We've received your payment of ${formatMoney(total, restaurant)} but couldn't confirm your order yet. Please don't order again. It will appear in My Orders within a few minutes, or you'll be refunded in full automatically.`);
+            window.scrollTo?.({ top: 0, behavior: 'smooth' });
         } catch (err) {
             // If order creation throws unexpectedly, ensure UI is not stuck
             // Reset guards only on retry-safe failures
@@ -1233,7 +1281,7 @@ export default function Checkout() {
                     <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex items-start gap-3">
                         <span className="text-2xl mt-0.5">⚠️</span>
                         <div>
-                            <p className="font-semibold text-amber-900 mb-1">Previous payment notice</p>
+                            <p className="font-semibold text-amber-900 mb-1">{paymentHeld ? 'Payment received' : 'About your order'}</p>
                             <p className="text-sm text-amber-800">{recoveryError}</p>
                             <div className="flex gap-3 mt-3">
                                 <Link to={createPageUrl('Orders')}>
@@ -1241,9 +1289,9 @@ export default function Checkout() {
                                         Check My Orders
                                     </Button>
                                 </Link>
-                                <Button size="sm" variant="ghost" className="h-9 text-amber-700" onClick={() => setRecoveryError(null)}>
+                                {!paymentHeld && <Button size="sm" variant="ghost" className="h-9 text-amber-700" onClick={() => setRecoveryError(null)}>
                                     Dismiss
-                                </Button>
+                                </Button>}
                             </div>
                         </div>
                     </div>
@@ -1721,7 +1769,7 @@ export default function Checkout() {
                                 </CardContent>
                             </Card>
 
-                            {(() => {
+                            {!paymentHeld && (() => {
                                 // Validation checks before showing payment methods
                                 const isAddressValid = () => {
                                     // Guests must fill name + email before payment options appear
@@ -1776,7 +1824,7 @@ export default function Checkout() {
                                 );
                             })()}
 
-                            {(paymentMethod === 'card') && showStripeForm && clientSecret ? (
+                            {paymentHeld ? null : (paymentMethod === 'card') && showStripeForm && clientSecret ? (
                                 <div className="space-y-6">
                                     {stripeLoadedPromise ? (
                                         <>
@@ -1789,6 +1837,7 @@ export default function Checkout() {
                                                 <ExpressCheckoutFlow
                                                     amount={total}
                                                     clientSecret={clientSecret}
+                                                    onBeforePay={beforePay}
                                                     onSuccess={handleStripeSuccess}
                                                     onError={(error) => {
                                                         toast.error(String(error || 'Wallet payment failed'));
@@ -1816,6 +1865,7 @@ export default function Checkout() {
                                                         <StripePaymentForm
                                                             amount={total}
                                                             clientSecret={clientSecret}
+                                                            onBeforePay={beforePay}
                                                             onSuccess={handleStripeSuccess}
                                                             expressConfirmFiredRef={expressConfirmFiredRef}
                                                             sessionKeyAtFormRender={getSessionKey()}

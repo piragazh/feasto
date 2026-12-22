@@ -15,6 +15,7 @@ import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { useMoney } from '@/lib/MoneyContext';
 import { updateRecord } from '@/lib/restaurantData';
+import { functionErrorMessage } from '@/lib/function-errors';
 
 export default function OrderModification({ restaurantId }) {
     const { money } = useMoney();
@@ -83,6 +84,7 @@ export default function OrderModification({ restaurantId }) {
             setCancellingOrder(null);
             setCancelReason('');
         },
+        onError: (e) => toast.error(functionErrorMessage(e, 'The order was not cancelled. Please try again.'), { duration: 10000 }),
     });
 
     const modifyOrderMutation = useMutation({

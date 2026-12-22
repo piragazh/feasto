@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { formatUKTime } from '@/lib/ukDateUtils';
+import { functionErrorMessage } from '@/lib/function-errors';
 import { toast } from 'sonner';
 
 // ── Status config ──────────────────────────────────────────────────────────
@@ -73,20 +74,16 @@ function OrderDetailDialog({ order, restaurantName, restaurant, open, onClose, o
     const handleCancelOrder = async () => {
         setCancelling(true);
         try {
-            await base44.entities.Order.update(order.id, {
-                status: 'cancelled',
-                order_status: 'cancelled',
-                rejection_reason: 'Cancelled by platform admin',
-                status_history: [
-                    ...(order.status_history || []),
-                    { status: 'cancelled', timestamp: new Date().toISOString(), note: 'Cancelled by Super Admin' }
-                ]
+            // Cancels, refunds a card payment through Stripe and tells the customer.
+            const res = await base44.functions.invoke('rejectOrderWithRefund', {
+                order_id: order.id,
+                rejection_reason: 'Cancelled by MealDrop',
             });
-            toast.success('Order cancelled successfully');
+            toast.success(res?.data?.refunded ? 'Order cancelled and card payment refunded' : (res?.data?.message || 'Order cancelled'));
             onOrderUpdated?.();
             onClose();
         } catch (e) {
-            toast.error('Failed to cancel: ' + (e.message || 'Unknown error'));
+            toast.error(e?.data?.message || functionErrorMessage(e, 'The order was not cancelled. Please try again.'), { duration: 10000 });
         } finally {
             setCancelling(false);
             setConfirmCancel(false);

@@ -114,8 +114,26 @@ Deno.serve(async (req) => {
             subtotal: _subtotal,
             platform_commission_amount: _comm,
             restaurant_earnings: _earn,
+            // How an order was paid and refunded is decided at checkout and by the
+            // refund functions, never by an edit.
+            payment_method: _pm,
+            order_source: _os,
+            refund_amount: _ra,
+            refund_paid_by: _rp,
+            stripe_fee: _sf,
+            kiosk_scan_to_pay: _ksp,
             ...safeUpdates
         } = updates;
+        const paidByStripe = ['card', 'apple_pay', 'google_pay'].includes(existingOrder.payment_method)
+            && String(existingOrder.payment_intent_id || '').startsWith('pi_');
+        if (paidByStripe) {
+            delete safeUpdates.payment_status;
+            delete safeUpdates.delivery_fee;
+            delete safeUpdates.small_order_surcharge;
+        }
+        if (safeUpdates.status === 'refunded') {
+            return Response.json({ error: 'Use Issue Refund in Order History to refund an order.' }, { status: 400 });
+        }
 
         // Cancellation must go through posVoidOrder (has audit + reason requirement)
         if (safeUpdates.status === 'cancelled') {
@@ -234,6 +252,16 @@ Deno.serve(async (req) => {
 
             safeUpdates.subtotal = parseFloat(recomputedSubtotal.toFixed(2));
             safeUpdates.total = parseFloat(recomputedTotal.toFixed(2));
+
+            // The customer has already paid this exact amount. Changing the total would
+            // pay the restaurant for money never taken, or keep money the customer is
+            // owed. Swaps at the same price are fine.
+            if (paidByStripe && Math.abs(safeUpdates.total - Number(existingOrder.total || 0)) > 0.005) {
+                return Response.json({
+                    error: `This order is already paid by card (${lim.prefix}${Number(existingOrder.total || 0).toFixed(2)}), so its total can't change. Refund an item after it's delivered, or cancel it and ask the customer to re-order.`,
+                    code: 'PAID_TOTAL_FIXED',
+                }, { status: 409 });
+            }
         }
 
         const order = await base44.asServiceRole.entities.Order.update(order_id, safeUpdates);

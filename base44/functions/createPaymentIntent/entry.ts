@@ -58,6 +58,65 @@ function errorResponse(code, message, httpStatus = 400) {
     return Response.json({ error: message, code, status: httpStatus }, { status: httpStatus });
 }
 
+/**
+ * Would the order be accepted? Asked BEFORE the card is charged, using the same
+ * checks verifyAndCreateOrder runs afterwards (menu prices, coupons, offers).
+ * Without this a wrong basket was charged first and refunded second.
+ * Returns null when fine or when the check itself is unavailable - the same
+ * checks still run after payment.
+ */
+async function basketProblem(sb, b, codesKnown) {
+    const discount = codesKnown ? b.discount : 0;
+    try {
+        const res = await sb.functions.invoke('verifyAndCreateOrder', {
+            check_only: true,
+            internalKey: Deno.env.get('AI_CORE_API_KEY'),
+            orderData: {
+                restaurant_id: b.restaurant_id, items: b.items, subtotal: b.subtotal,
+                delivery_fee: b.delivery_fee, small_order_surcharge: b.small_order_surcharge || 0,
+                // An older page doesn't send its offer codes: check the prices now
+                // and leave the discount to the check after payment, as before.
+                discount, total: codesKnown ? b.amount : b.amount + b.discount,
+                coupon_codes: b.coupon_codes || [], promotion_codes: b.promotion_codes || [],
+                phone: b.phone, is_scheduled: b.is_scheduled, scheduled_for: b.scheduled_for,
+                payment_method: 'card',
+            },
+        });
+        const r = res?.data;
+        return r && r.valid === false ? { code: r.code || 'ORDER_REFUSED', error: r.error || 'Please review your basket and try again.' } : null;
+    } catch (e) {
+        console.warn(`${LOG_PREFIX} [PRECHECK_UNAVAILABLE] ${e?.message}`);
+        return null;
+    }
+}
+
+// What the page may change on its saved basket after the payment was set up:
+// contact and delivery details, never items or money.
+const DRAFT_DETAILS = ['delivery_address', 'delivery_coordinates', 'phone', 'guest_name', 'guest_email', 'notes',
+    'is_scheduled', 'scheduled_for', 'marketing_opt_in'];
+
+/** Keep the saved basket's details current, so a recovered order goes to the right door. */
+async function updateDraft(req, body) {
+    const { payment_intent_id: pi, idempotency_key: key, details } = body;
+    if (typeof pi !== 'string' || !pi.startsWith('pi_') || typeof key !== 'string' || key.length < 8 || !details || typeof details !== 'object') {
+        return errorResponse('INVALID_BODY', 'Nothing to update');
+    }
+    const base44 = createClientFromRequest(req);
+    const db = base44.asServiceRole.entities;
+    const draft = ((await db.OrderDraft.filter({ payment_intent_id: pi })) || [])
+        .find((d) => d.idempotency_key === key && d.status === 'pending');
+    if (!draft) return Response.json({ updated: false });
+    const patch = {};
+    for (const f of DRAFT_DETAILS) {
+        if (!(f in details)) continue;
+        patch[f] = typeof details[f] === 'string' ? details[f].slice(0, 500) : details[f];
+    }
+    const me = req.headers.get('authorization') ? await base44.auth.me().catch(() => null) : null;
+    if (me?.email) patch.account_email = me.email;
+    await db.OrderDraft.update(draft.id, { order_data: { ...draft.order_data, ...patch } });
+    return Response.json({ updated: true });
+}
+
 /** Safe truncation for Stripe metadata values (max 500 chars) */
 function truncateMeta(value, maxLen = METADATA_VALUE_MAX) {
     const str = String(value ?? '');
@@ -221,6 +280,8 @@ Deno.serve(async (req) => {
             return errorResponse('INVALID_BODY', 'Request body must be valid JSON', 400);
         }
 
+        if (body?.action === 'update_draft') return await updateDraft(req, body);
+
         const {
             amount,
             currency = 'gbp',
@@ -346,6 +407,11 @@ Deno.serve(async (req) => {
             );
         }
 
+        // ── 5b. The same price and offer checks as after payment ─────────────
+        const codesKnown = Array.isArray(body.promotion_codes) || Array.isArray(body.coupon_codes);
+        const problem = await basketProblem(createClientFromRequest(req).asServiceRole, body, codesKnown);
+        if (problem) return errorResponse(problem.code, problem.error, 409);
+
         // ── 6. Convert to pence ───────────────────────────────────────────────
         const amountInPence = Math.round(amount * 100);
         console.log(`${LOG_PREFIX} [INIT] request_id=${requestId} amount=£${amount} (${amountInPence}p) restaurant=${restaurant_id} items=${items.length}`);
@@ -466,6 +532,11 @@ Deno.serve(async (req) => {
                     scheduled_for: scheduled_for || null,
                     total: amount,
                     idempotency_key: idempotency_key || null,
+                    // Everything a recovered order needs to match a normal one
+                    ...(codesKnown ? { coupon_codes: body.coupon_codes || [], promotion_codes: body.promotion_codes || [] } : {}),
+                    ...(typeof body.restaurant_name === 'string' ? { restaurant_name: body.restaurant_name.slice(0, 200) } : {}),
+                    ...(body.is_group_order === true ? { is_group_order: true, group_order_id: body.group_order_id || null } : {}),
+                    ...(typeof body.ai_checkout_token === 'string' ? { ai_checkout_token: body.ai_checkout_token } : {}),
                 }
             });
             console.log(`${LOG_PREFIX} [ORDER_DRAFT] Written for pi=${paymentIntent.id}`);

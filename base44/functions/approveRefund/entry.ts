@@ -6,6 +6,11 @@
  *   - Calls validateRefundAmount internally to verify caps and item totals.
  *   - Every approval is written to the audit log with before/after values.
  *   - High-value refunds (above LARGE_REFUND_THRESHOLD) are additionally flagged in the log.
+ *
+ * Restaurant-started refunds (22 Dec 2026): body.refund = { amount, items, reason } on a
+ * delivered or collected order. "Issue Refund" in Order History used to change the order's
+ * status only: the customer was never paid back, yet the payout still took the money off
+ * the restaurant. restaurantData sends those here now.
  */
 
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
@@ -37,6 +42,17 @@ async function restaurantForRegion(base44, restaurantId) {
 }
 // region-limits:end
 
+const STRIPE_METHODS = ['card', 'apple_pay', 'google_pay'];
+
+/** Another server function acting for a named person (restaurantData checked their access). */
+function serverActor(aiCoreKey, actor) {
+    const expected = Deno.env.get('AI_CORE_API_KEY') || '';
+    if (!expected || typeof aiCoreKey !== 'string' || aiCoreKey.length !== expected.length) return null;
+    let diff = 0;
+    for (let i = 0; i < expected.length; i++) diff |= aiCoreKey.charCodeAt(i) ^ expected.charCodeAt(i);
+    return diff === 0 ? { email: String(actor || 'system').slice(0, 120), role: 'admin' } : null;
+}
+
 Deno.serve(async (req) => {
     if (req.method !== 'POST') {
         return Response.json({ error: 'POST only' }, { status: 405 });
@@ -44,13 +60,12 @@ Deno.serve(async (req) => {
 
     try {
         const base44 = createClientFromRequest(req);
-        const user = await base44.auth.me();
+        const { order_id, refund: direct, aiCoreKey, actor } = await req.json();
+        const user = serverActor(aiCoreKey, actor) || await base44.auth.me().catch(() => null);
 
         if (!user) {
             return Response.json({ error: 'Unauthorized' }, { status: 401 });
         }
-
-        const { order_id } = await req.json();
 
         if (!order_id) {
             return Response.json({ error: 'order_id required' }, { status: 400 });
@@ -66,7 +81,7 @@ Deno.serve(async (req) => {
         if (!orders?.length) {
             return Response.json({ error: 'Order not found' }, { status: 404 });
         }
-        const order = orders[0];
+        let order = orders[0];
         // Large-refund flag and money text in the restaurant's own currency (region-limits below).
         const lim = regionLimits(await restaurantForRegion(base44, order.restaurant_id));
 
@@ -87,6 +102,35 @@ Deno.serve(async (req) => {
 
         // ── Status check ──────────────────────────────────────────────────────────
         const refundableStatuses = ['refund_requested', 'refund_under_platform_review'];
+
+        // A refund the restaurant starts itself. The order is put into
+        // 'refund_requested' first: Stripe's own refund event can arrive before this
+        // function finishes, and on a delivered order it would record the refund as
+        // paid by MealDrop.
+        const isDirect = !!direct && typeof direct === 'object';
+        const before = order;
+        if (isDirect) {
+            if (![...refundableStatuses, 'delivered', 'collected'].includes(order.status)) {
+                return Response.json({ error: order.status === 'refunded' ? 'This order has already been refunded' : `An order that is "${order.status}" can't be refunded here` }, { status: 400 });
+            }
+            const amount = Math.round(Math.min(Number(direct.amount), Number(order.total)) * 100) / 100;
+            if (!(amount > 0)) return Response.json({ error: 'Refund amount is invalid (zero or negative)' }, { status: 400 });
+            const asked = {
+                status: 'refund_requested',
+                refund_request_type: amount >= Number(order.total) ? 'full' : 'partial',
+                refund_requested_amount: amount,
+            };
+            await base44.asServiceRole.entities.Order.update(order_id, asked);
+            order = { ...order, ...asked };
+        }
+        const undoDirect = async () => {
+            if (!isDirect) return;
+            await base44.asServiceRole.entities.Order.update(order_id, {
+                status: before.status,
+                refund_request_type: before.refund_request_type ?? null,
+                refund_requested_amount: before.refund_requested_amount ?? null,
+            }).catch((e) => console.error(`[REFUND] could not restore order ${order_id} after a failed refund: ${e?.message}`));
+        };
         if (!refundableStatuses.includes(order.status)) {
             return Response.json({
                 error: `Order status "${order.status}" is not eligible for refund approval`,
@@ -107,7 +151,7 @@ Deno.serve(async (req) => {
         }
 
         // Partial: verify item total matches
-        if (order.refund_request_type === 'partial' && order.refund_requested_items?.length > 0) {
+        if (!isDirect && order.refund_request_type === 'partial' && order.refund_requested_items?.length > 0) {
             const itemsTotal = order.refund_requested_items.reduce((sum, item) => {
                 return sum + ((item.price || 0) * (item.quantity || 1));
             }, 0);
@@ -143,8 +187,11 @@ Deno.serve(async (req) => {
         // ── Stripe refund (card orders only) ──────────────────────────────────────
         let stripeRefundId = null;
         // Apple Pay / Google Pay are Stripe card payments too — they need the Stripe refund.
-        const isStripePaid = ['card', 'apple_pay', 'google_pay'].includes(order.payment_method);
-        if (isStripePaid && order.payment_intent_id) {
+        // A card taken on the restaurant's own machine has no pi_ reference: it can only be
+        // refunded on that machine.
+        const byCard = STRIPE_METHODS.includes(order.payment_method);
+        const isStripePaid = byCard && String(order.payment_intent_id || '').startsWith('pi_');
+        if (isStripePaid) {
             const stripe = new Stripe(Deno.env.get('STRIPE_SECRET_KEY'));
             try {
                 const refund = await stripe.refunds.create(
@@ -194,6 +241,7 @@ Deno.serve(async (req) => {
                             alert_condition: 'critical_payment_issue',
                         });
                     } catch (_) {}
+                    await undoDirect();
                     return Response.json({
                         error: `Refund failed: ${stripeErr.message}. The refund has not been issued. Please retry or process manually via the Stripe dashboard.`,
                         stripe_error: stripeErr.code,
@@ -218,8 +266,8 @@ Deno.serve(async (req) => {
             } catch (ptErr) {
                 console.warn('[REFUND] PT update failed (non-fatal, refund already issued):', ptErr.message);
             }
-        } else if (isStripePaid && !order.payment_intent_id) {
-            console.warn(`[REFUND] Card order ${order_id} has no payment_intent_id — skipping Stripe refund. Manual action required.`);
+        } else if (byCard) {
+            console.warn(`[REFUND] Card order ${order_id} was not paid through Stripe — refund it on the card machine.`);
         }
         // Cash/non-card orders: no Stripe refund needed, proceed to Order update
 
@@ -229,6 +277,11 @@ Deno.serve(async (req) => {
             refund_amount: approvedAmount,
             refund_paid_by: 'restaurant',
             refund_approved_date: new Date().toISOString(),
+            ...(isDirect ? {
+                refund_reason: String(direct.reason || '').slice(0, 500),
+                refunded_items: Array.isArray(direct.items) ? direct.items : [],
+                refund_date: new Date().toISOString(),
+            } : {}),
         });
 
         // ── Audit log ─────────────────────────────────────────────────────────────
@@ -268,6 +321,8 @@ Deno.serve(async (req) => {
             success: true,
             approved_amount: approvedAmount,
             order_id,
+            refunded: !!stripeRefundId,
+            ...(byCard && !stripeRefundId ? { refund_on_card_machine: true } : {}),
         });
 
     } catch (error) {
