@@ -286,22 +286,6 @@ Deno.serve(async (req) => {
 
         // ── Audit log ─────────────────────────────────────────────────────────────
         const isLarge = approvedAmount >= lim.largeRefundFlag;
-        const auditDetails = {
-            order_id,
-            restaurant_id: order.restaurant_id,
-            restaurant_name: order.restaurant_name,
-            customer: order.created_by || order.guest_email,
-            previous_status: order.status,
-            new_status: 'refunded',
-            refund_type: order.refund_request_type,
-            requested_amount: requestedAmount,
-            approved_amount: approvedAmount,
-            refund_paid_by: 'restaurant',
-            customer_reason: order.refund_request_reason,
-            actor_role: isAdmin ? 'admin' : 'manager',
-            large_refund_flagged: isLarge,
-        };
-
         console.log(`[AUDIT] REFUND_APPROVED: actor=${user.email} order=${order_id} amount=£${approvedAmount.toFixed(2)} large=${isLarge}`);
 
         try {
