@@ -93,6 +93,8 @@ const DomainChecker = ({ children }) => {
 
         if (forcedRestaurantId) {
           console.log('[DomainChecker] Using forced custom-domain restaurant context:', forcedRestaurantId);
+          // Set before anything renders: the header and footer read the shop from here.
+          sessionStorage.setItem('customDomainRestaurantId', forcedRestaurantId);
           setDomainState({ id: forcedRestaurantId, done: true, error: null });
           return;
         }
