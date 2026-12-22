@@ -53,6 +53,24 @@ function serverActor(aiCoreKey, actor) {
     return diff === 0 ? { email: String(actor || 'system').slice(0, 120), role: 'admin' } : null;
 }
 
+/**
+ * One line in PosAuditLog (what the till's Exceptions report reads). A button pressed
+ * several times runs this several times for the same refund, so the oldest line stays and
+ * the copies remove themselves. Never throws: the money has already moved.
+ */
+async function recordOnce(base44, entry) {
+    const log = base44.asServiceRole.entities.PosAuditLog;
+    try {
+        const mine = await log.create({ outcome: 'allowed', ...entry });
+        const alike = ((await log.filter({ order_id: entry.order_id, action: entry.action })) || [])
+            .filter((x) => x.detail === entry.detail)
+            .sort((a, b) => String(a.created_date).localeCompare(String(b.created_date)) || String(a.id).localeCompare(String(b.id)));
+        if (alike.length > 1 && alike[0].id !== mine.id) await log.delete(mine.id);
+    } catch (e) {
+        console.warn('[AUDIT] Could not save the record:', e?.message);
+    }
+}
+
 Deno.serve(async (req) => {
     if (req.method !== 'POST') {
         return Response.json({ error: 'POST only' }, { status: 405 });
@@ -288,29 +306,24 @@ Deno.serve(async (req) => {
         const isLarge = approvedAmount >= lim.largeRefundFlag;
         console.log(`[AUDIT] REFUND_APPROVED: actor=${user.email} order=${order_id} amount=£${approvedAmount.toFixed(2)} large=${isLarge}`);
 
-        try {
-            // PosAuditLog is the record the exceptions report reads. (DashboardActivity
-            // is only a "dashboard last seen" list: it refused these rows, so no refund
-            // approval was ever on record.)
-            await base44.asServiceRole.entities.PosAuditLog.create({
-                restaurant_id: order.restaurant_id,
-                action: 'order.refund',
-                outcome: 'allowed',
-                staff_name: user.email,
-                order_id,
-                amount: approvedAmount,
-                reason: String((isDirect ? direct.reason : order.refund_request_reason) || '').slice(0, 500) || undefined,
-                detail: [
-                    `Order #${String(order_id).slice(-6)}`,
-                    approvedAmount >= Number(order.total) ? 'Full refund' : `Part refund of ${lim.prefix}${Number(order.total).toFixed(2)}`,
-                    isDirect ? null : 'Asked for by the customer',
-                    stripeRefundId ? `Sent to the customer's card (${stripeRefundId})` : byCard ? 'To be refunded on the card machine' : 'To be paid back by the restaurant',
-                    isLarge ? 'Large refund' : null,
-                ].filter(Boolean).join(' · '),
-            });
-        } catch (dbErr) {
-            console.warn('[AUDIT] Could not persist refund approval audit log:', dbErr.message);
-        }
+        // PosAuditLog is the record the exceptions report reads. (DashboardActivity
+        // is only a "dashboard last seen" list: it refused these rows, so no refund
+        // approval was ever on record.)
+        await recordOnce(base44, {
+            restaurant_id: order.restaurant_id,
+            action: 'order.refund',
+            staff_name: user.email,
+            order_id,
+            amount: approvedAmount,
+            reason: String((isDirect ? direct.reason : order.refund_request_reason) || '').slice(0, 500) || undefined,
+            detail: [
+                `Order #${String(order_id).slice(-6)}`,
+                approvedAmount >= Number(order.total) ? 'Full refund' : `Part refund of ${lim.prefix}${Number(order.total).toFixed(2)}`,
+                isDirect ? null : 'Asked for by the customer',
+                stripeRefundId ? `Sent to the customer's card (${stripeRefundId})` : byCard ? 'To be refunded on the card machine' : 'To be paid back by the restaurant',
+                isLarge ? 'Large refund' : null,
+            ].filter(Boolean).join(' · '),
+        });
 
         return Response.json({
             success: true,

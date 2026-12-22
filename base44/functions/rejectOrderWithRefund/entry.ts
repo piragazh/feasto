@@ -23,6 +23,24 @@ const STRIPE_METHODS = ['card', 'apple_pay', 'google_pay'];
 /** Paid through MealDrop's Stripe (a real PaymentIntent, not a card-machine ref). */
 const isStripePaid = (o) => STRIPE_METHODS.includes(o?.payment_method) && String(o?.payment_intent_id || '').startsWith('pi_');
 
+/**
+ * One line in PosAuditLog (what the till's Exceptions report reads). A button pressed
+ * several times runs this several times for the same refund, so the oldest line stays and
+ * the copies remove themselves. Never throws: the money has already moved.
+ */
+async function recordOnce(base44, entry) {
+    const log = base44.asServiceRole.entities.PosAuditLog;
+    try {
+        const mine = await log.create({ outcome: 'allowed', ...entry });
+        const alike = ((await log.filter({ order_id: entry.order_id, action: entry.action })) || [])
+            .filter((x) => x.detail === entry.detail)
+            .sort((a, b) => String(a.created_date).localeCompare(String(b.created_date)) || String(a.id).localeCompare(String(b.id)));
+        if (alike.length > 1 && alike[0].id !== mine.id) await log.delete(mine.id);
+    } catch (e) {
+        console.warn('[AUDIT] Could not save the record:', e?.message);
+    }
+}
+
 Deno.serve(async (req) => {
   try {
     const base44 = createClientFromRequest(req);
@@ -101,6 +119,18 @@ Deno.serve(async (req) => {
       }
     }
 
+    // Who rejected a card order and what happened to the money, for the Exceptions report.
+    // The WhatsApp button and other server callers have a name, not an account.
+    const record = (money) => recordOnce(base44, {
+      restaurant_id: order.restaurant_id,
+      action: 'order.reject',
+      staff_name: String(user.email || '').startsWith('system:') ? user.full_name : user.email,
+      order_id,
+      amount: Number(order.total) || 0,
+      reason: String(rejection_reason).slice(0, 500),
+      detail: `Order #${String(order_id).slice(-6)} · ${money}`,
+    });
+
     // Cancel, free the driver and notify the customer — skipped when resuming a refund,
     // because all of this already happened the first time.
     if (!resumeRefund) {
@@ -151,6 +181,7 @@ Deno.serve(async (req) => {
       // is not in MealDrop's Stripe: it can only be refunded on that machine.
       const onMachine = STRIPE_METHODS.includes(order.payment_method) && order.payment_status === 'paid_card';
       console.log(`[REJECT] No Stripe refund for ${order_id}: payment_method=${order.payment_method}${onMachine ? ' (card machine)' : ''}`);
+      if (onMachine) await record('To be refunded on the card machine');
       return Response.json({
         success: true,
         message: onMachine
@@ -173,6 +204,7 @@ Deno.serve(async (req) => {
       // Check if refund already happened or is in progress
       if (pt.status === 'refunded') {
         console.log(`[REJECT-IDEMPOTENT] PI ${paymentIntentId} already refunded (status=refunded)`);
+        await record(`Card already refunded (${pt.refund_id || 'earlier'})`);
         return Response.json({
           success: true,
           message: 'Order rejected. Refund was already issued previously.',
@@ -182,6 +214,7 @@ Deno.serve(async (req) => {
       }
       if (pt.status === 'needs_review') {
         console.log(`[REJECT-IDEMPOTENT] PI ${paymentIntentId} in needs_review — blocking retry`);
+        await record('CARD NOT REFUNDED: with MealDrop to check');
         return Response.json({
           success: false,
           message: 'Refund already failed and is under manual review. Contact support.',
@@ -323,6 +356,9 @@ Deno.serve(async (req) => {
         console.error(`[LOG] Failed to record refund failure: ${logErr.message}`);
       }
     }
+
+    await record(!refundId ? 'CARD REFUND FAILED: with MealDrop to check'
+      : refundId === 'already_refunded' ? 'Card already refunded in Stripe' : `Full refund sent to the customer's card (${refundId})`);
 
     // Return result
     if (refundId) {

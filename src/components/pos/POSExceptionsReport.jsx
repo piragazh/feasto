@@ -28,6 +28,7 @@ import { useMoney } from '@/lib/MoneyContext';
 
 const TYPES = {
     'order.void':         { label: 'Voids',            icon: Ban,         tone: 'red' },
+    'order.reject':       { label: 'Rejected orders',  icon: Ban,         tone: 'red' },
     'order.refund':       { label: 'Refunds',          icon: Undo2,       tone: 'red' },
     'order.refund_undone':{ label: 'Undone refunds',   icon: Undo2,       tone: 'amber' },
     'discount.apply':     { label: 'Manual discounts', icon: Percent,     tone: 'amber' },
@@ -140,7 +141,7 @@ export default function POSExceptionsReport({ restaurantId, posTheme = 'dark' })
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <h2 className={`${t.text} text-lg font-bold`}>Exceptions</h2>
-                    <p className={`${t.sub} text-xs`}>Voids, refunds, discounts, edits, overrides and failed logins</p>
+                    <p className={`${t.sub} text-xs`}>Voids, rejected orders, refunds, discounts, edits, overrides and failed logins</p>
                 </div>
                 <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Date range">
                     {Object.entries(RANGES).map(([key, r]) => (
