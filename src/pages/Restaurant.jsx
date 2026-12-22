@@ -30,6 +30,8 @@ import { MoneyProvider, moneyPrefix } from '@/lib/MoneyContext';
 import { usableOptionGroups } from '@/lib/option-groups';
 
 // Lazy load heavy components
+// Carries the map library, so it waits until someone opens it.
+const RestaurantInfoDialog = lazy(() => import('@/components/restaurant/RestaurantInfoDialog'));
 const ImageGallery = lazy(() => import('@/components/restaurant/ImageGallery'));
 const OpeningHours = lazy(() => import('@/components/restaurant/OpeningHours'));
 const SpecialOffers = lazy(() => import('@/components/restaurant/SpecialOffers'));
