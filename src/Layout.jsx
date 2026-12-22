@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { createPageUrl } from '@/utils';
@@ -17,7 +17,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Home, ShoppingBag, User, LogOut, Menu, Tag, MessageSquare, Bell, Heart, Wallet, Coins, Briefcase } from 'lucide-react';
 import NotificationBell from '@/components/notifications/NotificationBell';
-import ChatbotWidget from '@/components/chatbot/ChatbotWidget';
+import SiteFooter from '@/components/layout/SiteFooter';
+import ShopFooter from '@/components/layout/ShopFooter';
+import { useAuth } from '@/lib/AuthContext';
+import { whenIdle } from '@/lib/route-preload';
 import { Toaster } from 'sonner';
 import { addSkipLink } from '@/lib/a11y-utils';
 import { initializeLiveRegions } from '@/lib/aria-utils.jsx';
@@ -66,6 +69,10 @@ if (typeof document !== 'undefined' && !window.__gads_loaded) {
     });
 }
 
+// The chat bubble loads after the page, and a failed download must not take the page down.
+const ChatbotWidget = React.lazy(() => import('@/components/chatbot/ChatbotWidget').catch(() => ({ default: () => null })));
+const MEALDROP_ICON = 'https://res.cloudinary.com/dbbjc1cre/image/upload/f_png,q_auto,w_64/v1770322839/final_logo_icon_only_rgoqoy.png';
+
 class LayoutErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -101,7 +108,10 @@ class LayoutErrorBoundary extends React.Component {
 export default function Layout({ children, currentPageName }) {
     const location = useLocation();
     const navigate = useNavigate();
+    const { user: authUser } = useAuth();
     const [user, setUser] = useState(null);
+    const [chatReady, setChatReady] = useState(false);
+    useEffect(() => whenIdle(() => setChatReady(true)), []);
     const [cartCount, setCartCount] = useState(0);
     const [isRestaurantManager, setIsRestaurantManager] = useState(false);
     
@@ -153,7 +163,7 @@ export default function Layout({ children, currentPageName }) {
             // Reset favicon for non-custom domains
             let favicon = document.querySelector('link[rel="icon"]');
             if (favicon) {
-                favicon.href = '/favicon.ico';
+                favicon.href = MEALDROP_ICON;
             }
         }
 
@@ -293,13 +303,13 @@ export default function Layout({ children, currentPageName }) {
             canonical.rel = 'canonical';
             document.head.appendChild(canonical);
         }
-        canonical.href = window.location.href;
+        // The home page answers at /, /Home and /Home?cuisine=...; search engines should see one.
+        canonical.href = currentPageName === 'Home' ? `${window.location.origin}/` : window.location.href;
     }, [location, customDomainRestaurant]);
 
     useEffect(() => {
         addSkipLink();
         initializeLiveRegions();
-        loadUser();
         updateCartCount();
         
         const interval = setInterval(updateCartCount, 1000);
@@ -353,9 +363,13 @@ export default function Layout({ children, currentPageName }) {
         }
     }, [location]);
 
-    const loadUser = async () => {
+    // The sign-in check has already run in AuthProvider; no need to ask again on every page.
+    useEffect(() => {
+        if (authUser) loadUser(authUser);
+    }, [authUser]);
+
+    const loadUser = async (userData) => {
     try {
-        const userData = await base44.auth.me();
         setUser(userData);
 
         // Check if user is a restaurant manager
@@ -556,7 +570,7 @@ export default function Layout({ children, currentPageName }) {
                             ) : (
                                 <Link to={homeUrl} className="flex items-center gap-2">
                                     <img 
-                                        src="https://res.cloudinary.com/dbbjc1cre/image/upload/v1770322839/final_logo_icon_only_rgoqoy.png" 
+                                        src="https://res.cloudinary.com/dbbjc1cre/image/upload/f_auto,q_auto,w_96/v1770322839/final_logo_icon_only_rgoqoy.png" 
                                         alt="MealDrop Logo" 
                                         className="w-9 h-9 md:w-10 md:h-10 rounded-xl object-cover"
                                     />
@@ -738,60 +752,11 @@ export default function Layout({ children, currentPageName }) {
             </main>
 
                 {/* AI Chatbot Widget */}
-                {!['TableOrder', 'KioskPaid', 'AdminDashboard', 'AdminRestaurants', 'SuperAdmin', 'ManageRestaurantManagers', 'RestaurantDashboard', 'POSDashboard', 'MediaScreen', 'MediaScreenManagement', 'KioskDashboard', 'KitchenDisplay'].includes(currentPageName) && <ChatbotWidget />}
+                {!['TableOrder', 'KioskPaid', 'AdminDashboard', 'AdminRestaurants', 'SuperAdmin', 'ManageRestaurantManagers', 'RestaurantDashboard', 'POSDashboard', 'MediaScreen', 'MediaScreenManagement', 'KioskDashboard', 'KitchenDisplay'].includes(currentPageName) && chatReady && <Suspense fallback={null}><ChatbotWidget /></Suspense>}
 
                 {/* Footer */}
                 {!hideFooter && (
-                <footer className="bg-gray-900 text-gray-300 border-t border-gray-800 mt-auto">
-                    <div className="max-w-6xl mx-auto px-4 py-8">
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-                            <div>
-                                <h3 className="text-white font-bold text-lg mb-4">MealDrop</h3>
-                                <p className="text-sm text-gray-400">
-                                    Your favourite restaurants, delivered to your door.
-                                </p>
-                            </div>
-                            <div>
-                                <h4 className="text-white font-semibold mb-4">Legal</h4>
-                                <ul className="space-y-2 text-sm">
-                                    <li>
-                                        <Link to={createPageUrl('PrivacyPolicy')} className="hover:text-white transition-colors">
-                                            Privacy Policy
-                                        </Link>
-                                    </li>
-                                    <li>
-                                        <Link to={createPageUrl('TermsOfService')} className="hover:text-white transition-colors">
-                                            Terms of Service
-                                        </Link>
-                                    </li>
-                                    <li>
-                                        <Link to={createPageUrl('CookiesPolicy')} className="hover:text-white transition-colors">
-                                            Cookies Policy
-                                        </Link>
-                                    </li>
-                                </ul>
-                            </div>
-                            <div>
-                                <h4 className="text-white font-semibold mb-4">Support</h4>
-                                <ul className="space-y-2 text-sm">
-                                    <li>
-                                        <Link to={createPageUrl('Messages')} className="hover:text-white transition-colors">
-                                            Contact Us
-                                        </Link>
-                                    </li>
-                                    <li>
-                                        <a href="https://business.mealdrop.co.uk" target="_blank" rel="noopener" className="hover:text-white transition-colors">
-                                            For Businesses
-                                        </a>
-                                    </li>
-                                </ul>
-                            </div>
-                        </div>
-                        <div className="border-t border-gray-800 mt-8 pt-6 text-center text-sm text-gray-400">
-                            © {new Date().getFullYear()} MealDrop. All rights reserved.
-                        </div>
-                        </div>
-                        </footer>
+                    isRootRestaurantContext ? <ShopFooter restaurant={customDomainRestaurant} /> : <SiteFooter />
                         )}
 
                 {/* Mobile Bottom Navigation */}

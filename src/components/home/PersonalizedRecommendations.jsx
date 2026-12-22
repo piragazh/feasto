@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { base44 } from '@/api/base44Client';
 import { myReviews } from '@/lib/reviews';
 import { useQuery } from '@tanstack/react-query';
+import { useAuth } from '@/lib/AuthContext';
 import RestaurantCard from './RestaurantCard';
 import { Sparkles } from 'lucide-react';
 
@@ -60,19 +61,14 @@ function pickRecommendations(restaurants, orders, reviews) {
 }
 
 export default function PersonalizedRecommendations({ restaurants }) {
-    const { data: user = null } = useQuery({
-        queryKey: ['current-user'],
-        queryFn: async () => {
-            const authenticated = await base44.auth.isAuthenticated();
-            if (!authenticated) return null;
-            return base44.auth.me();
-        },
-    });
+    const { user } = useAuth();
 
+    // This customer's own orders only.
     const { data: orders = [] } = useQuery({
-        queryKey: ['user-orders'],
-        queryFn: () => base44.entities.Order.list('-created_date', 20),
-        enabled: !!user,
+        queryKey: ['home-recent-orders', user?.email],
+        queryFn: () => base44.entities.Order.filter({ customer_email: user.email }, '-created_date', 20, undefined, ['id', 'restaurant_id']),
+        enabled: !!user?.email,
+        staleTime: 5 * 60 * 1000,
     });
 
     const { data: reviews = [] } = useQuery({
@@ -85,7 +81,7 @@ export default function PersonalizedRecommendations({ restaurants }) {
     });
 
     const recommendations = useMemo(
-        () => (user ? pickRecommendations(restaurants, orders, reviews) : []),
+        () => (user && orders.length ? pickRecommendations(restaurants, orders, reviews) : []),
         [user, restaurants, orders, reviews]
     );
 

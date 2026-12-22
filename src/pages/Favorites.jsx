@@ -29,7 +29,6 @@ export default function Favorites() {
         queryKey: ['favorites', user?.email],
         queryFn: () => base44.entities.Favorite.filter({ user_email: user.email }),
         enabled: !!user,
-        refetchInterval: 5000,
     });
 
     const { data: allRestaurants = [], isLoading: restaurantsLoading } = useQuery({

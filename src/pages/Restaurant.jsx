@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense, lazy } from 'react';
-import RestaurantInfoDialog from '@/components/restaurant/RestaurantInfoDialog';
+import { preloadCheckoutPage, whenIdle } from '@/lib/route-preload';
 import { base44 } from '@/api/base44Client';
 import { useBrandAccent } from '@/lib/useBrandAccent';
 import { activeSeasonal } from '@/lib/seasonalEffects';
@@ -92,6 +92,8 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
     const [showCartConflictDialog, setShowCartConflictDialog] = useState(false);
     const [previousCartData, setPreviousCartData] = useState(null);
     const [appliedPromotions, setAppliedPromotions] = useState([]);
+    // Checkout is its own download: have it ready before they press the button.
+    useEffect(() => whenIdle(preloadCheckoutPage), []);
     const [showOutsideHoursConfirmation, setShowOutsideHoursConfirmation] = useState(false);
 
     // Load cart from localStorage with error handling
@@ -1685,11 +1687,15 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
                 />
 
                 <RestaurantSectionErrorBoundary sectionName="restaurant-info-dialog">
-                    <RestaurantInfoDialog
-                        open={showInfoDialog}
-                        onClose={() => setShowInfoDialog(false)}
-                        restaurant={restaurant}
-                    />
+                    {showInfoDialog && (
+                        <Suspense fallback={null}>
+                            <RestaurantInfoDialog
+                                open={showInfoDialog}
+                                onClose={() => setShowInfoDialog(false)}
+                                restaurant={restaurant}
+                            />
+                        </Suspense>
+                    )}
                 </RestaurantSectionErrorBoundary>
 
                 {/* Time Warning Dialog */}

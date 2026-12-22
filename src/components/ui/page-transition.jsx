@@ -25,8 +25,12 @@ const pageVariants = {
     }),
 };
 
+// The first page appears in place; only moving between pages slides.
+let firstPageShown = false;
+
 export function PageTransition({ children }) {
     const location = useLocation();
+    useEffect(() => { firstPageShown = true; }, []);
 
     // Scroll to top on every route change
     React.useEffect(() => {
@@ -38,7 +42,7 @@ export function PageTransition({ children }) {
             key={location.pathname}
             custom={1}
             variants={pageVariants}
-            initial="initial"
+            initial={firstPageShown ? 'initial' : false}
             animate="animate"
             exit="exit"
         >

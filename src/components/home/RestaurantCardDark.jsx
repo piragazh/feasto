@@ -1,85 +1,39 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { Link } from 'react-router-dom';
 import { createPageUrl } from '@/utils';
-import { base44 } from '@/api/base44Client';
 import { Star, Clock, Bike, MapPin, Heart, Tag } from 'lucide-react';
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { motion } from 'framer-motion';
-import { toast } from 'sonner';
-import { useQuery } from '@tanstack/react-query';
-import { isWithinInterval } from 'date-fns';
+import RestaurantImage from './RestaurantImage';
+import { useActivePromotions } from '@/hooks/useActivePromotions';
+import { useFavouriteRestaurant } from '@/hooks/useFavouriteRestaurant';
+import { restaurantOpenNow } from '@/lib/restaurant-open';
+import { milesToDisplay, distanceUnit } from '@/lib/distance';
 import { formatMoney } from '@/lib/money';
 
-export default function RestaurantCardDark({ restaurant, distance, showFavoriteButton = true }) {
+export default function RestaurantCardDark({ restaurant, distance, showFavoriteButton = true, priority = false }) {
     const restaurantUrl = `${createPageUrl('Restaurant')}?id=${restaurant.id}`;
-    const [isFavorite, setIsFavorite] = useState(false);
-    const [isAuthenticated, setIsAuthenticated] = useState(false);
-    const [userEmail, setUserEmail] = useState(null);
-
-    const { data: promotions = [] } = useQuery({
-        queryKey: ['restaurant-promotions', restaurant.id],
-        queryFn: async () => {
-            const promos = await base44.entities.Promotion.filter({ restaurant_id: restaurant.id, is_active: true });
-            const now = new Date();
-            return promos.filter(p => {
-                return isWithinInterval(now, { start: new Date(p.start_date), end: new Date(p.end_date) }) &&
-                    (!p.usage_limit || p.usage_count < p.usage_limit);
-            });
-        },
-    });
-
-    useEffect(() => {
-        (async () => {
-            try {
-                const authenticated = await base44.auth.isAuthenticated();
-                setIsAuthenticated(authenticated);
-                if (authenticated) {
-                    const user = await base44.auth.me();
-                    setUserEmail(user.email);
-                    const favorites = await base44.entities.Favorite.filter({ user_email: user.email, restaurant_id: restaurant.id });
-                    setIsFavorite(favorites.length > 0);
-                }
-            } catch (e) {}
-        })();
-    }, [restaurant.id]);
-
-    const toggleFavorite = async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!isAuthenticated) {
-            toast.error('Please sign in to favorite restaurants');
-            base44.auth.redirectToLogin();
-            return;
-        }
-        const prev = isFavorite;
-        setIsFavorite(!prev);
-        try {
-            if (prev) {
-                const favs = await base44.entities.Favorite.filter({ user_email: userEmail, restaurant_id: restaurant.id });
-                if (favs[0]) await base44.entities.Favorite.delete(favs[0].id);
-            } else {
-                await base44.entities.Favorite.create({ user_email: userEmail, restaurant_id: restaurant.id, restaurant_name: restaurant.name });
-            }
-        } catch {
-            setIsFavorite(prev);
-            toast.error('Failed to update favorites');
-        }
-    };
+    const promotions = useActivePromotions(restaurant.id);
+    const { canFavourite, isFavourite, toggle } = useFavouriteRestaurant(restaurant);
+    const { open, opensAt } = restaurantOpenNow(restaurant);
+    const closedText = opensAt ? `Opens ${opensAt}` : 'Currently closed';
+    // Some shops saved just a number ("30")
+    const deliveryTime = /^\d+$/.test(String(restaurant.delivery_time || '').trim()) ? `${restaurant.delivery_time} min` : restaurant.delivery_time || '25-35 min';
 
     const cuisines = (restaurant.cuisine_types?.length ? restaurant.cuisine_types : restaurant.cuisine_type ? [restaurant.cuisine_type] : []).slice(0, 2);
 
     return (
         <div className="relative">
-            {showFavoriteButton && isAuthenticated && (
+            {showFavoriteButton && canFavourite && (
                 <Button
                     variant="ghost"
                     size="icon"
-                    onClick={toggleFavorite}
-                    aria-label={isFavorite ? `Remove ${restaurant.name} from favourites` : `Add ${restaurant.name} to favourites`}
+                    onClick={toggle}
+                    aria-label={isFavourite ? `Remove ${restaurant.name} from favourites` : `Add ${restaurant.name} to favourites`}
                     className="absolute top-3 right-3 z-10 bg-black/40 hover:bg-black/60 rounded-full h-8 w-8 md:h-10 md:w-10"
                 >
-                    <Heart className={`h-4 w-4 md:h-5 md:w-5 ${isFavorite ? 'fill-red-400 text-red-400' : 'text-white'}`} />
+                    <Heart className={`h-4 w-4 md:h-5 md:w-5 ${isFavourite ? 'fill-red-400 text-red-400' : 'text-white'}`} />
                 </Button>
             )}
             <Link to={restaurantUrl}>
@@ -89,9 +43,9 @@ export default function RestaurantCardDark({ restaurant, distance, showFavoriteB
                     className="group relative rounded-3xl overflow-hidden shadow-lg hover:shadow-2xl transition-all duration-300 h-52 md:h-60"
                 >
                     {/* Background image */}
-                    <img
-                        src={restaurant.image_url || 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?w=600'}
-                        alt={restaurant.name}
+                    <RestaurantImage
+                            restaurant={restaurant}
+                            priority={priority}
                         className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                     />
 
@@ -99,9 +53,9 @@ export default function RestaurantCardDark({ restaurant, distance, showFavoriteB
                     <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
 
                     {/* Closed overlay */}
-                    {!restaurant.is_open && (
+                    {!open && (
                         <div className="absolute inset-0 bg-black/65 flex items-center justify-center">
-                            <span className="text-white font-semibold text-lg">Currently Closed</span>
+                            <span className="text-white font-semibold text-lg">{closedText}</span>
                         </div>
                     )}
 
@@ -113,7 +67,7 @@ export default function RestaurantCardDark({ restaurant, distance, showFavoriteB
                             </Badge>
                         ))}
                         {promotions.length > 0 && (
-                            <Badge className="bg-orange-500 text-white font-medium px-2 py-0.5 text-xs animate-pulse">
+                            <Badge className="bg-orange-500 text-white font-medium px-2 py-0.5 text-xs">
                                 <Tag className="h-3 w-3 mr-1 inline" />
                                 {promotions.length} Deal{promotions.length > 1 ? 's' : ''}
                             </Badge>
@@ -134,7 +88,7 @@ export default function RestaurantCardDark({ restaurant, distance, showFavoriteB
                         <div className="flex items-center gap-2 flex-wrap">
                             <div className="flex items-center gap-1.5 bg-white/20 backdrop-blur-sm rounded-full px-3 py-1">
                                 <Clock className="h-3.5 w-3.5 text-blue-300" />
-                                <span className="text-white text-xs font-medium">{restaurant.delivery_time || '25-35 min'}</span>
+                                <span className="text-white text-xs font-medium">{deliveryTime}</span>
                             </div>
                             <div className="flex items-center gap-1.5 bg-white/20 backdrop-blur-sm rounded-full px-3 py-1">
                                 <Bike className="h-3.5 w-3.5 text-green-300" />
@@ -143,7 +97,7 @@ export default function RestaurantCardDark({ restaurant, distance, showFavoriteB
                             {distance != null && (
                                 <div className="flex items-center gap-1.5 bg-white/20 backdrop-blur-sm rounded-full px-3 py-1">
                                     <MapPin className="h-3.5 w-3.5 text-orange-300" />
-                                    <span className="text-white text-xs font-medium">{distance.toFixed(1)} mi</span>
+                                    <span className="text-white text-xs font-medium">{milesToDisplay(distance, restaurant).toFixed(1)} {distanceUnit(restaurant)}</span>
                                 </div>
                             )}
                         </div>

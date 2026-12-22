@@ -19,8 +19,11 @@ const lazyWithRetry = (importFn) =>
 
 // Critical path — loaded eagerly (visible on first paint)
 import Home from './pages/Home';
-import Restaurant from './pages/Restaurant';
-import Checkout from './pages/Checkout';
+import { loadRestaurantPage, loadCheckoutPage } from './lib/route-preload';
+
+// Own downloads, fetched ahead of time (see lib/route-preload.js)
+const Restaurant = lazyWithRetry(loadRestaurantPage);
+const Checkout = lazyWithRetry(loadCheckoutPage);
 
 // Everything else — lazy loaded (split into separate chunks)
 const CookiesPolicy = lazyWithRetry(() => import('./pages/CookiesPolicy'));

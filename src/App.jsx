@@ -3,7 +3,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClientInstance } from '@/lib/query-client'
 import NavigationTracker from '@/lib/NavigationTracker'
 import { pagesConfig } from './pages.config'
-import { BrowserRouter as Router, Route, Routes, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Route, Routes, Navigate, useLocation } from 'react-router-dom';
 import React, { Suspense } from 'react';
 // NOTE: Toaster is rendered inside Layout.jsx for every page. Do NOT add another Toaster here.
 import PageNotFound from './lib/PageNotFound';
@@ -33,7 +33,7 @@ const POSDashboard = lazyWithRetry(() => import('./pages/POSDashboard'));
 const WaiterApp = lazyWithRetry(() => import('./pages/WaiterApp'));
 const TabletDashboard = lazyWithRetry(() => import('./pages/TabletDashboard'));
 import Unsubscribe from './pages/Unsubscribe';
-import Restaurant from './pages/Restaurant';
+import { preloadRestaurantPage } from '@/lib/route-preload';
 
 // Loading fallback for lazy-loaded routes
 const RouteLoadingFallback = () => (
@@ -43,6 +43,20 @@ const RouteLoadingFallback = () => (
 );
 
 const { Pages = {}, Layout } = pagesConfig || {};
+const Restaurant = Pages.Restaurant;
+
+// MealDrop's own addresses. Anything else that isn't the platform is a shop's own domain.
+const MEALDROP_HOSTS = ['mealdrop.co.uk', 'www.mealdrop.co.uk'];
+const isMealDropHost = (hostname) => MEALDROP_HOSTS.includes(hostname) || hostname === 'localhost' || hostname.includes('base44') || /^\d+\.\d+\.\d+\.\d+$/.test(hostname);
+
+// Going straight to a menu (a link, a QR code or a shop's own domain): start its download now.
+if (/^\/restaurant\/?$/i.test(window.location.pathname) || (window.location.pathname === '/' && !isMealDropHost(window.location.hostname))) {
+  preloadRestaurantPage();
+}
+
+// Pages that guests can use. They show straight away instead of waiting for the sign-in check.
+const isPublicPage = (pathname) => /^\/(home|restaurant)?\/?$/i.test(pathname);
+
 const StudioPage = Pages.MediaScreenManagement || (() => <Navigate to="/MediaScreenManagement" replace />);
 
 const LayoutWrapper = ({ children, currentPageName }) => Layout ?
@@ -56,7 +70,9 @@ const CustomDomainRestaurantRoute = ({ customDomainRestaurantId }) => {
 
   return (
     <LayoutWrapper currentPageName="Restaurant">
-      <Restaurant restaurantId={customDomainRestaurantId} />
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <Restaurant restaurantId={customDomainRestaurantId} />
+      </Suspense>
     </LayoutWrapper>
   );
 };
@@ -73,7 +89,7 @@ const DomainChecker = ({ children }) => {
         const cachedFor = sessionStorage.getItem('customDomainCheckedFor');
         const urlParams = new URLSearchParams(window.location.search);
         const forcedRestaurantId = window.location.pathname === '/' ? urlParams.get('id') : null;
-        const isPlatform = hostname === 'localhost' || hostname.includes('base44') || /^\d+\.\d+\.\d+\.\d+$/.test(hostname) || hostname.includes('127.0.0.1');
+        const isPlatform = isMealDropHost(hostname);
 
         if (forcedRestaurantId) {
           console.log('[DomainChecker] Using forced custom-domain restaurant context:', forcedRestaurantId);
@@ -179,9 +195,10 @@ const DomainChecker = ({ children }) => {
 
 const AuthenticatedApp = ({ customDomainRestaurantId }) => {
   const { isLoadingAuth, isLoadingPublicSettings, authError } = useAuth();
+  const { pathname } = useLocation();
 
   // Show loading spinner while checking app public settings or auth
-  if (isLoadingPublicSettings || isLoadingAuth) {
+  if ((isLoadingPublicSettings || isLoadingAuth) && !isPublicPage(pathname)) {
     return (
       <div className="fixed inset-0 flex items-center justify-center">
         <div className="w-8 h-8 border-4 border-slate-200 border-t-slate-800 rounded-full animate-spin"></div>
@@ -345,7 +362,9 @@ const AuthenticatedApp = ({ customDomainRestaurantId }) => {
             path="/Restaurant"
             element={
               <LayoutWrapper currentPageName="Restaurant">
-                <Restaurant />
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <Restaurant />
+                </Suspense>
               </LayoutWrapper>
             }
           />

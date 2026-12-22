@@ -1,37 +1,23 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { base44 } from '@/api/base44Client';
-import { useQuery } from '@tanstack/react-query';
 import { Search, X, TrendingUp, Utensils, MapPin } from 'lucide-react';
 import { Input } from "@/components/ui/input";
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { createPageUrl } from '@/utils';
+import { sizedImage } from '@/lib/image-size';
 import { formatMoney } from '@/lib/money';
-import { isListedForVisitor } from '@/lib/region';
+import { useListedRestaurants, cuisinesOf } from '@/hooks/useListedRestaurants';
+import { useMenuSearch } from '@/hooks/useMenuSearch';
 
-export default function EnhancedSearchBar({ onSearch, searchQuery, setSearchQuery }) {
+export default function EnhancedSearchBar({ onSearch, searchQuery, setSearchQuery, onSubmit }) {
     const [showSuggestions, setShowSuggestions] = useState(false);
     const [debouncedQuery, setDebouncedQuery] = useState('');
     const searchRef = useRef(null);
     const navigate = useNavigate();
 
-    // Fetch restaurants and menu items for suggestions
-    const { data: allRestaurants = [] } = useQuery({
-        queryKey: ['restaurants'],
-        queryFn: () => base44.entities.Restaurant.list(),
-        staleTime: 300000,
-    });
-    // Only shops in the visitor's country are suggested; their dishes too.
-    const restaurants = React.useMemo(() => (allRestaurants || []).filter((r) => isListedForVisitor(r)), [allRestaurants]);
-    const hiddenRestaurantIds = React.useMemo(
-        () => new Set((allRestaurants || []).filter((r) => !isListedForVisitor(r)).map((r) => r.id)),
-        [allRestaurants]);
-
-    const { data: menuItems = [] } = useQuery({
-        queryKey: ['allMenuItems'],
-        queryFn: () => base44.entities.MenuItem.list(),
-        staleTime: 300000,
-    });
+    // Shops in the visitor's country; dishes are only fetched once they start typing.
+    const { restaurants } = useListedRestaurants();
+    const menuItems = useMenuSearch(searchQuery);
 
     // Debounce search input
     useEffect(() => {
@@ -60,26 +46,27 @@ export default function EnhancedSearchBar({ onSearch, searchQuery, setSearchQuer
 
         // Restaurant suggestions
         const restaurantMatches = restaurants
-            .filter(r => r.name.toLowerCase().includes(query))
+            .filter(r => r.name?.toLowerCase().includes(query))
             .slice(0, 3)
             .map(r => ({ type: 'restaurant', data: r }));
 
         // Cuisine suggestions
-        const cuisineMatches = [...new Set(restaurants.map(r => r.cuisine_type))]
+        const cuisineMatches = [...new Set(restaurants.flatMap(cuisinesOf))]
             .filter(c => c && c.toLowerCase().includes(query))
             .slice(0, 3)
             .map(c => ({ type: 'cuisine', data: c }));
 
         // Menu item suggestions
+        const listed = new Map(restaurants.map(r => [r.id, r]));
         const itemMatches = menuItems
-            .filter(item => !hiddenRestaurantIds.has(item.restaurant_id))
+            .filter(item => listed.has(item.restaurant_id))
             .filter(item => 
-                item.name.toLowerCase().includes(query) || 
+                item.name?.toLowerCase().includes(query) || 
                 item.description?.toLowerCase().includes(query)
             )
             .slice(0, 4)
             .map(item => {
-                const restaurant = restaurants.find(r => r.id === item.restaurant_id);
+                const restaurant = listed.get(item.restaurant_id);
                 return { type: 'item', data: { ...item, restaurantName: restaurant?.name, restaurantCountry: restaurant?.country } };
             });
 
@@ -88,7 +75,7 @@ export default function EnhancedSearchBar({ onSearch, searchQuery, setSearchQuer
             cuisines: cuisineMatches,
             items: itemMatches
         };
-    }, [debouncedQuery, restaurants, menuItems, hiddenRestaurantIds]);
+    }, [debouncedQuery, restaurants, menuItems]);
 
     const handleSuggestionClick = (suggestion) => {
         if (suggestion.type === 'restaurant') {
@@ -119,10 +106,18 @@ export default function EnhancedSearchBar({ onSearch, searchQuery, setSearchQuer
                         if (onSearch) onSearch({ type: 'text', value: e.target.value });
                     }}
                     onFocus={() => setShowSuggestions(true)}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Escape') setShowSuggestions(false);
+                        if (e.key === 'Enter') { setShowSuggestions(false); e.currentTarget.blur(); onSubmit?.(); }
+                    }}
+                    aria-label="Search restaurants, cuisines or dishes"
+                    enterKeyHint="search"
                     className="pl-9 md:pl-10 pr-10 h-11 md:h-12 text-sm md:text-base rounded-xl"
                 />
                 {searchQuery && (
                     <button
+                        type="button"
+                        aria-label="Clear search"
                         onClick={() => {
                             setSearchQuery('');
                             if (onSearch) onSearch({ type: 'text', value: '' });
@@ -160,7 +155,7 @@ export default function EnhancedSearchBar({ onSearch, searchQuery, setSearchQuer
                                         </div>
                                         <div className="flex-1 min-w-0">
                                             <p className="font-medium text-gray-900 truncate">{suggestion.data.name}</p>
-                                            <p className="text-xs text-gray-500">{suggestion.data.cuisine_type}</p>
+                                            <p className="text-xs text-gray-500">{cuisinesOf(suggestion.data).slice(0, 2).join(', ')}</p>
                                         </div>
                                     </button>
                                 ))}
@@ -202,7 +197,7 @@ export default function EnhancedSearchBar({ onSearch, searchQuery, setSearchQuer
                                     >
                                         {suggestion.data.image_url ? (
                                             <img
-                                                src={suggestion.data.image_url}
+                                                src={sizedImage(suggestion.data.image_url, 96)}
                                                 alt={suggestion.data.name}
                                                 className="w-10 h-10 rounded-lg object-cover flex-shrink-0"
                                             />
