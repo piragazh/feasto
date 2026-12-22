@@ -275,6 +275,18 @@ async function handlePaymentIntentSucceeded(base44, paymentIntent) {
         return await handleKioskQrPaid(base44, piId);
     }
 
+    // Give the customer's browser time to save the order first. Stripe sends this
+    // event about a second BEFORE the checkout saves its order (seen live on
+    // 21 Dec 2026), and recovering straight away raced the checkout: two orders
+    // created at the same instant both pass every duplicate check, so the kitchen
+    // makes the food twice and the restaurant is paid twice. Recovery is for a
+    // browser that never comes back, so waiting a few seconds costs nothing.
+    const existingAfterWait = await waitForCheckoutOrder(base44, piId, metadata.idempotency_key);
+    if (existingAfterWait) {
+        console.log(`[WEBHOOK] Checkout saved order ${existingAfterWait.id} for intent=${piId} while we waited — nothing to recover`);
+        return { success: true, status: 'already_reconciled', order_id: existingAfterWait.id };
+    }
+
     // Order does not exist — attempt to create it from webhook payload
     // createIdempotentOrder handles any race that happened since the check above
     console.log(`[WEBHOOK] No existing order for intent=${piId}. Attempting webhook recovery...`);
@@ -294,10 +306,13 @@ async function handlePaymentIntentSucceeded(base44, paymentIntent) {
         return { success: false, error: e.message, recoverable: true };
     }
 
-    // ── TERMINAL OUTCOME A: Order created ────────────────────────────
+    // ── TERMINAL OUTCOME A: Order created (or found already there) ─────
     if (result?.success) {
-        console.log(`[WEBHOOK] ✅ Order created from webhook recovery: ${result.order_id}`);
-        return { success: true, status: 'created_from_webhook', order_id: result.order_id };
+        // createIdempotentOrder also answers success when it finds the checkout's
+        // order by idempotency key; say which, so the log isn't misleading.
+        const status = result.status === 'already_exists' ? 'already_reconciled' : 'created_from_webhook';
+        console.log(`[WEBHOOK] ✅ ${status === 'already_reconciled' ? 'Order already saved by checkout' : 'Order created from webhook recovery'}: ${result.order_id}`);
+        return { success: true, status, order_id: result.order_id };
     }
 
     // ── CLASSIFY THE FAILURE ─────────────────────────────────────────
@@ -321,6 +336,28 @@ async function handlePaymentIntentSucceeded(base44, paymentIntent) {
     // (DB errors, timeouts, infra issues — Stripe will redeliver the event)
     console.warn(`[WEBHOOK] Recoverable failure for intent=${piId} — Stripe will retry. error=${result?.error}`);
     return { success: false, error: result?.error || 'Order creation failed', recoverable: true };
+}
+
+// Wait for the checkout's own order (by payment id, then by its idempotency key).
+// 4 looks over ~12 s: well inside Stripe's webhook timeout. Exported for the check.
+const CHECKOUT_WAIT_TRIES = 4;
+const CHECKOUT_WAIT_MS = 3000;
+async function waitForCheckoutOrder(base44, piId, idempotencyKey, sleep = (ms) => new Promise((r) => setTimeout(r, ms))) {
+    const db = base44.asServiceRole.entities;
+    for (let i = 0; i < CHECKOUT_WAIT_TRIES; i++) {
+        await sleep(CHECKOUT_WAIT_MS);
+        try {
+            const byPi = (await db.Order.filter({ payment_intent_id: piId }))?.[0];
+            if (byPi) return byPi;
+            if (idempotencyKey) {
+                const byKey = (await db.Order.filter({ idempotency_key: idempotencyKey }))?.[0];
+                if (byKey) return byKey;
+            }
+        } catch (e) {
+            console.warn(`[WEBHOOK] wait-for-checkout lookup failed (try ${i + 1}): ${e.message}`);
+        }
+    }
+    return null;
 }
 
 // ─────────────────────────────────────────────────────────────────────
