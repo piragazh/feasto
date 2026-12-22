@@ -56,7 +56,8 @@ function world({ user = { email: 'admin@md', role: 'admin' } } = {}) {
     const paid = (id, pence, extra = {}) => stripe.intents.set(id, { id, status: 'succeeded', amount: pence, amount_received: pence, currency: 'gbp', metadata: {}, latest_charge: { refunded: false }, ...extra });
     const env = { STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_WEBHOOK_SECRET: 'whsec_x', AI_CORE_API_KEY: 'k', SCHEDULED_DIGEST_SECRET: 'sched' };
     const handlers = {};
-    const client = () => ({ auth: { me: async () => user }, asServiceRole: { entities, functions: { invoke: async () => ({ data: {} }) } } });
+    const invoked = [];
+    const client = () => ({ auth: { me: async () => user }, asServiceRole: { entities, functions: { invoke: async (fn, body) => { invoked.push({ fn, body }); return { data: fn === 'createIdempotentOrder' ? { success: true, order_id: 'recovered', status: 'created' } : {} }; } } } });
     mute();
     for (const name of ['verifyAndCreateOrder', 'createPaymentIntent', 'stripeWebhook', 'rejectOrderWithRefund', 'posVoidOrder', 'reconcileOrphanedPayments']) {
         new Function('Deno', 'createClientFromRequest', 'Stripe', load(name))({ serve: (f) => { handlers[name] = f; }, env: { get: (k) => env[k] } }, client, FakeStripe);
@@ -66,7 +67,7 @@ function world({ user = { email: 'admin@md', role: 'admin' } } = {}) {
         const r = await handlers[name](new Request('http://x', { method: 'POST', body: JSON.stringify(body), headers: { 'stripe-signature': 's', authorization: 'Bearer t', ...headers } }));
         const j = await r.json(); return { http: r.status, ...j };
     });
-    return { db, stripe, paid, call };
+    return { db, stripe, paid, call, invoked };
 }
 
 const bucket = (extra = {}) => ({ restaurant_id: 'r1', order_type: 'delivery', items: [{ menu_item_id: 'big', name: 'Bucket', price: 25, quantity: 1 }], subtotal: 25, delivery_fee: 0, discount: 0, total: 25, ...extra });
@@ -181,6 +182,20 @@ const bucket = (extra = {}) => ({ restaurant_id: 'r1', order_type: 'delivery', i
     ck('already refunded (e.g. refused order): recorded, not refunded twice', st('d6') === 'refunded' && !w.stripe.refunds.some((x) => x.payment_intent === 'pi_ref'));
     ck('customer still authenticating after an hour: waits', st('d7') === 'pending');
     ck('job reports it', r.results?.drafts_refunded === 1 && r.results?.drafts_linked === 1, r.results);
+}
+
+// ── 5. webhook waits for the checkout before recovering (live race, 21 Dec) ──
+{
+    const w = world();
+    const succeeded = (id) => ({ id: `evt_${id}`, type: 'payment_intent.succeeded', data: { object: { id, metadata: { idempotency_key: `key_${id}`, restaurant_id: 'r1' } } } });
+    // The checkout saves its order 1.5 s after Stripe's event arrives.
+    setTimeout(() => w.db.Order.push({ id: 'late', payment_intent_id: 'pi_race', idempotency_key: 'key_pi_race', status: 'pending' }), 1500);
+    let r = await w.call('stripeWebhook', succeeded('pi_race'));
+    ck('REGRESSION GUARD: checkout order saved during the wait - no second order', r.status === 'already_reconciled' && !w.invoked.some((x) => x.fn === 'createIdempotentOrder'), r.status);
+    const t0 = Date.now();
+    r = await w.call('stripeWebhook', succeeded('pi_lost'));
+    ck('browser never comes back: recovery still creates the order', r.status === 'created_from_webhook' && w.invoked.some((x) => x.fn === 'createIdempotentOrder'), r.status);
+    ck('...after waiting about 12 seconds (inside Stripe\'s timeout)', Date.now() - t0 >= 11500 && Date.now() - t0 < 20000, `${Math.round((Date.now() - t0) / 1000)} s`);
 }
 
 const good = checks.filter(Boolean).length;
