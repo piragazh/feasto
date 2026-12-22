@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Search, X, TrendingUp, Utensils, MapPin } from 'lucide-react';
+import { Search, X, TrendingUp, Utensils } from 'lucide-react';
 import { Input } from "@/components/ui/input";
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
