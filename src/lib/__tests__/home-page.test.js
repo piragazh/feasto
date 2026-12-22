@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { restaurantOpenNow } from '../restaurant-open.js';
 import { sizedImage } from '../image-size.js';
+import { isListedForVisitor } from '../region.js';
 import { homeList } from '../home-list.js';
 
 const day = (open, close, closed = false) => ({ open, close, closed });
@@ -40,6 +41,14 @@ describe('sizedImage', () => {
         expect(sizedImage('https://base44.app/api/apps/a1/files/mp/public/a1/p.png', 480)).toBe('https://media.base44.com/images/public/a1/p.png/v1/fit/w_480,h_480,q_80,enc_auto/p.png');
         expect(sizedImage('https://example.com/a.jpg', 480)).toBe('https://example.com/a.jpg');
         expect(sizedImage(undefined, 480)).toBe(undefined);
+    });
+});
+
+describe('isListedForVisitor', () => {
+    it('leaves out shops an admin has hidden', () => {
+        expect(isListedForVisitor({ hidden_from_list: true }, 'GB')).toBe(false);
+        expect(isListedForVisitor({ hidden_from_list: false }, 'GB')).toBe(true);
+        expect(isListedForVisitor({}, 'GB')).toBe(true);
     });
 });
 

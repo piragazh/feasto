@@ -115,6 +115,15 @@ ck('manager edits their own coupon', (await call({ action: 'write', entity: 'Cou
 ck('other tables are not reachable through this function',
     (await call({ action: 'write', entity: 'RestaurantManager', op: 'create', data: { user_email: 'mgr@r1.test', restaurant_ids: ['r2'] } })).status === 400
     && tables.RestaurantManager.length === 2);
+{
+    const had = tables.Restaurant;
+    tables.Restaurant = [{ id: 'r1', commission_rate: 5, onboarding_token: 'secret' }, { id: 'r2', commission_rate: 9 }];
+    const mine = await call({ action: 'commission_terms', restaurant_id: 'r1' });
+    ck('commission terms: own restaurant only, and nothing else from the record',
+        JSON.stringify(mine.body.terms) === JSON.stringify({ commission_rate: 5, commission_type: 'percentage', fixed_commission_amount: null })
+        && (await call({ action: 'commission_terms', restaurant_id: 'r2' })).status === 403);
+    if (had) tables.Restaurant = had; else delete tables.Restaurant;
+}
 ck('pay rates: own restaurant only', (await call({ action: 'list_pay_rates', restaurant_id: 'r1' })).body.rates?.length === 1
     && (await call({ action: 'list_pay_rates', restaurant_id: 'r2' })).status === 403);
 

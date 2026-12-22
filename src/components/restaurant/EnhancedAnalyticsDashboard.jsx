@@ -153,7 +153,7 @@ export default function EnhancedAnalyticsDashboard({ restaurantId }) {
             deliveryOrders, collectionOrders,
             commissionRate: (commissionRate * 100).toFixed(0),
         };
-    }, [filteredOrders, restaurant]);
+    }, [filteredOrders, terms]);
 
     const dailyData = useMemo(() => {
         const days = eachDayOfInterval({ start: subDays(new Date(), Math.min(dateRange, 60)), end: new Date() });
@@ -171,7 +171,7 @@ export default function EnhancedAnalyticsDashboard({ restaurantId }) {
                 orders: dayOrders.length,
             };
         });
-    }, [filteredOrders, dateRange, restaurant]);
+    }, [filteredOrders, dateRange, terms]);
 
     const menuPerformance = useMemo(() => {
         const stats = {};
