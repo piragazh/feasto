@@ -173,8 +173,9 @@ Deno.serve(async (req) => {
         }
 
         // Only orders the restaurant still has to accept. Till (POS / offline sync) and
-        // Uber Eats / marketplace orders are already in the restaurant's hands.
-        if (['pos', 'third_party'].includes(order.order_source) || order.status !== 'pending') {
+        // Uber Eats / marketplace orders are already in the restaurant's hands; kiosk and table QR
+        // customers are in the shop (owner decision, 22 Dec 2026).
+        if (['pos', 'third_party', 'kiosk', 'qr'].includes(order.order_source) || order.status !== 'pending') {
             return Response.json({ success: false, skipped: true, message: `No alert for ${order.order_source || 'this'} order in status ${order.status}` });
         }
 
