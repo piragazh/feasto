@@ -197,6 +197,36 @@ async function paidOrderChange(base44, order, data, user) {
     return null;
 }
 
+/**
+ * Who marked an order refunded, or undid it. Orders paid by card online are recorded by
+ * approveRefund; this covers the rest (cash, card machine), where only the status changes.
+ */
+async function recordRefundChange(base44, before, data, user) {
+    const refunded = data.status === 'refunded' && before.status !== 'refunded';
+    const undone = before.status === 'refunded' && !!data.status && data.status !== 'refunded';
+    if (!refunded && !undone) return;
+    const amount = Number((refunded ? data.refund_amount : before.refund_amount) ?? before.total) || 0;
+    try {
+        await base44.asServiceRole.entities.PosAuditLog.create({
+            restaurant_id: before.restaurant_id,
+            action: refunded ? 'order.refund' : 'order.refund_undone',
+            outcome: 'allowed',
+            staff_name: user?.email,
+            order_id: before.id,
+            amount,
+            reason: String((refunded && data.refund_reason) || '').slice(0, 500) || undefined,
+            detail: [
+                `Order #${String(before.id).slice(-6)}`,
+                `Paid by ${String(before.payment_method || 'unknown').replace(/_/g, ' ')}`,
+                refunded ? 'To be paid back by the restaurant' : 'Refund undone',
+            ].join(' · '),
+        });
+    } catch (e) {
+        // The order is already saved: never report that as failed because of the record.
+        console.warn('[AUDIT] Could not save the refund record:', e?.message);
+    }
+}
+
 const deny = (msg = 'You do not manage this restaurant') => Response.json({ error: msg }, { status: 403 });
 
 const sameList = (a, b) => {
@@ -412,6 +442,7 @@ Deno.serve(async (req) => {
             if (handled) return handled;
         }
         const updated = await table.update(id, data);
+        if (entity === 'Order') await recordRefundChange(base44, existing, data, user);
         return Response.json({ record: out(updated) });
     } catch (error) {
         console.error('[restaurantData] error:', error?.message || error);

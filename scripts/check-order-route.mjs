@@ -24,6 +24,12 @@ const mute = () => { console.log = console.warn = console.error = () => {}; };
 mute();
 const checks = [];
 const ck = (l, ok, d = '') => { checks.push(!!ok); REAL[0](`  ${ok ? '✓' : '✗ WRONG'}  ${l.padEnd(78)} ${ok ? '' : JSON.stringify(d)}`); };
+// Required fields and choices are enforced as they are live: a record the platform would refuse is refused here.
+const SCHEMA = (name) => { try { return JSON.parse(fs.readFileSync(new URL(`../base44/entities/${name}.jsonc`, import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '')); } catch { return null; } };
+const RULES = Object.fromEntries(['PosAuditLog', 'DashboardActivity'].map((k) => [k, SCHEMA(k)]));
+const refuse = (name, d) => { const s = RULES[name]; if (!s) return;
+    for (const f of s.required || []) if (d[f] == null) throw new Error(`Error in field ${f}: Field required`);
+    for (const [f, v] of Object.entries(d)) { const p = s.properties[f]; if (v == null) continue; if (!p) throw new Error(`unknown field ${f}`); if (p.enum && !p.enum.includes(v)) throw new Error(`bad ${f}`); if (typeof v !== (p.type === 'number' ? 'number' : 'string')) throw new Error(`type ${f}`); } };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const MGR = { email: 'mgr@r1.test', role: 'user' }, ADMIN = { email: 'a@md', role: 'admin' };
 const KEY = 'internal-key';
@@ -40,7 +46,7 @@ function world({ lag = 0, fail = () => false } = {}) {
         filter: async (q, sort, limit, skip) => { await io('filter', name); let rows = (db[name] ||= []).filter((r) => match(r, q)).map((r) => structuredClone(r));
             if (sort === 'created_date') rows.sort((a, b) => String(a.created_date).localeCompare(String(b.created_date))); if (sort === '-created_date') rows.sort((a, b) => String(b.created_date).localeCompare(String(a.created_date)));
             return rows.slice(skip || 0, limit ? (skip || 0) + limit : undefined); },
-        create: async (d) => { await io('create', name); const r = { ...structuredClone(d), id: `${name}-${String(++n).padStart(5, '0')}`, created_date: new Date().toISOString().replace('Z', '') + String(++tick % 1000).padStart(3, '0') }; (db[name] ||= []).push(r); return structuredClone(r); },
+        create: async (d) => { await io('create', name); refuse(name, d); const r = { ...structuredClone(d), id: `${name}-${String(++n).padStart(5, '0')}`, created_date: new Date().toISOString().replace('Z', '') + String(++tick % 1000).padStart(3, '0') }; (db[name] ||= []).push(r); return structuredClone(r); },
         update: async (id, d) => { await io('update', name); const r = (db[name] || []).find((x) => x.id === id); if (!r) throw new Error('not found'); Object.assign(r, structuredClone(d)); return structuredClone(r); },
         delete: async (id) => { const i = (db[name] || []).findIndex((x) => x.id === id); if (i >= 0) db[name].splice(i, 1); },
     });
@@ -159,6 +165,17 @@ test(async () => { const w = world(); (w.db.Order ||= []).push({ id: 'pos1', res
     const a = await write(w, 'pos1', { status: 'delivered', payment_status: 'payment_confirmed' }); const b = await write(w, 'qr1', { status: 'delivered', payment_status: 'payment_confirmed' }); ck('till and table orders settle exactly as before', a.http === 200 && b.http === 200, { a, b }); });
 test(async () => { const w = world(); const { o } = await paidOrder(w); const r = await write(w, o.id, { status: 'refunded' }, { email: 'x@y', role: 'user' }); const d = await w.call('approveRefund', { order_id: o.id, refund: { amount: 25 }, aiCoreKey: 'wrong-key-xx', actor: 'x' }); ck("a stranger can't refund anything", r.http === 403 && d.http === 401 && !w.refunds.length, { r, d }); });
 test(async () => { const w = world(); const r = await w.call('verifyAndCreateOrder', { orderData: basket({ payment_method: 'card', account_email: 'boss@x', items: [{ menu_item_id: 'big', name: 'B', price: 1, quantity: 1 }], subtotal: 1, total: 1 }), check_only: true, recovery: true }); ck("a customer can't switch on the server-only modes", !r.success && !r.valid && r.code === 'PAYMENT_REFERENCE_MISSING', r); });
+
+// ── who refunded what ───────────────────────────────────────────────────────
+const refundsLogged = (w) => (w.db.PosAuditLog || []).filter((x) => x.action.startsWith('order.refund'));
+test(async () => { const w = world(); const { o } = await paidOrder(w); await write(w, o.id, { status: 'refunded', refund_amount: 5, refund_reason: 'cold' }); const [a, ...more] = refundsLogged(w);
+    ck('REGRESSION GUARD: a card refund is on record once: who, how much, why, Stripe reference', !more.length && a?.staff_name === MGR.email && a.amount === 5 && a.reason === 'cold' && a.order_id === o.id && a.restaurant_id === 'r1' && /Part refund of £25\.00/.test(a.detail) && /re_1/.test(a.detail), w.db.PosAuditLog); });
+test(async () => { const w = world(); const { o } = await paidOrder(w, 'refund_requested'); Object.assign(w.db.Order[0], { refund_request_type: 'full', refund_requested_amount: 25, refund_request_reason: 'missing item' }); const r = await w.call('approveRefund', { order_id: o.id }, MGR); const [a, ...more] = refundsLogged(w);
+    ck("approving a customer's request is on record too", r.success && !more.length && a?.staff_name === MGR.email && a.amount === 25 && a.reason === 'missing item' && /Asked for by the customer/.test(a.detail), { r, a }); });
+test(async () => { const w = world(); const r = await w.call('verifyAndCreateOrder', { orderData: basket({ payment_method: 'cash' }), idempotency_key: 'ps_cash_10_abcdef012345678' }); await write(w, r.order_id, { status: 'delivered' }); await write(w, r.order_id, { status: 'refunded', refund_amount: 25 }); await write(w, r.order_id, { status: 'delivered', refund_amount: null }); const l = refundsLogged(w);
+    ck('cash refund, then undone: both on record, no card touched', l.map((x) => x.action).join() === 'order.refund,order.refund_undone' && l.every((x) => x.amount === 25 && x.staff_name === MGR.email) && !w.refunds.length, l); });
+test(async () => { const w = world(); const { o } = await paidOrder(w); w.S.refundsFail = true; await write(w, o.id, { status: 'refunded', refund_amount: 25 }); ck('a refund Stripe refused is not recorded as made', !refundsLogged(w).length, w.db.PosAuditLog); });
+test(async () => { const w = world({ fail: (op, n) => op === 'create' && n === 'PosAuditLog' }); const { o, pi } = await paidOrder(w); const r = await write(w, o.id, { status: 'refunded', refund_amount: 25 }); ck('record table down: the refund still goes through', r.http === 200 && back(w, pi) === 2500 && w.db.Order[0].status === 'refunded', r); });
 
 // ── collisions ──────────────────────────────────────────────────────────────
 test(async () => { const w = world({ lag: 30 }); const b = basket(); const p = await start(w, b); w.charge(p.pi); const rs = await Promise.all(Array.from({ length: 6 }, () => send(w, b, p))); ck('REGRESSION GUARD: the same paid checkout sent 6 times at once: one order, all told its id', w.db.Order.length === 1 && rs.every((r) => r.success && r.order_id === w.db.Order[0].id), rs); });

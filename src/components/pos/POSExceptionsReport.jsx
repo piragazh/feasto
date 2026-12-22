@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
-import { AlertTriangle, ShieldAlert, Ban, Percent, Pencil, KeyRound, Loader2 } from 'lucide-react';
+import { AlertTriangle, ShieldAlert, Ban, Percent, Pencil, KeyRound, Loader2, Undo2 } from 'lucide-react';
 import { useMoney } from '@/lib/MoneyContext';
 
 /**
@@ -28,6 +28,8 @@ import { useMoney } from '@/lib/MoneyContext';
 
 const TYPES = {
     'order.void':         { label: 'Voids',            icon: Ban,         tone: 'red' },
+    'order.refund':       { label: 'Refunds',          icon: Undo2,       tone: 'red' },
+    'order.refund_undone':{ label: 'Undone refunds',   icon: Undo2,       tone: 'amber' },
     'discount.apply':     { label: 'Manual discounts', icon: Percent,     tone: 'amber' },
     'coupon.apply':       { label: 'Coupons',          icon: Percent,     tone: 'slate' },
     'order.edit':         { label: 'Order edits',      icon: Pencil,      tone: 'blue' },
@@ -112,7 +114,8 @@ export default function POSExceptionsReport({ restaurantId, posTheme = 'dark' })
         const map = new Map();
         for (const e of inRange) {
             if (e.outcome === 'denied') continue;
-            const key = e.staff_id || '__unattributed';
+            // Refunds carry the account's email but no till staff id.
+            const key = e.staff_id || e.staff_name || '__unattributed';
             const name = e.staff_name || 'Unattributed';
             const row = map.get(key) || { name, voids: 0, voidValue: 0, discountValue: 0, edits: 0 };
             if (e.action === 'order.void') { row.voids += 1; row.voidValue += Math.abs(Number(e.amount || 0)); }
@@ -137,7 +140,7 @@ export default function POSExceptionsReport({ restaurantId, posTheme = 'dark' })
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <h2 className={`${t.text} text-lg font-bold`}>Exceptions</h2>
-                    <p className={`${t.sub} text-xs`}>Voids, discounts, edits, overrides and failed logins</p>
+                    <p className={`${t.sub} text-xs`}>Voids, refunds, discounts, edits, overrides and failed logins</p>
                 </div>
                 <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Date range">
                     {Object.entries(RANGES).map(([key, r]) => (

@@ -305,13 +305,24 @@ Deno.serve(async (req) => {
         console.log(`[AUDIT] REFUND_APPROVED: actor=${user.email} order=${order_id} amount=£${approvedAmount.toFixed(2)} large=${isLarge}`);
 
         try {
-            await base44.asServiceRole.entities.DashboardActivity.create({
-                user_email: user.email,
-                action: 'REFUND_APPROVED',
-                resource_type: 'Order',
-                resource_id: order_id,
-                details: JSON.stringify(auditDetails),
-                severity: isLarge ? 'high' : 'info',
+            // PosAuditLog is the record the exceptions report reads. (DashboardActivity
+            // is only a "dashboard last seen" list: it refused these rows, so no refund
+            // approval was ever on record.)
+            await base44.asServiceRole.entities.PosAuditLog.create({
+                restaurant_id: order.restaurant_id,
+                action: 'order.refund',
+                outcome: 'allowed',
+                staff_name: user.email,
+                order_id,
+                amount: approvedAmount,
+                reason: String((isDirect ? direct.reason : order.refund_request_reason) || '').slice(0, 500) || undefined,
+                detail: [
+                    `Order #${String(order_id).slice(-6)}`,
+                    approvedAmount >= Number(order.total) ? 'Full refund' : `Part refund of ${lim.prefix}${Number(order.total).toFixed(2)}`,
+                    isDirect ? null : 'Asked for by the customer',
+                    stripeRefundId ? `Sent to the customer's card (${stripeRefundId})` : byCard ? 'To be refunded on the card machine' : 'To be paid back by the restaurant',
+                    isLarge ? 'Large refund' : null,
+                ].filter(Boolean).join(' · '),
             });
         } catch (dbErr) {
             console.warn('[AUDIT] Could not persist refund approval audit log:', dbErr.message);
