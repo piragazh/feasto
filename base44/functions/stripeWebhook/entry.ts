@@ -339,7 +339,7 @@ async function handlePaymentIntentSucceeded(base44, paymentIntent) {
 }
 
 // Wait for the checkout's own order (by payment id, then by its idempotency key).
-// 4 looks over ~12 s: well inside Stripe's webhook timeout. Exported for the check.
+// 4 looks over ~12 s: well inside Stripe's webhook timeout (check-payment-audit.mjs).
 const CHECKOUT_WAIT_TRIES = 4;
 const CHECKOUT_WAIT_MS = 3000;
 async function waitForCheckoutOrder(base44, piId, idempotencyKey, sleep = (ms) => new Promise((r) => setTimeout(r, ms))) {
