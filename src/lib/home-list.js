@@ -8,9 +8,11 @@ export function milesBetween(a, b) {
     return 3959 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
+const canOrderToday = ({ open, opensAt }) => open || opensAt !== null;
 const cuisines = (r) => (r.cuisine_types?.length ? r.cuisine_types : r.cuisine_type ? [r.cuisine_type] : []);
 
-/** The home page list: matching shops, open ones first, then by the chosen order. */
+/** The home page list: matching shops, then by the chosen order. Shops done for the
+ * day go last; one that opens later today keeps its place, since customers can order ahead. */
 export function homeList(restaurants, { search = '', cuisine = '', sortBy = 'rating', location = null, menuItems = [], now = new Date() } = {}) {
     const q = search.trim().toLowerCase();
     const withDish = new Set(q.length >= 2
@@ -27,8 +29,8 @@ export function homeList(restaurants, { search = '', cuisine = '', sortBy = 'rat
             && (!q || r.name?.toLowerCase().includes(q) || cuisines(r).some((c) => c.toLowerCase().includes(q)) || withDish.has(r.id)))
         .map((r) => ({
             ...r,
-            openNow: restaurantOpenNow(r, now).open,
+            today: canOrderToday(restaurantOpenNow(r, now)),
             distance: location && r.latitude && r.longitude ? milesBetween(location, { lat: r.latitude, lng: r.longitude }) : null,
         }))
-        .sort((a, b) => Number(b.openNow) - Number(a.openNow) || by(a, b));
+        .sort((a, b) => Number(b.today) - Number(a.today) || by(a, b));
 }

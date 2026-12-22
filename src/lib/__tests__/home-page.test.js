@@ -55,6 +55,12 @@ describe('homeList', () => {
         expect(ids({ sortBy: 'delivery_fee' })).toEqual(['c', 'b', 'a']);
         expect(ids({ sortBy: 'distance', location: { lat: 51.5, lng: 0 } })).toEqual(['b', 'c', 'a']);
     });
+    it('keeps a shop that opens later today in its place', () => {
+        const later = { id: 'd', name: 'Later', rating: 5, is_open: true, opening_hours: { tuesday: day('11:00', '22:00') } };
+        const order = (iso) => homeList([...shops, later], { now: at(iso) }).map((r) => r.id);
+        expect(order('2026-12-22T07:45:00Z')[0]).toBe('d');
+        expect(order('2026-12-22T22:30:00Z').slice(0, 2)).toEqual(['b', 'c']);
+    });
     it('finds by name, cuisine and dish', () => {
         expect(ids({ cuisine: 'Pizza' })).toEqual(['c', 'a']);
         expect(ids({ search: 'burg' })).toEqual(['b']);

@@ -497,8 +497,7 @@ export default function Layout({ children, currentPageName }) {
           * hidden so only their own internal panels scroll.
           */}
         <div
-            className={`w-full bg-gray-50 dark:bg-gray-900 ${isFullScreenPage ? 'h-screen overflow-hidden' : 'min-h-screen'}`}
-            style={showBottomNav ? { paddingBottom: 'max(5rem, env(safe-area-inset-bottom, 5rem))' } : undefined}
+            className={`w-full bg-gray-50 dark:bg-gray-900 ${isFullScreenPage ? 'h-screen overflow-hidden' : 'min-h-screen'} ${showBottomNav ? 'max-md:pb-[max(5rem,env(safe-area-inset-bottom,5rem))]' : ''}`}
         >
             {/* Google Tag Manager Noscript */}
             {window.__gtmId && window.__gtmId !== 'undefined' && (

@@ -4,7 +4,7 @@ import FooterLinks, { FooterLink } from './FooterLinks';
 /** Footer on a shop's own domain: the shop's details first, MealDrop only as a credit. */
 export default function ShopFooter({ restaurant }) {
     return (
-        <footer className="mt-12 bg-stone-900 text-stone-300">
+        <footer className="bg-stone-900 text-stone-300">
             <div className="max-w-6xl mx-auto px-4 pt-10 pb-8">
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-x-6 gap-y-8">
                     <div className="col-span-2">
