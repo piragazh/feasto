@@ -193,9 +193,30 @@ const bucket = (extra = {}) => ({ restaurant_id: 'r1', order_type: 'delivery', i
     let r = await w.call('stripeWebhook', succeeded('pi_race'));
     ck('REGRESSION GUARD: checkout order saved during the wait - no second order', r.status === 'already_reconciled' && !w.invoked.some((x) => x.fn === 'createIdempotentOrder'), r.status);
     const t0 = Date.now();
+    w.paid('pi_lost', 2500);
     r = await w.call('stripeWebhook', succeeded('pi_lost'));
     ck('browser never comes back: recovery still creates the order', r.status === 'created_from_webhook' && w.invoked.some((x) => x.fn === 'createIdempotentOrder'), r.status);
     ck('...after waiting about 12 seconds (inside Stripe\'s timeout)', Date.now() - t0 >= 11500 && Date.now() - t0 < 20000, `${Math.round((Date.now() - t0) / 1000)} s`);
+}
+
+// ── 6. a refunded payment never becomes an order (live, 22 Dec) ─────────────
+{
+    const w = world();
+    const succeeded = (id) => ({ id: `evt_${id}`, type: 'payment_intent.succeeded', data: { object: { id, metadata: { idempotency_key: `key_${id}`, restaurant_id: 'r1' } } } });
+    w.paid('pi_ref', 1703);
+    w.db.OrderDraft.push({ id: 'dr', payment_intent_id: 'pi_ref', restaurant_id: 'r1', amount: 17.03, status: 'pending', order_data: {} });
+    // As it happened: Stripe's event arrives, then the checkout refuses and refunds.
+    const hook = w.call('stripeWebhook', succeeded('pi_ref'));
+    let r = await w.call('verifyAndCreateOrder', { orderData: bucket({ payment_method: 'card' }), paymentIntentId: 'pi_ref' });
+    ck('wrong amount: refused and refunded', r.code === 'STRIPE_AMOUNT_MISMATCH' && r.refunded === true, r.code);
+    r = await hook;
+    ck('REGRESSION GUARD: refunded payment is NOT recovered as a paid order', r.status === 'refunded_not_recovered' && !w.invoked.some((x) => x.fn === 'createIdempotentOrder') && w.db.Order.length === 0, r.status);
+    ck('...and its saved basket is closed', w.db.OrderDraft[0].status === 'refunded', w.db.OrderDraft[0].status);
+    w.paid('pi_again', 2500, { latest_charge: { refunded: true } });
+    r = await w.call('verifyAndCreateOrder', { orderData: bucket({ payment_method: 'card' }), paymentIntentId: 'pi_again' });
+    ck('replaying a refunded payment creates no order, even at the right price', r.code === 'PAYMENT_ALREADY_REFUNDED' && w.db.Order.length === 0, r.code);
+    r = await w.call('stripeWebhook', succeeded('pi_unknown'));
+    ck('Stripe cannot be asked: event fails so Stripe retries, no order', r.http === 500 && !w.invoked.some((x) => x.fn === 'createIdempotentOrder'), r.http);
 }
 
 const good = checks.filter(Boolean).length;

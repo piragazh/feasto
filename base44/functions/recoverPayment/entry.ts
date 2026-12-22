@@ -130,7 +130,7 @@ Deno.serve(async (req) => {
     let paymentIntent;
     try {
         const stripe = new Stripe(Deno.env.get('STRIPE_SECRET_KEY'));
-        paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
+        paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ['latest_charge'] });
         console.log(`${LOG} [trace=${traceId}] Stripe PI status=${paymentIntent.status} amount=${paymentIntent.amount}p`);
     } catch (stripeErr) {
         console.error(`${LOG} [trace=${traceId}] Stripe retrieve failed:`, stripeErr.message);
@@ -140,6 +140,13 @@ Deno.serve(async (req) => {
     if (paymentIntent.status !== 'succeeded') {
         console.log(`${LOG} [trace=${traceId}] PI not succeeded status=${paymentIntent.status} — no recovery needed`);
         return Response.json({ status: 'payment_not_succeeded', pi_status: paymentIntent.status });
+    }
+
+    // Refunded payments keep the status 'succeeded'; there is nothing to recover.
+    const charge = paymentIntent.latest_charge;
+    if (charge && typeof charge === 'object' && (charge.refunded || Number(charge.amount_refunded) > 0)) {
+        console.log(`${LOG} [trace=${traceId}] payment already refunded — no order replayed`);
+        return Response.json({ status: 'already_refunded' });
     }
 
     // ── Step 5: PI succeeded but no order — validate orderData & check recovery limits ─

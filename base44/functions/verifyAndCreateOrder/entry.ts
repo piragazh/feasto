@@ -980,7 +980,7 @@ Deno.serve(async (req) => {
             const stripe = new Stripe(Deno.env.get('STRIPE_SECRET_KEY'));
             let paymentIntent;
             try {
-                paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
+                paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ['latest_charge'] });
             } catch (stripeErr) {
                 console.error(`${LOG} Stripe retrieve failed: ${stripeErr.message}`);
                 return Response.json({ error: 'Payment verification failed. Please contact support.', success: false, code: 'STRIPE_RETRIEVE_FAILED' }, { status: 502 });
@@ -990,6 +990,14 @@ Deno.serve(async (req) => {
             if (paymentIntent.status !== 'succeeded') {
                 console.error(`${LOG} PaymentIntent not succeeded: status=${paymentIntent.status} pi=${paymentIntentId}`);
                 return Response.json({ error: `Payment not completed (status: ${paymentIntent.status}). Please try again.`, success: false, code: 'PAYMENT_NOT_SUCCEEDED' }, { status: 402 });
+            }
+
+            // Stripe still says 'succeeded' after a refund, so a refused checkout
+            // replayed later (recoverPayment) could be saved as paid with no money.
+            const charge = paymentIntent.latest_charge;
+            if (charge && typeof charge === 'object' && (charge.refunded || Number(charge.amount_refunded) > 0)) {
+                console.warn(`${LOG} pi=${paymentIntentId} was already refunded — no order created`);
+                return Response.json({ error: 'This payment has already been refunded. Please place your order again.', success: false, code: 'PAYMENT_ALREADY_REFUNDED', refunded: true }, { status: 409 });
             }
 
             // Verify Stripe charged amount matches client-supplied total (no price tolerance since we trust the client)

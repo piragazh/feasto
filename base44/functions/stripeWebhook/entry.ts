@@ -287,6 +287,21 @@ async function handlePaymentIntentSucceeded(base44, paymentIntent) {
         return { success: true, status: 'already_reconciled', order_id: existingAfterWait.id };
     }
 
+    // Never bring back an order whose money has already gone back. The checkout
+    // refunds a payment it refuses (wrong amount, item gone), which leaves exactly
+    // this: a succeeded payment with no order. On 22 Dec 2026 that was recovered
+    // as a PAID order 13 s after its refund. If Stripe can't be asked, retry later.
+    try {
+        if (await paymentWasRefunded(piId)) {
+            console.log(`[WEBHOOK] intent=${piId} was already refunded — no order created`);
+            await markDraftRefunded(base44, piId);
+            return { success: true, status: 'refunded_not_recovered' };
+        }
+    } catch (e) {
+        console.error(`[WEBHOOK] Could not check refund state for intent=${piId}:`, e.message);
+        return { success: false, error: 'Could not check whether the payment was refunded', recoverable: true };
+    }
+
     // Order does not exist — attempt to create it from webhook payload
     // createIdempotentOrder handles any race that happened since the check above
     console.log(`[WEBHOOK] No existing order for intent=${piId}. Attempting webhook recovery...`);
@@ -336,6 +351,25 @@ async function handlePaymentIntentSucceeded(base44, paymentIntent) {
     // (DB errors, timeouts, infra issues — Stripe will redeliver the event)
     console.warn(`[WEBHOOK] Recoverable failure for intent=${piId} — Stripe will retry. error=${result?.error}`);
     return { success: false, error: result?.error || 'Order creation failed', recoverable: true };
+}
+
+// Any refund at all, asked of Stripe directly: its events can arrive in any order.
+async function paymentWasRefunded(piId) {
+    const pi = await stripe.paymentIntents.retrieve(piId, { expand: ['latest_charge'] });
+    const charge = pi?.latest_charge;
+    return !!(charge && typeof charge === 'object' && (charge.refunded || Number(charge.amount_refunded) > 0));
+}
+
+// Close the saved basket so no later job treats the payment as waiting for an order.
+async function markDraftRefunded(base44, piId) {
+    try {
+        const drafts = await base44.asServiceRole.entities.OrderDraft.filter({ payment_intent_id: piId });
+        for (const d of drafts || []) {
+            if (d.status === 'pending') await base44.asServiceRole.entities.OrderDraft.update(d.id, { status: 'refunded' });
+        }
+    } catch (e) {
+        console.warn(`[WEBHOOK] Could not mark draft refunded for intent=${piId}: ${e.message}`);
+    }
 }
 
 // Wait for the checkout's own order (by payment id, then by its idempotency key).
@@ -460,6 +494,8 @@ async function handleChargeRefunded(base44, charge) {
         console.warn('[WEBHOOK] Order lookup failed on refund:', e.message);
         return { success: false, error: 'order lookup failed', recoverable: true };
     }
+
+    if (!order) await markDraftRefunded(base44, piId);
 
     const effect = refundEffect(order);
     try {

@@ -4,6 +4,7 @@ import { Card } from "@/components/ui/card";
 import { Gift, Lock, Check } from 'lucide-react';
 import { isWithinInterval } from 'date-fns';
 import { useMoney } from '@/lib/MoneyContext';
+import { mergeAutoPromotions } from '@/lib/checkout-promotions';
 
 export default function AvailablePromotions({ restaurantId, subtotal, onPromotionApply, appliedPromotions = [] }) {
     const { money, prefix } = useMoney();
@@ -50,49 +51,9 @@ export default function AvailablePromotions({ restaurantId, subtotal, onPromotio
 
     // Auto-apply promotions when thresholds are met
     useEffect(() => {
-        const autoApply = () => {
-            const toApply = [];
-
-            for (const promo of availablePromotions) {
-                // Skip if already applied
-                if (appliedPromotions.find(p => p.id === promo.id)) continue;
-
-                // Check if minimum order is met
-                if (subtotal >= promo.minimum_order) {
-                    // Check usage limit
-                    if (promo.usage_limit && promo.usage_count >= promo.usage_limit) {
-                        continue;
-                    }
-
-                    // Calculate discount
-                    let discount = 0;
-                    if (promo.promotion_type === 'percentage_off') {
-                        discount = (subtotal * promo.discount_value) / 100;
-                    } else if (promo.promotion_type === 'fixed_amount_off') {
-                        discount = promo.discount_value;
-                    } else if (promo.promotion_type === 'free_delivery') {
-                        discount = 2.99; // Default delivery fee
-                    }
-
-                    toApply.push({ ...promo, discount });
-                }
-            }
-
-            const keptPromotions = appliedPromotions.filter((promo) =>
-                !availablePromotions.find((available) => available.id === promo.id) || subtotal >= (promo.minimum_order || 0)
-            );
-
-            const updated = [...keptPromotions];
-            for (const promo of toApply) {
-                if (!updated.find((p) => p.id === promo.id)) {
-                    updated.push(promo);
-                }
-            }
-
-            onPromotionApply(updated);
-        };
-
-        autoApply();
+        if (availablePromotions.length === 0) return;
+        // Returns the same list when nothing changed, so this can't loop
+        onPromotionApply(prev => mergeAutoPromotions(prev, availablePromotions, subtotal));
     }, [subtotal, availablePromotions, appliedPromotions, onPromotionApply]);
 
     if (loading || availablePromotions.length === 0) return null;

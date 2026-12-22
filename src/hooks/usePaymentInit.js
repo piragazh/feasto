@@ -94,6 +94,10 @@ export function usePaymentInit({
     // Attempt counter — used to trigger retries on idempotency conflict
     const [attemptCount, setAttemptCount] = useState(0);
 
+    // Goes up on every reset so a fresh payment is always made, even when the
+    // reset lands while the previous one is still being created.
+    const [resetCount, setResetCount] = useState(0);
+
     // Max retries for idempotency conflicts — prevents infinite PI creation loop
     const MAX_RETRIES = 3;
     const retryCountRef = useRef(0);
@@ -103,6 +107,9 @@ export function usePaymentInit({
 
     // Track previous total to detect coupon/discount changes
     const prevTotalRef = useRef(total);
+    // The total on screen now, for checking a payment that took a while to create
+    const totalRef = useRef(total);
+    totalRef.current = total;
 
     // Reset all payment state
     const resetPaymentState = useCallback(() => {
@@ -111,6 +118,7 @@ export function usePaymentInit({
         setShowStripeForm(false);
         setInitializingPayment(false);
         setAttemptCount(0);
+        setResetCount(n => n + 1);
         retryCountRef.current = 0;
         paymentInitInFlightRef.current = false;
     }, []);
@@ -129,7 +137,7 @@ export function usePaymentInit({
     // Prevents stale idempotency keys when coupon/promotion changes the total.
     // Without this, applying a coupon after PI creation causes STRIPE_IDEMPOTENCY_CONFLICT.
     useEffect(() => {
-        if (prevTotalRef.current !== total && clientSecret) {
+        if (prevTotalRef.current !== total && (clientSecret || paymentInitInFlightRef.current)) {
             console.log('[usePaymentInit] Total changed (coupon/promotion applied) — resetting payment state', {
                 oldTotal: prevTotalRef.current,
                 newTotal: total,
@@ -172,6 +180,12 @@ export function usePaymentInit({
         }
 
         const runInit = async () => {
+            // This run belongs to one key and one total. If either changes before
+            // Stripe answers, the payment is for the wrong amount: drop it and let
+            // the run started by the reset take over. Using it charged a customer
+            // £17.03 for a £20.90 order (22 Dec 2026).
+            const runKey = sessionKeyRef.current;
+            const isStale = () => sessionKeyRef.current !== runKey || totalRef.current !== total;
             paymentInitInFlightRef.current = true;
             setInitializingPayment(true);
 
@@ -179,6 +193,7 @@ export function usePaymentInit({
                 checkoutTrace.log('stripe_init_started', { total, orderType, attempt: attemptCount + 1 });
 
                 const stripeObj = await initializeStripe();
+                if (isStale()) return;
                 if (!stripeObj) {
                     checkoutTrace.error('stripe_init_failed', { reason: 'stripe_object_null' });
                     toast.error('Payment system unavailable. Please refresh and try again.');
@@ -195,7 +210,7 @@ export function usePaymentInit({
                         : `${formData.door_number ? formData.door_number + ', ' : ''}${formData.delivery_address}`)
                     : '';
 
-                const currentSessionKey = sessionKeyRef.current;
+                const currentSessionKey = runKey;
                 const payload = {
                     amount: total,
                     currency: 'gbp',
@@ -220,6 +235,10 @@ export function usePaymentInit({
                 console.log('[usePaymentInit] PI attempt with key:', currentSessionKey);
                 const response = await base44.functions.invoke('createPaymentIntent', payload);
 
+                if (isStale()) {
+                    console.log('[usePaymentInit] Total changed while the payment was being created — discarding it');
+                    return;
+                }
                 if (response?.data?.clientSecret) {
                     checkoutTrace.log('create_payment_intent_succeeded', { piId: response.data.paymentIntentId });
                     console.log('[usePaymentInit] ✅ Got clientSecret:', currentSessionKey);
@@ -234,6 +253,7 @@ export function usePaymentInit({
                 // lands HERE with its body on error.data, never in the branch
                 // above. It used to show only "Failed to initialize payment" and
                 // the conflict retry never ran.
+                if (isStale()) return;
                 checkoutTrace.error('create_payment_intent_exception', { error: error.message, code: error?.data?.code });
                 console.error('[usePaymentInit] Exception:', error.message);
                 if (error?.data?.code || error?.data?.error) {
@@ -242,8 +262,11 @@ export function usePaymentInit({
                     toast.error('Failed to initialize payment. Please refresh and try again.');
                 }
             } finally {
-                paymentInitInFlightRef.current = false;
-                setInitializingPayment(false);
+                // A newer run owns these flags once the key has changed
+                if (sessionKeyRef.current === runKey) {
+                    paymentInitInFlightRef.current = false;
+                    setInitializingPayment(false);
+                }
             }
 
             function handleInitFailure(code, message) {
@@ -263,6 +286,8 @@ export function usePaymentInit({
                             retryCountRef.current += 1;
                             console.log(`[usePaymentInit] Idempotency conflict — retrying with fresh key (attempt ${retryCountRef.current}/${MAX_RETRIES})`);
                             sessionKeyRef.current = generateSessionKey();
+                            paymentInitInFlightRef.current = false;
+                            setInitializingPayment(false);
                             setAttemptCount(prev => prev + 1); // Triggers effect re-run
                         }
                     } else {
@@ -273,7 +298,7 @@ export function usePaymentInit({
 
         runInit();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [preflightValid, attemptCount, clientSecret]);
+    }, [preflightValid, attemptCount, resetCount, clientSecret]);
 
     return {
         clientSecret,

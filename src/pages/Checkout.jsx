@@ -42,6 +42,7 @@ import { usePaymentInit } from '@/hooks/usePaymentInit';
 import { useCreateOrder } from '@/hooks/useCreateOrder';
 import { readAiCheckoutToken } from '@/lib/ai-checkout-token';
 import { pendingPayment } from '@/lib/pendingPayment';
+import { refreshPromotions } from '@/lib/checkout-promotions';
 import { handleRecoveryResult } from '@/lib/checkoutRecovery';
 import { useBrandAccent } from '@/lib/useBrandAccent';
 import { getRegion, hasCardPayments } from '@/lib/region';
@@ -647,6 +648,11 @@ export default function Checkout() {
             // MED-8 FIX: Fetch small_order_surcharge from restaurant config instead of hardcoding to 0
             // This allows restaurants to configure surcharges per their business logic
             const smallOrderSurcharge = restaurant?.small_order_surcharge ?? 0;
+
+    // Offers saved in the basket drawer are repriced for the basket being paid for
+    useEffect(() => {
+        setAppliedPromotions(prev => refreshPromotions(prev, subtotal));
+    }, [subtotal, appliedPromotions]);
 
     // Discount from applied coupons and promotions
     // MED-4 FIX: Use integer (pence) arithmetic to avoid floating point drift
