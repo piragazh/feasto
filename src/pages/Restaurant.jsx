@@ -1,3 +1,5 @@
+import { sizedImage } from '@/lib/image-size';
+import MenuPhoto from '@/components/order/MenuPhoto';
 import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense, lazy } from 'react';
 import { preloadCheckoutPage, whenIdle } from '@/lib/route-preload';
 import { base44 } from '@/api/base44Client';
@@ -1242,7 +1244,7 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
                         <div className="flex items-end gap-3 mb-3">
                             {restaurant.logo_url && (
                                 <img 
-                                    src={restaurant.logo_url} 
+                                    src={sizedImage(restaurant.logo_url, 320)} 
                                     alt={`${restaurant.name} logo`}
                                     className="w-14 h-14 md:w-20 md:h-20 rounded-2xl object-cover border-2 border-white/30 shadow-xl flex-shrink-0"
                                 />
@@ -1451,8 +1453,8 @@ export default function Restaurant({ restaurantId: propRestaurantId }) {
                                     className="w-full flex items-center gap-3 p-3 hover:bg-gray-50 transition-colors border-b last:border-b-0"
                                 >
                                     {item.image_url && (
-                                        <img 
-                                            src={item.image_url} 
+                                        <MenuPhoto 
+                                            url={item.image_url} width={320} 
                                             alt={item.name}
                                             className="w-12 h-12 rounded-lg object-cover"
                                         />

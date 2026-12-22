@@ -1,3 +1,4 @@
+import MenuPhoto from '@/components/order/MenuPhoto';
 import React from 'react';
 import { Badge } from "@/components/ui/badge";
 import { Plus, Flame, Leaf, Gift, Settings2 } from 'lucide-react';
@@ -87,8 +88,9 @@ export default function MenuItemCard({ item, promotion, onAddToCart }) {
             <div className="relative flex-shrink-0">
                 {item.image_url ? (
                     <div className="relative">
-                        <img
-                            src={item.image_url}
+                        <MenuPhoto
+                            url={item.image_url}
+                            width={480}
                             alt={item.name}
                             className="w-32 h-32 rounded-2xl object-cover group-hover:scale-105 transition-transform duration-300"
                         />

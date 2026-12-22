@@ -1,3 +1,4 @@
+import MenuPhoto from '@/components/order/MenuPhoto';
 import React from 'react';
 import { Badge } from "@/components/ui/badge";
 import { Plus, Flame, Leaf, Gift } from 'lucide-react';
@@ -22,8 +23,9 @@ export default function MenuItemCardGrid({ item, promotion, onAddToCart }) {
             {/* Image */}
             <div className="relative w-full aspect-square bg-gray-100">
                 {item.image_url ? (
-                    <img
-                        src={item.image_url}
+                    <MenuPhoto
+                        url={item.image_url}
+                        width={640}
                         alt={item.name}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />

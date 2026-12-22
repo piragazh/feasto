@@ -1,3 +1,4 @@
+import MenuPhoto from '@/components/order/MenuPhoto';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { createPageUrl } from '@/utils';
@@ -110,7 +111,7 @@ export default function CartDrawer({ open, onOpenChange, cart, updateQuantity, r
                                     return (
                                         <li key={`${line.menu_item_id}-${i}`} className="flex gap-3 p-3 rounded-[18px] bg-pos-surface border border-pos-line">
                                             {line.image_url
-                                                ? <img src={line.image_url} alt="" loading="lazy" className={`pos-tint-${color} pos-tile-tint w-16 h-16 rounded-xl object-cover flex-shrink-0`} />
+                                                ? <MenuPhoto url={line.image_url} width={320} alt="" loading="lazy" className={`pos-tint-${color} pos-tile-tint w-16 h-16 rounded-xl object-cover flex-shrink-0`} />
                                                 : <span aria-hidden="true" className={`pos-tint-${color} pos-tile-tint w-16 h-16 rounded-xl flex-shrink-0`} />}
                                             <div className="flex-1 min-w-0">
                                                 <div className="flex justify-between gap-2">
@@ -274,8 +275,8 @@ export default function CartDrawer({ open, onOpenChange, cart, updateQuantity, r
                                         className="flex gap-4 p-4 bg-gray-50 rounded-xl"
                                     >
                                         {item.image_url && (
-                                            <img
-                                                src={item.image_url}
+                                            <MenuPhoto
+                                                url={item.image_url} width={320}
                                                 alt={item.name}
                                                 className="w-16 h-16 rounded-lg object-cover"
                                                 loading="lazy"

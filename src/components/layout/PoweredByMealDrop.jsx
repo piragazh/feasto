@@ -6,10 +6,9 @@ export default function PoweredByMealDrop() {
     return (
         <div className="mt-8 pt-6 border-t border-stone-800">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-x-6 gap-y-2">
-                <a href="https://mealdrop.co.uk" className="inline-flex items-center gap-2.5 min-h-[44px] text-sm rounded-lg hover:text-white">
+                <a href="https://mealdrop.co.uk" className="inline-flex items-center gap-3 min-h-[44px] text-sm rounded-lg hover:text-white">
                     <span>Powered by</span>
-                    <img src={MEALDROP_LOGO} alt="" width="28" height="28" loading="lazy" className="w-7 h-7 rounded-lg" />
-                    <span className="text-base font-bold text-white">MealDrop</span>
+                    <img src={MEALDROP_LOGO} alt="MealDrop" width="741" height="160" loading="lazy" className="h-11 w-auto" />
                 </a>
                 <a
                     href={BUSINESS_URL}

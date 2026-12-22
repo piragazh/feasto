@@ -17,9 +17,8 @@ export default function SiteFooter() {
             <div className="max-w-6xl mx-auto px-4 pt-10 pb-8">
                 <div className="grid grid-cols-2 md:grid-cols-12 gap-x-6 gap-y-8">
                     <div className="col-span-2 md:col-span-4">
-                        <Link to={createPageUrl('Home')} className="inline-flex items-center gap-3 rounded-lg">
-                            <img src={MEALDROP_LOGO} alt="" width="40" height="40" loading="lazy" className="w-10 h-10 rounded-xl" />
-                            <span className="text-xl font-bold text-white">MealDrop</span>
+                        <Link to={createPageUrl('Home')} aria-label="MealDrop home" className="inline-flex rounded-lg">
+                            <img src={MEALDROP_LOGO} alt="MealDrop" width="741" height="160" loading="lazy" className="h-14 md:h-16 w-auto max-w-full" />
                         </Link>
                         <p className="mt-3 max-w-xs text-sm leading-relaxed">
                             Your favourite local restaurants, delivered to your door.

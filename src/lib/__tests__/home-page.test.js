@@ -39,6 +39,10 @@ describe('sizedImage', () => {
         expect(sizedImage('https://res.cloudinary.com/dbbjc1cre/image/upload/v1/a.webp', 480)).toContain('/f_auto,q_auto,c_limit,w_480/v1/a.webp');
         expect(sizedImage('https://x.cloudinary.com/image/upload/c_thumb,w_1537,h_480/f_auto/a', 768)).toContain('c_thumb,w_768,h_240/');
         expect(sizedImage('https://base44.app/api/apps/a1/files/mp/public/a1/p.png', 480)).toBe('https://media.base44.com/images/public/a1/p.png/v1/fit/w_480,h_480,q_80,enc_auto/p.png');
+        const old = 'https://qtr.supabase.co/storage/v1/object/public/base44-prod/public/a1/x_generated_image.png';
+        expect(sizedImage(old, 640)).toBe('https://media.base44.com/images/public/a1/x_generated_image.png/v1/fit/w_640,h_640,q_80/photo.jpg');
+        expect(sizedImage(sizedImage(old, 640), 320)).toBe(sizedImage(old, 640));
+        expect(sizedImage('https://base44.app/api/apps/a1/files/mp/public/a1/p.webp', 480)).toBe('https://media.base44.com/images/public/a1/p.webp');
         expect(sizedImage('https://example.com/a.jpg', 480)).toBe('https://example.com/a.jpg');
         expect(sizedImage(undefined, 480)).toBe(undefined);
     });

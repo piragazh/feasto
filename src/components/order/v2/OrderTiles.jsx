@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Plus, Gift, Leaf, Flame } from 'lucide-react';
 import { useMoney } from '@/lib/MoneyContext';
-import { menuThumb } from '@/lib/menuImages';
+import { sizedImage } from '@/lib/image-size';
+import MenuPhoto from '@/components/order/MenuPhoto';
 import { POS_FOCUS } from '@/lib/posDesign';
 import { usableOptionGroups } from '@/lib/option-groups';
 import POSCategoryIcon from '@/components/pos/POSCategoryIcon';
@@ -13,7 +14,6 @@ import POSCategoryIcon from '@/components/pos/POSCategoryIcon';
  */
 export function OrderTile({ item, color, icon, inBasket = 0, promotion, offLabel, onAdd }) {
     const { money } = useMoney();
-    const [broken, setBroken] = useState(false);
     const out = item.is_available === false;
     const blocked = out || offLabel != null;
     const hasOptions = usableOptionGroups(item.customization_options).length > 0;
@@ -26,9 +26,8 @@ export function OrderTile({ item, color, icon, inBasket = 0, promotion, offLabel
         <button type="button" onClick={() => !blocked && onAdd(item)} aria-disabled={blocked || undefined} aria-label={label}
             className={`pos-tint-${color} pos-tile-tint ${inBasket ? 'pos-tile-selected' : ''} ${POS_FOCUS} relative w-full h-full flex flex-col rounded-[20px] p-2 text-left text-pos-text transition-transform duration-100 ${blocked ? 'cursor-not-allowed' : 'active:scale-[0.98]'}`}>
             <span className={`relative block w-full aspect-[4/3] flex-shrink-0 rounded-[14px] overflow-hidden ${blocked ? 'opacity-50 grayscale' : ''}`}>
-                {item.image_url && !broken
-                    ? <img src={menuThumb(item.image_url)} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} className="w-full h-full object-cover" />
-                    : <span className="w-full h-full flex items-center justify-center"><POSCategoryIcon image={icon} className="w-16 h-16" /></span>}
+                <MenuPhoto url={item.image_url} width={640} className="w-full h-full object-cover"
+                    fallback={<span className="w-full h-full flex items-center justify-center"><POSCategoryIcon image={sizedImage(icon, 320)} className="w-16 h-16" /></span>} />
             </span>
             {tag && (
                 <span className={`absolute left-3 top-3 rounded-full px-2.5 py-1 text-xs font-extrabold ${blocked ? 'bg-pos-text text-pos-surface' : 'bg-pos-surface pos-tile-ink'} inline-flex items-center gap-1`}>
@@ -71,7 +70,7 @@ export function OrderCategoryChips({ categories, active, colorOf, iconOf, onPick
                     <button key={cat} type="button" data-category={cat} aria-current={on ? 'true' : undefined} onClick={() => onPick(cat)}
                         className={`pos-tint-${colorOf(cat)} ${POS_FOCUS} flex-shrink-0 h-12 pl-1.5 pr-4 rounded-full flex items-center gap-2 text-[15px] font-bold whitespace-nowrap capitalize transition-colors ${on ? 'bg-pos-text text-pos-surface' : 'pos-tile-tint text-pos-text'}`}>
                         <span className={`w-9 h-9 rounded-full flex items-center justify-center ${on ? 'pos-tile-tint' : 'bg-pos-surface'}`}>
-                            <POSCategoryIcon image={iconOf(cat)} className="w-6 h-6" />
+                            <POSCategoryIcon image={sizedImage(iconOf(cat), 320)} className="w-6 h-6" />
                         </span>
                         {cat}
                     </button>

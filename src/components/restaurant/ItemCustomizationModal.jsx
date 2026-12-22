@@ -1,3 +1,4 @@
+import MenuPhoto from '@/components/order/MenuPhoto';
 import AllergenNotice from '@/components/shared/AllergenNotice';
 import React, { useState, useEffect, useMemo } from 'react';
 import { withUsableOptions } from '@/lib/option-groups';
@@ -225,8 +226,9 @@ export default function ItemCustomizationModal({ item: itemProp, open, onClose, 
                 </DialogHeader>
 
                 {item.image_url && (
-                    <img
-                        src={item.image_url}
+                    <MenuPhoto
+                        url={item.image_url}
+                        width={800}
                         alt={item.name}
                         className="w-full h-48 object-cover rounded-lg"
                     />

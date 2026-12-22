@@ -1,3 +1,4 @@
+import MenuPhoto from '@/components/order/MenuPhoto';
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
@@ -135,8 +136,9 @@ function PopularItemCard({ item, onClick }) {
             {/* Image container */}
             <div className="relative w-44 h-36 rounded-xl overflow-hidden bg-gray-100 mb-2">
                 {item.image_url ? (
-                    <img
-                        src={item.image_url}
+                    <MenuPhoto
+                        url={item.image_url}
+                        width={480}
                         alt={item.name}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />

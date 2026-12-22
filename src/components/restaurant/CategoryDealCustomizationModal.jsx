@@ -1,3 +1,4 @@
+import MenuPhoto from '@/components/order/MenuPhoto';
 import React, { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -221,8 +222,9 @@ export default function CategoryDealCustomizationModal({ deal, menuItems, open, 
                                                         )}
                                                     </div>
                                                     {item.image_url && (
-                                                        <img
-                                                            src={item.image_url}
+                                                        <MenuPhoto
+                                                            url={item.image_url}
+                                                            width={320}
                                                             alt={item.name}
                                                             className="w-16 h-16 object-cover rounded-lg flex-shrink-0 shadow-sm"
                                                         />

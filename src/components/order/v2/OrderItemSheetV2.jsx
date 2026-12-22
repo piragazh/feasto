@@ -3,7 +3,7 @@ import { Check, Minus, Plus, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import AllergenNotice from '@/components/shared/AllergenNotice';
 import { useMoney } from '@/lib/MoneyContext';
-import { menuThumb } from '@/lib/menuImages';
+import MenuPhoto from '@/components/order/MenuPhoto';
 import { POS_FOCUS } from '@/lib/posDesign';
 import { choicesText, missingLabel, questionName } from '@/lib/orderDesign';
 
@@ -104,9 +104,7 @@ export default function OrderItemSheetV2({ open, onClose, item, color, vars, cus
                 className="order-v2 p-0 gap-0 max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden bg-pos-surface text-pos-text border-0 sm:rounded-[28px]
                     max-sm:top-auto max-sm:bottom-0 max-sm:translate-y-0 max-sm:rounded-t-[28px] max-sm:rounded-b-none max-sm:max-h-[94vh]">
                 <div className={`pos-tint-${color} pos-tile-tint flex-shrink-0 px-3.5 pt-3.5 pb-4 flex gap-3 items-start`}>
-                    {item.image_url && !broken && (
-                        <img src={menuThumb(item.image_url)} alt="" onError={() => setBroken(true)} className="w-[104px] h-[84px] rounded-2xl object-cover flex-shrink-0" />
-                    )}
+                    <MenuPhoto url={item.image_url} width={640} loading="eager" className="w-[104px] h-[84px] rounded-2xl object-cover flex-shrink-0" />
                     <div className="flex-1 min-w-0 pt-0.5">
                         <DialogTitle className="text-[22px] font-extrabold leading-tight">{item.name}</DialogTitle>
                         <DialogDescription className="mt-1 text-sm font-semibold pos-tile-ink">{summary || money(item.price)}</DialogDescription>

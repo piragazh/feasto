@@ -4,4 +4,5 @@ export const COMPANY_NUMBER = '16953387';
 export const COMPANY_LINE = `${COMPANY_NAME} is registered in England and Wales, company number ${COMPANY_NUMBER}.`;
 export const PRIVACY_EMAIL = 'privacy@mealdrop.co.uk';
 export const BUSINESS_URL = 'https://business.mealdrop.co.uk';
-export const MEALDROP_LOGO = 'https://res.cloudinary.com/dbbjc1cre/image/upload/f_auto,q_auto,w_96/v1770322839/final_logo_icon_only_rgoqoy.png';
+/** The full logo with white lettering, for dark backgrounds. Same file as the marketing site's footer. */
+export const MEALDROP_LOGO = '/brand/mealdrop-logo-light.webp';

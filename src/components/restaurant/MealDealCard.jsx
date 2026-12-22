@@ -1,3 +1,4 @@
+import MenuPhoto from '@/components/order/MenuPhoto';
 import React from 'react';
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -34,8 +35,9 @@ export default function MealDealCard({ deal, onAddToCart, onCustomize, hasCustom
             {/* Image or gradient header */}
             {deal.image_url ? (
                 <div className="relative h-32 overflow-hidden">
-                    <img
-                        src={deal.image_url}
+                    <MenuPhoto
+                        url={deal.image_url}
+                        width={640}
                         alt={deal.name}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
