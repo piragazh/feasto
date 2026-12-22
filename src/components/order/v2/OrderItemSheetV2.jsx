@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Check, Minus, Plus, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import AllergenNotice from '@/components/shared/AllergenNotice';
@@ -94,7 +94,6 @@ function Question({ group, count, children }) {
 export default function OrderItemSheetV2({ open, onClose, item, color, vars, customizations, itemQuantities, quantity, setQuantity,
     onSingle, onMealSingle, onStep, missing, total, onAdd }) {
     const { money } = useMoney();
-    const [broken, setBroken] = useState(false);
     const summary = choicesText(customizations, itemQuantities);
     const count = (v) => (Array.isArray(v) ? v.length : v ? 1 : 0);
 
