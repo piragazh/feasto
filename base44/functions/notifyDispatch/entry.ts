@@ -16,6 +16,8 @@
  * Rules
  *   - POS / offline-sync ('pos') and Uber Eats / marketplace ('third_party') orders: nothing.
  *     The restaurant already has them; marketplace customers belong to the marketplace.
+ *   - Kiosk ('kiosk') and table QR ('qr') orders: no restaurant alert (WhatsApp or SMS). The customer
+ *     is in the shop and staff see the order on the till / dashboard (owner decision, 22 Dec 2026).
  *   - Restaurant alert: only for an order waiting to be accepted (status 'pending'), when it is
  *     created pending or later moves into pending. WhatsApp if whatsapp_alerts_enabled, else SMS
  *     if sms_alerts_enabled.
@@ -30,6 +32,8 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 const LOG = '[notifyDispatch]';
 const KEY = () => Deno.env.get('AI_CORE_API_KEY');
 const SILENT_SOURCES = ['pos', 'third_party'];
+// In-shop orders: no alert to the restaurant's phone. Keep in step with sendWhatsAppOrder.
+const NO_RESTAURANT_ALERT_SOURCES = ['kiosk', 'qr'];
 
 const IN_APP = {
     confirmed: { title: 'Order Confirmed', message: 'Your order has been confirmed and is being prepared!', type: 'order_confirmed' },
@@ -62,6 +66,7 @@ async function call(base44, fn, payload) {
 
 // ── Restaurant: new order waiting to be accepted ───────────────────────────
 async function alertRestaurant(base44, order, restaurant) {
+    if (NO_RESTAURANT_ALERT_SOURCES.includes(order.order_source)) return { skipped: `${order.order_source} order` };
     if (!restaurant?.alert_phone) return { skipped: 'no alert phone' };
     if (restaurant.whatsapp_alerts_enabled) {
         return { whatsapp: await call(base44, 'sendWhatsAppOrder', { order_id: order.id }) };
