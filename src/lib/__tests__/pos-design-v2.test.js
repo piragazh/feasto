@@ -40,7 +40,7 @@ describe('navigation: no screen is lost', () => {
     const navIds = [...PRIMARY_NAV, ...MORE_NAV].map(n => n.id);
 
     it('REGRESSION GUARD: every POS screen is reachable in the new bar, exactly once', () => {
-        expect(tabIds.length).toBe(11);
+        expect(tabIds.length).toBe(12);
         expect([...navIds].sort()).toEqual([...tabIds].sort());
         expect(new Set(navIds).size).toBe(navIds.length);
     });

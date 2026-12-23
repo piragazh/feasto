@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { base44 } from '@/api/base44Client';
 import { Button } from "@/components/ui/button";
-import { LogOut, ShoppingCart, UtensilsCrossed, DollarSign, Monitor, Users, BarChart3, ChevronDown, WifiOff, RefreshCw, Clock, Sun, Moon, ClipboardList, ExternalLink, UserCog, TabletSmartphone, Sunset, Settings } from 'lucide-react';
+import { LogOut, ShoppingCart, UtensilsCrossed, DollarSign, Monitor, Users, BarChart3, ChevronDown, WifiOff, RefreshCw, Clock, Sun, Moon, ClipboardList, ExternalLink, UserCog, TabletSmartphone, Sunset, Settings, MessageSquare } from 'lucide-react';
 import { publishCustomerDisplay } from '@/components/pos/CustomerDisplay';
 import { createPageUrl } from '@/utils';
 import POSOrderEntry from '@/components/pos/POSOrderEntry.jsx';
@@ -38,6 +38,9 @@ import POSTimeClock from '@/components/pos/POSTimeClock.jsx';
 import POSLabourReport from '@/components/pos/POSLabourReport.jsx';
 import POSThemeSettings from '@/components/pos/POSThemeSettings.jsx';
 import POSNewOrderAlert from '@/components/pos/POSNewOrderAlert.jsx';
+import POSMessageAlert from '@/components/pos/POSMessageAlert.jsx';
+import POSMessages from '@/components/pos/POSMessages.jsx';
+import { useUnreadOrderMessages } from '@/hooks/useUnreadOrderMessages';
 import { playItemAdded, playItemRemoved } from '@/lib/posSound';
 import { warmPosBackend } from '@/lib/posWarmup';
 import { PosDesignProvider } from '@/lib/PosDesignContext';
@@ -336,6 +339,10 @@ export default function POSDashboard() {
     // staff set up there is nobody to restrict, so the owner keeps every tab.
     const rolePermissions = restaurant?.role_permissions;
     const tabAccess = React.useMemo(() => allowedTabs(activeStaffMember, rolePermissions), [activeStaffMember, rolePermissions]);
+    // Customer messages, for staff who deal with orders.
+    const mayMessage = tabAccess.has('messages');
+    const unreadMessages = useUnreadOrderMessages(restaurant?.id, mayMessage && !showStaffLogin);
+    const [openMessageOrder, setOpenMessageOrder] = useState(null);
     const can = (permission) => canUse(activeStaffMember, rolePermissions, permission);
     // Signing in as someone else (or starting a table order) can land on a
     // screen this person may not open: move them to their own starting screen.
@@ -361,6 +368,7 @@ export default function POSDashboard() {
     const ALL_TABS = [
         { id: 'order-entry', label: 'Orders', icon: ShoppingCart },
         { id: 'queue', label: 'Queue', icon: UtensilsCrossed },
+        { id: 'messages', label: 'Messages', icon: MessageSquare },
         { id: 'tables', label: 'Tables', icon: Monitor },
         { id: 'waitlist', label: 'Waitlist', icon: Users },
         { id: 'payment', label: 'Payment', icon: DollarSign },
@@ -459,6 +467,12 @@ export default function POSDashboard() {
                 onGoToQueue={() => setActiveTab('queue')}
                 onCountChange={setPendingOnlineCount}
             />
+            {mayMessage && (
+                <POSMessageAlert
+                    unread={activeTab === 'messages' ? unreadMessages.filter(m => m.order_id !== openMessageOrder) : unreadMessages}
+                    onOpen={(orderId) => { setOpenMessageOrder(orderId); setActiveTab('messages'); }}
+                />
+            )}
             {newDesign ? (
                 <POSHeaderV2
                     restaurant={restaurant}
@@ -474,6 +488,7 @@ export default function POSDashboard() {
                     pendingCount={pendingCount}
                     menuAge={menuCachedAt ? formatCachedAt(menuCachedAt) : null}
                     pendingOnlineCount={pendingOnlineCount}
+                    unreadMessages={mayMessage ? unreadMessages.length : 0}
                     cartCount={cart.reduce((n, i) => n + i.quantity, 0)}
                     cartTotal={cartTotal}
                     isDark={isDark}
@@ -658,6 +673,11 @@ export default function POSDashboard() {
                                         {pendingOnlineCount}
                                     </span>
                                 )}
+                                {tab.id === 'messages' && unreadMessages.length > 0 && (
+                                    <span className="ml-0.5 min-w-[20px] h-5 px-1.5 rounded-full bg-blue-700 text-white text-[11px] font-bold flex items-center justify-center">
+                                        {unreadMessages.length}
+                                    </span>
+                                )}
                             </button>
                         );
                     })}
@@ -691,6 +711,7 @@ export default function POSDashboard() {
                     </div>
                 )}
                 {activeTab === 'queue' && <POSOrderQueue restaurantId={restaurant.id} posTheme={posTheme} restaurant={restaurant} activeStaffMember={activeStaffMember} terminal={posNumber || 1} />}
+                {activeTab === 'messages' && <POSMessages restaurant={restaurant} isDark={isDark} openOrderId={openMessageOrder} onOpenOrder={setOpenMessageOrder} />}
                 {activeTab === 'tables' && <POSTablesView restaurantId={restaurant.id} posTheme={posTheme} restaurant={restaurant} onStartOrder={startTableOrder} />}
                 {activeTab === 'waitlist' && <POSWaitlist posTheme={posTheme} restaurantId={restaurant.id} restaurant={restaurant} onStartOrder={startTableOrder} />}
                 {activeTab === 'payment' && (

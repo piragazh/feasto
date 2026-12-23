@@ -40,6 +40,7 @@ export const PRIMARY_NAV = [
     { id: 'kitchen', label: 'Kitchen' },
 ];
 export const MORE_NAV = [
+    { id: 'messages', label: 'Messages' },
     { id: 'waitlist', label: 'Waitlist' },
     { id: 'payment', label: 'Payment' },
     { id: 'history', label: 'History' },

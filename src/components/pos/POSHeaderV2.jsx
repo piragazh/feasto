@@ -26,7 +26,7 @@ const NAV_ICON = { 'order-entry': ShoppingCart, queue: ReceiptText, tables: Layo
  */
 export default function POSHeaderV2({
     restaurant, posName, activeTab, onTab, orderTypes, orderType, onOrderType,
-    isOnline, isSyncing, pendingCount, menuAge, pendingOnlineCount = 0,
+    isOnline, isSyncing, pendingCount, menuAge, pendingOnlineCount = 0, unreadMessages = 0,
     cartCount = 0, cartTotal = 0, isDark, onToggleTheme, canSwitchTill, onSwitchTill,
     onCustomerDisplay, onKiosk, staff, onSwitchStaff, onSignOut, onClassicDesign,
     printerStatus, clock, allowedTabs = null,
@@ -120,11 +120,14 @@ export default function POSHeaderV2({
                 })}
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                        <button type="button" aria-label={nav.moreActive ? `More: ${nav.moreLabel}` : 'More'}
+                        <button type="button" aria-label={`${nav.moreActive ? `More: ${nav.moreLabel}` : 'More'}${unreadMessages > 0 ? `, ${unreadMessages} unread messages` : ''}`}
                             className={`relative h-12 min-w-[48px] px-2.5 lg:px-3 rounded-xl flex flex-col items-center justify-center gap-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 ${
                                 nav.moreActive ? 'bg-pos-ground text-pos-text' : 'text-pos-muted hover:text-pos-text hover:bg-pos-ground/60'}`}>
                             <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
                             <span className="hidden lg:block text-[11px] font-bold leading-none">{nav.moreLabel}</span>
+                            {unreadMessages > 0 && (
+                                <span className="absolute top-0.5 right-0.5 min-w-[20px] h-5 px-1 rounded-full bg-blue-700 text-white text-[11px] font-extrabold flex items-center justify-center">{unreadMessages}</span>
+                            )}
                             {nav.moreActive && <span className="absolute bottom-0 left-3 right-3 h-[3px] rounded-full bg-accent-600" aria-hidden="true" />}
                         </button>
                     </DropdownMenuTrigger>
@@ -132,7 +135,7 @@ export default function POSHeaderV2({
                         {moreNav.length > 0 && <DropdownMenuLabel>Screens</DropdownMenuLabel>}
                         {moreNav.map(n => (
                             <DropdownMenuItem key={n.id} onSelect={() => onTab(n.id)} className="h-11 text-base font-semibold">
-                                {n.label}{activeTab === n.id && <span className="ml-auto text-xs text-accent-600 font-bold">Open</span>}
+                                {n.label}{n.id === 'messages' && unreadMessages > 0 ? ` (${unreadMessages} new)` : ''}{activeTab === n.id && <span className="ml-auto text-xs text-accent-600 font-bold">Open</span>}
                             </DropdownMenuItem>
                         ))}
                         {moreNav.length > 0 && <DropdownMenuSeparator />}

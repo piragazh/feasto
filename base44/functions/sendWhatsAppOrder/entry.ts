@@ -112,6 +112,16 @@ async function sendMetaTemplate(cfg, to, name, params, quickReplyPayloads = []) 
 }
 // meta-alerts:end
 
+// The approved template has no address line, so a delivery's address goes on its
+// "Order type:" line: "delivery to 8 Boscombe Av, RM17 6AX, Thurrock". The country is
+// left off, as every address ends with it.
+function orderTypeLine(order) {
+    const type = String(order.order_type || 'delivery').replace(/_/g, ' ');
+    const address = String(order.delivery_address || '').replace(/\s+/g, ' ').trim()
+        .replace(/,\s*United Kingdom$/i, '').replace(/,\s*England(?=,|$)/i, '').trim();
+    return type === 'delivery' && address ? `delivery to ${address.slice(0, 250)}` : type;
+}
+
 function paymentLabelFor(method) {
     return method === 'cash' ? 'Cash'
         : method === 'card' ? 'Card'
@@ -246,7 +256,7 @@ Deno.serve(async (req) => {
                 orderLabel,
                 order.items.map(item => `${item.quantity}x ${item.name}`).join(', '),
                 regionMoney((order.total || 0), restaurant_data),
-                order.order_type || 'delivery',
+                orderTypeLine(order),
                 paymentLabelFor(order.payment_method),
             ], [`ACCEPT:${order.id}`, `REJECT:${order.id}`]);
             if (meta.ok || !meta.definite) {
@@ -317,7 +327,7 @@ Deno.serve(async (req) => {
                 "1": order.order_number || order.id.slice(-6),
                 "2": itemsList,
                 "3": (order.total || 0).toFixed(2),
-                "4": order.order_type || 'delivery',
+                "4": orderTypeLine(order),
                 "5": paymentLabel,
             });
         } else {

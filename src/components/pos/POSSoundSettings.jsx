@@ -11,6 +11,7 @@ import {
     playPreview,
     playSuccess,
     playError,
+    playMessage,
 } from '@/lib/posSound';
 
 /**
@@ -104,6 +105,9 @@ export default function POSSoundSettings() {
                         </Button>
                         <Button type="button" className="h-11" size="sm" variant="outline" onClick={() => playError()}>
                             <Play className="h-3.5 w-3.5 mr-1.5" />Error
+                        </Button>
+                        <Button type="button" className="h-11" size="sm" variant="outline" onClick={() => playMessage()}>
+                            <Play className="h-3.5 w-3.5 mr-1.5" />Customer message
                         </Button>
                     </div>
                 </div>

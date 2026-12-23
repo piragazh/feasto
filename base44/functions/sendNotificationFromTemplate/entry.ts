@@ -127,7 +127,8 @@ Deno.serve(async (req) => {
     }).catch(() => []);
 
     const variables = {
-      order_number: orderData.order_number || orderId,
+      // The short number the customer already has, never the whole internal id.
+      order_number: orderData.order_number || String(orderId).slice(-6),
       restaurant_name: restaurant.name,
       eta: orderData.estimated_delivery || 'Soon',
       delivery_address: orderData.delivery_address || '',
@@ -165,7 +166,6 @@ Deno.serve(async (req) => {
     };
 
     const orderLabel = orderData.order_number || `#${String(orderId).slice(-6)}`;
-    const orderNumber = orderData.order_number || orderId;
     const fallbackMsg = `${restaurant.name}: ${STATUS_MESSAGES[newStatus] || 'Your order has been updated.'} (Order ${orderLabel})`;
 
     // ── SMS ───────────────────────────────────────────────────────────────────
@@ -219,7 +219,7 @@ Deno.serve(async (req) => {
             restaurantId,
             restaurantName: restaurant.name,
             status: newStatus,
-            orderNumber,
+            orderNumber: orderLabel,
             rejectionReason: isCancellation ? (rejectionReason || 'No reason provided') : undefined,
             aiCoreKey: Deno.env.get('AI_CORE_API_KEY'),
           })

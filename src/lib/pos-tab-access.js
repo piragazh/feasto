@@ -19,6 +19,7 @@ import { PERMISSIONS as P, roleHasPermission } from './posPermissions';
 export const TAB_PERMISSIONS = {
     'order-entry': [P.ORDER_CREATE],
     queue:         [],
+    messages:      [P.ORDER_CREATE],
     tables:        [P.ORDER_CREATE],
     waitlist:      [P.ORDER_CREATE],
     payment:       [P.PAYMENT_TAKE],

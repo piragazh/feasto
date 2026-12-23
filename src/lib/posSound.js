@@ -151,6 +151,15 @@ export function playAlert() {
     });
 }
 
+/** A customer sent a message - a soft falling chime, unlike the order alert or an error. */
+export function playMessage() {
+    play(() => {
+        tone(1320, 160, 1, 0);
+        tone(1047, 160, 1, 170);
+        tone(1320, 260, 1, 340);
+    });
+}
+
 /** Used by the settings screen so staff can hear the level they're setting. */
 export function playPreview() {
     // Bypasses the enabled check: pressing Test should always make a sound,
