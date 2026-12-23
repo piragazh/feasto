@@ -11,7 +11,7 @@ const REPEAT_MS = 20000;
  * apart by ear. It rings until someone opens the message (on any till, tablet or
  * dashboard) or closes the banner; the Messages badge stays until it is read.
  */
-export default function POSMessageAlert({ unread, onOpen }) {
+export default function POSMessageAlert({ unread, onOpen, belowTabs = false }) {
     const [dismissed, setDismissed] = useState(() => new Set());
     const waiting = toAlert(unread, dismissed);
     const newest = waiting[0];
@@ -27,7 +27,7 @@ export default function POSMessageAlert({ unread, onOpen }) {
     const more = waiting.length - 1;
 
     return (
-        <div role="alert" className="fixed inset-x-0 top-20 z-[290] flex justify-center px-4 pointer-events-none">
+        <div role="alert" className={`fixed inset-x-0 ${belowTabs ? 'top-32' : 'top-20'} z-[290] flex justify-center px-4 pointer-events-none`}>
             <div className="pointer-events-auto w-full max-w-2xl rounded-2xl border-2 border-blue-400 bg-blue-700 text-white shadow-2xl flex items-center gap-3 px-4 py-3">
                 <MessageSquare className="h-6 w-6 shrink-0" aria-hidden="true" />
                 <div className="flex-1 min-w-0">

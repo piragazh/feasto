@@ -469,6 +469,7 @@ export default function POSDashboard() {
             />
             {mayMessage && (
                 <POSMessageAlert
+                    belowTabs={!newDesign}
                     unread={activeTab === 'messages' ? unreadMessages.filter(m => m.order_id !== openMessageOrder) : unreadMessages}
                     onOpen={(orderId) => { setOpenMessageOrder(orderId); setActiveTab('messages'); }}
                 />
@@ -654,16 +655,16 @@ export default function POSDashboard() {
 
             {/* ── Tab Bar ── */}
             <div className={`${t.header} border-b ${t.border} px-5`}>
-                <div className="flex gap-1">
+                <div className="flex gap-1 overflow-x-auto">
                     {TABS.map(tab => {
                         const Icon = tab.icon;
                         const active = activeTab === tab.id;
                         return (
                             <button key={tab.id} onClick={() => setActiveTab(tab.id)}
-                                className={`flex items-center gap-2 px-4 py-3 text-sm font-semibold border-b-2 transition-all ${
+                                className={`flex items-center gap-2 px-3 py-3 text-sm font-semibold whitespace-nowrap border-b-2 transition-all ${
                                     active ? t.tabActive : t.tabInactive
                                 }`}>
-                                <Icon className="h-4 w-4" />
+                                <Icon className="h-4 w-4 shrink-0 hidden min-[1360px]:block" />
                                 {tab.label}
                                 {/* Persistent count on Queue: the banner can be
                                     dismissed, but waiting orders must stay visible

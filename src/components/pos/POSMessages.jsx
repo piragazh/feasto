@@ -13,7 +13,7 @@ const QUICK_REPLIES = [
     'Thanks for your message. We are checking now.',
     'Your order is being prepared.',
     'Your order is on its way.',
-    'Sorry for the delay. It will be with you as soon as possible.',
+    'Sorry for the delay. It will be with you soon.',
 ];
 const MAX_LENGTH = 1000;
 const words = (s) => String(s || '').replace(/_/g, ' ');
@@ -27,7 +27,7 @@ export default function POSMessages({ restaurant, isDark, openOrderId, onOpenOrd
     const { money } = useMoney();
     const queryClient = useQueryClient();
     const [drafts, setDrafts] = useState({});   // per order, so switching never sends one customer another's reply
-    const endRef = useRef(null);
+    const threadRef = useRef(null);
     const markedRef = useRef(new Set());
     const listKey = ['pos-messages', restaurantId];
 
@@ -63,7 +63,8 @@ export default function POSMessages({ restaurant, isDark, openOrderId, onOpenOrd
             });
     }, [open]);
 
-    useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [openOrderId, open?.messages.length]);
+    // Newest message in view (scrolls only the conversation, never the till around it).
+    useEffect(() => { const el = threadRef.current; if (el) el.scrollTop = el.scrollHeight; }, [openOrderId, open?.messages.length]);
 
     const reply = useMutation({
         mutationFn: ({ orderId, text }) => base44.entities.Message.create({
@@ -90,7 +91,7 @@ export default function POSMessages({ restaurant, isDark, openOrderId, onOpenOrd
     return (
         <div data-pos-v2={isDark ? 'dark' : 'light'} className="h-full min-h-0 flex flex-col gap-4 text-pos-text">
             <PosScreenHeader icon={MessageSquare} title="Messages" subtitle="Customers asking about their orders" />
-            <div className="flex-1 min-h-0 grid grid-cols-[minmax(240px,340px)_1fr] gap-4">
+            <div className="flex-1 min-h-0 grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4">
                 <div className="min-h-0 overflow-y-auto rounded-2xl bg-pos-surface border border-pos-line" aria-label="Conversations">
                     {list.length === 0 && (
                         <PosEmpty icon={MessageSquare} title={isLoading ? 'Loading messages' : isError ? 'Messages could not be loaded' : 'No messages yet'}
@@ -114,7 +115,7 @@ export default function POSMessages({ restaurant, isDark, openOrderId, onOpenOrd
                     })}
                 </div>
 
-                <div className="min-h-0 flex flex-col rounded-2xl bg-pos-surface border border-pos-line">
+                <div className="min-h-0 min-w-0 flex flex-col rounded-2xl bg-pos-surface border border-pos-line">
                     {!open ? <PosEmpty icon={MessageSquare} title="Choose a conversation" className="flex-1" /> : (<>
                         <div className="px-4 py-3 border-b border-pos-line">
                             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -124,7 +125,7 @@ export default function POSMessages({ restaurant, isDark, openOrderId, onOpenOrd
                             </div>
                             {order && <p className="text-sm text-pos-muted">{words(order.order_type)} · {money(Number(order.total || 0))}{order.delivery_address ? ` · ${order.delivery_address}` : ''}</p>}
                         </div>
-                        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3" aria-live="polite">
+                        <div ref={threadRef} className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3" aria-live="polite">
                             {open.messages.map((m) => {
                                 if (isSystemNote(m)) return <p key={m.id} className="text-center text-xs text-pos-muted">{m.message} · {when(messageTime(m))}</p>;
                                 const theirs = m.sender_type === 'customer';
@@ -137,13 +138,12 @@ export default function POSMessages({ restaurant, isDark, openOrderId, onOpenOrd
                                     </div>
                                 );
                             })}
-                            <div ref={endRef} />
                         </div>
                         <div className="p-3 border-t border-pos-line space-y-3">
-                            <div className="flex gap-2 overflow-x-auto" aria-label="Quick replies">
+                            <div className="flex flex-wrap gap-2" aria-label="Quick replies">
                                 {QUICK_REPLIES.map((q) => (
                                     <button key={q} type="button" onClick={() => setDraft(q)}
-                                        className="h-11 px-4 rounded-xl border border-pos-line bg-pos-ground text-sm font-semibold whitespace-nowrap shrink-0">{q}</button>
+                                        className="h-11 px-4 rounded-xl border border-pos-line bg-pos-ground text-sm font-semibold">{q}</button>
                                 ))}
                             </div>
                             <div className="flex gap-2 items-end">
