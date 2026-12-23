@@ -35,7 +35,7 @@ function reset(over = {}) {
 }
 function note(name, ok, extra = '') { results.push({ name, ok, extra }); }
 const invokes = (name) => fx.calls.filter(c => c[0] === 'invoke' && c[1] === name);
-const TABS = ['Orders', 'Queue', 'Tables', 'Waitlist', 'Payment', 'Kitchen', 'History', 'Reports', 'End of Day', 'Staff', 'Settings'];
+const TABS = ['Orders', 'Queue', 'Messages', 'Tables', 'Waitlist', 'Payment', 'Kitchen', 'History', 'Reports', 'End of Day', 'Staff', 'Settings'];
 const tabBar = () => TABS.filter(l => [...document.querySelectorAll('button.border-b-2')].some(b => (b.textContent || '').replace(/\s+/g, ' ').trim().replace(/\d+$/, '') === l));
 async function press(text) { const b = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === text && !x.disabled); if (b) { fireEvent.click(b); await flush(40, 1); } return !!b; }
 async function loginByNumber(num, pin = '1111') { for (const d of num) await press(d); await press('Next'); for (const d of pin) await press(d); await flush(150, 3); }
@@ -46,7 +46,7 @@ describe('owner with no staff: every tab', () => {
     reset(); localStorage.setItem('pos_theme', theme); setCase(`owner ${theme}`);
     const { default: POSDashboard } = await import('@/pages/POSDashboard.jsx');
     const r = mount(<POSDashboard />, { restaurant: makeRestaurant() }); await flush(150, 3);
-    note(`owner ${theme}: all 11 tabs`, tabBar().length === 11, tabBar().join(','));
+    note(`owner ${theme}: all 12 tabs`, tabBar().length === 12, tabBar().join(','));
     for (const tab of TABS) { setCase(`owner ${theme}/${tab}`); const b = buttonByText(document.body, tab); if (b) { fireEvent.click(b); await flush(100, 3); } note(`owner ${theme} / ${tab} mounts`, !!b && !crashed(r.container)); }
   }, 60000);
   it('new design primary nav', async () => {
@@ -68,8 +68,8 @@ describe('owner with no staff: every tab', () => {
 
 describe('staff sign-in is required and screens follow the role', () => {
   const want = {
-    '101': ['Orders', 'Queue', 'Tables', 'Waitlist', 'Payment', 'Kitchen', 'History', 'End of Day', 'Staff'],
-    '102': ['Orders', 'Queue', 'Tables', 'Waitlist', 'Kitchen', 'History', 'Staff'],
+    '101': ['Orders', 'Queue', 'Messages', 'Tables', 'Waitlist', 'Payment', 'Kitchen', 'History', 'End of Day', 'Staff'],
+    '102': ['Orders', 'Queue', 'Messages', 'Tables', 'Waitlist', 'Kitchen', 'History', 'Staff'],
     '103': ['Queue', 'Kitchen', 'Staff'],
     '104': TABS,
   };
@@ -410,4 +410,45 @@ describe('screens still mount (both designs)', () => {
     const r2 = mount(<TableItemOptions item={box} money={(n) => `£${Number(n).toFixed(2)}`} onAdd={() => {}} onClose={() => {}} />, { restaurant: R() }); await flush(80, 1);
     note('QR options mount', !crashed(r2.container) && /Add extra Cheese/.test(document.body.textContent));
   }, 20000);
+});
+
+describe('customer messages', () => {
+  const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+  const seed = () => { fx.data.Message = [
+    { id: 'n0', order_id: 'o3', restaurant_id: 'r1', sender_type: 'restaurant', message: 'Restaurant ACCEPTED order via WhatsApp', is_read: false, created_date: ago(9) },
+    { id: 'n1', order_id: 'o3', restaurant_id: 'r1', sender_type: 'customer', message: 'Any update on my order?', is_read: false, created_date: ago(2) },
+    { id: 'n2', order_id: 'o1', restaurant_id: 'r1', sender_type: 'customer', message: 'No sauce please', is_read: true, created_date: ago(300) },
+    { id: 'n3', order_id: 'oX', restaurant_id: 'r2', sender_type: 'customer', message: 'Other shop', is_read: false, created_date: ago(1) }]; };
+  for (const v2 of [false, true]) it(`alert, read and reply (${v2 ? 'new' : 'classic'})`, async () => {
+    reset(); seed(); const n = v2 ? 'messages v2' : 'messages'; setCase(n); if (v2) localStorage.setItem('mealdrop.pos.newDesign', '1');
+    let tones = 0; const RealCtx = window.AudioContext; const orig = RealCtx.prototype.createOscillator; RealCtx.prototype.createOscillator = function () { tones++; return orig.call(this); };
+    const { default: POSDashboard } = await import('@/pages/POSDashboard.jsx');
+    const r = mount(<POSDashboard />, { restaurant: makeRestaurant() }); await flush(150, 3);
+    const alert = () => [...document.querySelectorAll('[role="alert"]')].find(x => /Customer message/.test(x.textContent));
+    note(`${n}: banner shows on the Sales screen with the message`, /Any update on my order\?/.test(alert()?.textContent || ''), alert()?.textContent);
+    note(`${n}: it makes a sound`, tones === 3, tones);
+    note(`${n}: another shop's message is not shown`, !/Other shop/.test(document.body.textContent));
+    fireEvent.click(buttonByText(document.body, 'Read and reply')); await flush(120, 3);
+    const main = () => document.querySelector('main').textContent;
+    note(`${n}: opens that order's conversation`, /C-266687/.test(main()) && /Any update on my order/.test(main()) && !crashed(r.container));
+    note(`${n}: marked read, only that message`, fx.calls.filter(c => c[0] === 'update' && c[1] === 'Message').map(c => c[2]).join() === 'n1', JSON.stringify(fx.calls.filter(c => c[0] === 'update')));
+    note(`${n}: banner goes once it is open`, !alert());
+    fireEvent.click(buttonByText(document.body, 'Your order is on its way.')); await flush(40, 1);
+    const sent = () => fx.calls.filter(c => c[0] === 'create' && c[1] === 'Message').map(c => c[2]);
+    note(`${n}: a quick reply waits for Send`, sent().length === 0 && document.querySelector('textarea').value === 'Your order is on its way.');
+    const old = [...document.querySelectorAll('[aria-label="Conversations"] button')].find(b => /No sauce/.test(b.textContent));
+    fireEvent.click(old); await flush(60, 2);
+    note(`${n}: REGRESSION GUARD: a half-written reply does not follow you to another customer`, document.querySelector('textarea').value === '');
+    fireEvent.click([...document.querySelectorAll('[aria-label="Conversations"] button')].find(b => /C-266687/.test(b.textContent))); await flush(60, 2);
+    fireEvent.click(buttonByText(document.body, 'Send', true)); await flush(120, 2);
+    note(`${n}: reply goes to the right order, once`, sent().length === 1 && sent()[0].order_id === 'o3' && sent()[0].restaurant_id === 'r1' && sent()[0].sender_type === 'restaurant' && sent()[0].message === 'Your order is on its way.', JSON.stringify(sent()));
+    note(`${n}: box empties after sending`, document.querySelector('textarea').value === '');
+    RealCtx.prototype.createOscillator = orig;
+  }, 40000);
+  it('kitchen staff are not rung', async () => {
+    reset({ staff, user: manager }); seed(); setCase('messages kitchen');
+    const { default: POSDashboard } = await import('@/pages/POSDashboard.jsx');
+    mount(<POSDashboard />, { restaurant: makeRestaurant() }); await flush(150, 3); await loginByNumber('103');
+    note('messages: kitchen staff see no banner', !/Customer message ·/.test(document.body.textContent));
+  }, 40000);
 });

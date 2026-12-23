@@ -61,7 +61,7 @@ export default function POSMessages({ restaurant, isDark, openOrderId, onOpenOrd
                 queryClient.invalidateQueries({ queryKey: listKey });
                 queryClient.invalidateQueries({ queryKey: unreadMessagesKey(restaurantId) });
             });
-    }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [open]);
 
     useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [openOrderId, open?.messages.length]);
 
