@@ -62,7 +62,7 @@ describe('the new header keeps every classic function', () => {
         syncing: /isSyncing=\{isSyncing\}/, toSync: /pendingCount=\{pendingCount\}/, menuAge: /menuAge=/,
         queueBadge: /pendingOnlineCount=\{pendingOnlineCount\}/, cart: /cartTotal=\{cartTotal\}/, theme: /onToggleTheme=\{toggleTheme\}/,
         switchTill: /onSwitchTill=\{\(\) => setPosNumber\(null\)\}/, customerDisplay: /CustomerDisplay/, kiosk: /KioskDashboard/,
-        staff: /onSwitchStaff=\{switchStaff\}/, signOut: /base44\.auth\.logout\(\)/,
+        staff: /onSwitchStaff=\{switchStaff\}/, signOut: /onSignOut=\{signOut\}/,
         printer: /<POSPrinterStatus/, clock: /<POSClock/, classic: /onClassicDesign=\{\(\) => writeNewDesign\(false\)\}/,
     };
     it('REGRESSION GUARD: the dashboard passes all 18 of them', () => {
