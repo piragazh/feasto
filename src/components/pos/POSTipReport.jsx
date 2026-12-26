@@ -1,6 +1,5 @@
 import React, { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { base44 } from '@/api/base44Client';
 import { AlertTriangle, Info, Loader2 } from 'lucide-react';
 import { tipsByStaff } from '@/lib/pos-money-logic';
 import { useMoney } from '@/lib/MoneyContext';

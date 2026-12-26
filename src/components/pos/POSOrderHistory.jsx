@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { base44 } from '@/api/base44Client';
 import { Search, ChevronDown, ChevronUp, Calendar, Filter, Printer, Loader2, History, ReceiptText, Banknote, TrendingUp } from 'lucide-react';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { PosScreenHeader, PosSegmented, PosStat, PosBadge, PosEmpty } from './POSUIKit';

@@ -15,6 +15,7 @@ import { motion } from 'framer-motion';
 import RejectOrderDialog from './RejectOrderDialog';
 import { printerService } from './PrinterService';
 import { formatMoney } from '@/lib/money';
+import { restaurantPayload } from '@/lib/printUtils';
 
 export default function OrderQueue({ restaurantId, onOrderUpdate }) {
     const [selectedOrders, setSelectedOrders] = useState(new Set());
