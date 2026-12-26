@@ -91,8 +91,9 @@ const CHECKS = [
     },
     {
         rule: 'quickCashOptions — never offers less than owed',
+        // One copy now: the payment screen imports the tested function.
         file: 'src/components/pos/POSPayment.jsx',
-        mustContain: 'filter(v => v > owed)',
+        mustContain: "quickCashOptions } from '@/lib/pos-money-logic'",
         why: 'A quick-cash button below the bill produces a short payment.',
     },
     {

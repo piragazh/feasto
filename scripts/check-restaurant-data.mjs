@@ -219,8 +219,9 @@ ck('manager edits their own message templates only', (await call({ action: 'writ
 ck('manager marks their own platform message read, not another restaurant\'s', (await call({ action: 'write', entity: 'RestaurantMessage', op: 'update', id: 'rmsg1', data: { is_read: true } })).status === 200
     && (await call({ action: 'write', entity: 'RestaurantMessage', op: 'delete', id: 'rmsg2' })).status === 403);
 ck('restaurants cannot send platform messages', (await call({ action: 'write', entity: 'RestaurantMessage', op: 'create', data: { restaurant_id: 'r1' } })).status === 400);
-ck('manager replies to their own reviews only', (await call({ action: 'write', entity: 'Review', op: 'update', id: 'rv1', data: { restaurant_reply: 'Sorry' } })).status === 200
-    && (await call({ action: 'write', entity: 'Review', op: 'update', id: 'rv2', data: { moderation_status: 'hidden' } })).status === 403);
+// Replies moved to the reviews function, which checks the restaurant itself.
+ck('review replies are not taken here (the reviews function does them)', (await call({ action: 'write', entity: 'Review', op: 'update', id: 'rv1', data: { restaurant_reply: 'Sorry' } })).status === 400
+    && (await call({ action: 'write', entity: 'Review', op: 'update', id: 'rv2', data: { moderation_status: 'hidden' } })).status === 400);
 ck('restaurants cannot delete or write reviews through the server route', (await call({ action: 'write', entity: 'Review', op: 'delete', id: 'rv1' })).status === 400
     && (await call({ action: 'write', entity: 'Review', op: 'create', data: { restaurant_id: 'r1', rating: 5 } })).status === 400);
 ck('shared-file download counted', (await call({ action: 'count_shared_file_download', id: 'sf1' })).status === 200 && tables.SharedFile[0].download_count === 4);

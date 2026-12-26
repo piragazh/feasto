@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import { isAwaitingKioskPayment } from '../src/lib/kiosk-payment.js';
 
 const src = fs.readFileSync(new URL('../base44/functions/kioskCreateOrder/entry.ts', import.meta.url), 'utf8');
-const a = src.indexOf('/** Today\'s date in the UK'), b = src.indexOf('Deno.serve(');
+const a = src.indexOf('/** The date on the restaurant\'s clock'), b = src.indexOf('Deno.serve(');
 const { isAwaitingCounterPayment, maxAwaitingCounter, counterIsFull } =
   new Function(src.slice(a, b) + '\nreturn { isAwaitingCounterPayment, maxAwaitingCounter, counterIsFull };')();
 
