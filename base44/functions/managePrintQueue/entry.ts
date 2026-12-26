@@ -44,6 +44,7 @@ function findDuplicateJob(jobs, want, nowMs) {
         && (j.action || 'print_receipt') === want.action
         && (j.printer_ip || '') === (want.printerIp || '')
         && (j.config?.role || 'receipt') === want.role
+        && (j.config?.station_id || '') === (want.station || '')
         && nowMs - toMs(j.created_date) < DUPLICATE_WINDOW_MS) || null;
 }
 
@@ -101,6 +102,7 @@ Deno.serve(async (req) => {
                 action: body.print_action || 'print_receipt',
                 printerIp: body.printer_ip,
                 role: body.config?.role || 'receipt',
+                station: body.config?.station_id || '',
             };
             if (want.orderId) {
                 const recent = await base44.asServiceRole.entities.PrintJob.filter({

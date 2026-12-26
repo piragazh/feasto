@@ -1,4 +1,5 @@
 import { formatMoney } from '@/lib/money';
+import { needsPicture, pictureLine, VALUE_MARK } from '@/lib/printer-picture';
 import { PRINTER_TEXT_INIT, encodePrinterText } from '@/lib/printer-text';
 // Bluetooth Thermal Printer Service
 // Supports dual printers (A/B), heartbeat monitoring, auto-reconnect
@@ -264,6 +265,7 @@ export class PrinterService {
         const cmd = this.getCommands();
         // Kitchen tickets are item-focused and never show prices/totals/payment.
         const isKitchen = config.role === 'kitchen';
+        this.columns = config.printer_width === '80mm' ? 48 : 32;
 
         if (!this.isConnected()) {
             await this.connect(config.bluetooth_printer, true);
@@ -312,6 +314,7 @@ export class PrinterService {
             ? order.order_type.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
             : (order.order_source === 'pos' ? 'POS' : order.order_source === 'kiosk' ? 'Kiosk' : 'Delivery');
         await this.sendText(`Type: ${orderTypeLabel}\n`);
+        if (order.table_number) await this.sendText(`TABLE: ${order.table_number}\n`);
         await this.sendText('--------------------------------\n');
 
         if (config.show_customer_details && config.template !== 'compact') {
@@ -358,6 +361,9 @@ export class PrinterService {
                     if (typeof value !== 'object') await this.sendText(`  ${key}: ${value}\n`);
                 }
             }
+            // "No onions": the same line the other printer routes print.
+            const note = typeof item.specialInstructions === 'string' ? item.specialInstructions.trim() : '';
+            if (note) await this.sendText(`  >> ${note}\n`);
         }
 
         await this.sendText('================================\n');
@@ -433,7 +439,16 @@ export class PrinterService {
         }
     }
 
-    async sendText(text) { await this.sendCommand(text); }
+    async sendText(text) {
+        if (!needsPicture(text)) { await this.sendCommand(text); return; }
+        // Tamil and Sinhala lines are drawn (src/lib/printer-picture.js). A run of
+        // spaces before a price becomes a right-aligned price.
+        for (const l of text.split(/(?<=\n)/)) {
+            await this.sendCommand(needsPicture(l)
+                ? pictureLine(l.replace(/\n$/, '').replace(/^(.*\S) {2,}(\S.*)$/, `$1${VALUE_MARK}$2`), { columns: this.columns || 32 })
+                : l);
+        }
+    }
 
     async printImage(imageUrl) {
         const img = new Image();

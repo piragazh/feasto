@@ -1,5 +1,7 @@
 import { formatMoney } from './money.js';
 import { PRINTER_TEXT_INIT, encodePrinterText, printerTextWidth } from './printer-text.js';
+import { needsPicture, pictureColumns, pictureLine, VALUE_MARK } from './printer-picture.js';
+import { getRestaurantTimeZone } from './region.js';
 /**
  * Client-side ESC/POS byte builders — ported from the networkPrint backend function.
  * Generates raw ESC/POS command bytes for thermal printers, used by QZ Tray
@@ -44,12 +46,38 @@ function bytes(...args) {
     return out;
 }
 
+/**
+ * add(...) for one job: text and commands to bytes, with any Tamil or Sinhala
+ * line drawn as a picture in the weight, height and alignment in force.
+ */
+function writer(chunks, cmd, columns) {
+    let bold = false, tall = false, center = false;
+    return (...parts) => {
+        const pictures = parts.some(p => typeof p === 'string' && needsPicture(p));
+        for (const part of parts) {
+            if (part === cmd.boldOn) bold = true;
+            else if (part === cmd.boldOff) bold = false;
+            else if (part === cmd.doubleHeight) tall = true;
+            else if (part === cmd.normal) tall = false;
+            else if (part === cmd.alignCenter) center = true;
+            else if (part === cmd.alignLeft) center = false;
+            if (!pictures) continue;
+            if (typeof part !== 'string') { chunks.push(bytes(part)); continue; }
+            for (const l of part.split(/(?<=\n)/)) {
+                chunks.push(needsPicture(l) ? pictureLine(l.replace(/\n$/, ''), { columns, bold, tall, center }) : bytes(l));
+            }
+        }
+        if (!pictures) chunks.push(bytes(...parts));
+    };
+}
+
 // Printed width: one column per character as the printer gets it.
 function byteLen(str) {
-    return printerTextWidth(str);
+    return needsPicture(str) ? pictureColumns(str) : printerTextWidth(str);
 }
 
 function rPad(label, value, lineWidth) {
+    if (needsPicture(label) || needsPicture(value)) return `${label}${VALUE_MARK}${value}`;
     const pad = Math.max(1, lineWidth - byteLen(label) - byteLen(value));
     return `${label}${' '.repeat(pad)}${value}`;
 }
@@ -135,7 +163,7 @@ export function buildReceiptBytes(order, restaurant, config, openCashDrawer = fa
     // kitchen staff don't need customer-facing money details, just what to make.
     const isKitchen = config.role === 'kitchen';
     const chunks = [];
-    const add = (...parts) => chunks.push(bytes(...parts));
+    const add = writer(chunks, cmd, W);
     const line = (char = '-') => add(`${char.repeat(W)}\n`);
     const blank = () => add('\n');
 
@@ -186,8 +214,10 @@ export function buildReceiptBytes(order, restaurant, config, openCashDrawer = fa
 
     if (!isCompact) {
         const dt = new Date(order.created_date || Date.now());
-        const timeStr = dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-        const dateStr = dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+        // The restaurant's own clock, as the server's copies print it.
+        const timeZone = getRestaurantTimeZone(restaurant);
+        const timeStr = dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone });
+        const dateStr = dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone });
         add(`Time: ${timeStr}  Date: ${dateStr}\n`);
     }
 
@@ -351,7 +381,7 @@ export function buildTestBytes(printerName, commandSet = 'esc_pos', printerWidth
     const W = (printerWidth === '58mm') ? 32 : 48;
     const now = new Date().toLocaleString();
     const chunks = [];
-    const add = (...parts) => chunks.push(bytes(...parts));
+    const add = writer(chunks, cmd, W);
     const sep = () => add(`${'='.repeat(W)}\n`);
 
     add(cmd.init, PRINTER_TEXT_INIT, cmd.alignCenter, cmd.boldOn, cmd.doubleHeight);
@@ -391,7 +421,7 @@ export function buildEODBytes(restaurant, stats, reportDate, config = {}) {
     const cmd = buildCommands(config.command_set);
     const W = (config.printer_width === '58mm') ? 32 : 48;
     const chunks = [];
-    const add = (...parts) => chunks.push(bytes(...parts));
+    const add = writer(chunks, cmd, W);
     const line = (char = '-') => add(`${char.repeat(W)}\n`);
     const rPadLine = (label, value) => add(`${rPad(label, value, W)}\n`);
 
@@ -452,13 +482,10 @@ export function buildReportBytes(restaurant, reportData, config = {}) {
     const cmd = buildCommands(config.command_set);
     const W = (config.printer_width === '58mm') ? 32 : 48;
     const chunks = [];
-    const add = (...parts) => chunks.push(bytes(...parts));
+    const add = writer(chunks, cmd, W);
     const line = (char = '-') => add(`${char.repeat(W)}\n`);
     const rPadLine = (label, value) => add(`${rPad(label, value, W)}\n`);
-    const pad = (left, right, width = W) => {
-        const gap = width - byteLen(left) - byteLen(right);
-        return `${left}${' '.repeat(Math.max(1, gap))}${right}`;
-    };
+    const pad = (left, right) => rPad(left, right, W);
 
     add(cmd.init, PRINTER_TEXT_INIT);
     add(cmd.alignCenter, cmd.boldOn, cmd.doubleHeight);

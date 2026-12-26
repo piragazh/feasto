@@ -212,6 +212,13 @@ function buildReceiptBytes(order, restaurant, config, openCashDrawer = false) {
     if (restaurant?.address && restaurant.address !== 'null' && !isCompact) {
         add(`${restaurant.address}\n`);
     }
+    if (restaurant?.phone && restaurant.phone !== 'null' && !isCompact) {
+        add(`Tel: ${restaurant.phone}\n`);
+    }
+    // As the till's own printers show it (src/lib/escpos.js).
+    if (restaurant?.vat_number && !isKitchen) {
+        add(`VAT No: ${String(restaurant.vat_number).slice(0, 24)}\n`);
+    }
     if (config.header_text) {
         blank();
         add(`${config.header_text}\n`);
@@ -425,6 +432,24 @@ function buildReceiptBytes(order, restaurant, config, openCashDrawer = false) {
     return buf;
 }
 
+/**
+ * A job the till has already turned into printer bytes: Tamil and Sinhala lines
+ * are drawn with the till's fonts, which this server does not have.
+ */
+function readyBytes(config) {
+    const b64 = config?.raw_base64;
+    if (typeof b64 !== 'string' || !b64 || b64.length > 2_000_000) return null;
+    try { return Uint8Array.from(atob(b64), c => c.charCodeAt(0)); } catch { return null; }
+}
+
+/** Open the drawer first, then print, as one job - like the till does (printUtils.js). */
+function drawerFirst(data) {
+    const out = new Uint8Array(CASH_DRAWER_CMD.length + data.length);
+    out.set(CASH_DRAWER_CMD, 0);
+    out.set(data, CASH_DRAWER_CMD.length);
+    return out;
+}
+
 function buildTestBytes(printerName, commandSet) {
     const cmd = buildCommands(commandSet);
     const now = new Date().toLocaleString();
@@ -524,7 +549,9 @@ Deno.serve(async (req) => {
                 footer_text: '',
                 ...(config || {}),
             };
-            data = buildReceiptBytes(order, restaurant || {}, mergedConfig, !!open_cash_drawer);
+            const ready = readyBytes(config);
+            data = ready ? (open_cash_drawer ? drawerFirst(ready) : ready)
+                : buildReceiptBytes(order, restaurant || {}, mergedConfig, !!open_cash_drawer);
         } else if (action === 'build_raw') {
             // Return raw ESC/POS bytes as base64 — for local agents that handle TCP themselves
             let rawData;
@@ -538,7 +565,11 @@ Deno.serve(async (req) => {
                     header_text: '', footer_text: '', font_size: 'medium',
                     ...(config || {}),
                 };
-                rawData = buildReceiptBytes(order, restaurant || {}, mergedConfig);
+                rawData = config?.drawer_only ? new Uint8Array([ESC, 0x40])
+                    : readyBytes(config) || buildReceiptBytes(order, restaurant || {}, mergedConfig);
+                // A cash sale printed through the agent never opened the drawer. Only
+                // while the sale is fresh: a job that waited must not open it later.
+                if (Number(config?.drawer_until) > Date.now()) rawData = drawerFirst(rawData);
             }
             // Use loop instead of spread to avoid stack overflow on large receipts
             let binary = '';
