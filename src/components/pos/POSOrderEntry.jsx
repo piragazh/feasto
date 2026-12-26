@@ -293,7 +293,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     // 3s is kept for dine-in because table state must feel live when several
     // staff are working the same floor; 5s is used for the table view itself.
     const dineInActive = orderType === 'dine_in';
-    const { data: tableOrders = [], refetch: refetchTableOrders } = useQuery({
+    const { data: openOrders = NO_ORDERS, refetch: refetchTableOrders } = useQuery({
         queryKey: ['pos-table-orders', restaurantId],
         // Ready orders stay on their table until paid - see pos-table-logic.js.
         queryFn: async () => (await base44.entities.Order.filter({ restaurant_id: restaurantId, order_type: 'dine_in', status: { $in: OPEN_TABLE_STATUSES } }) || []).filter(isOpenTableOrder),
@@ -304,6 +304,8 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         staleTime: 2000,
         gcTime: 30000,
     });
+    // A bill paid here while offline is not owed again before it syncs.
+    const tableOrders = useWithoutQueuedPayments(openOrders);
 
     // ── Menu helpers ───────────────────────────────────────────────────────────
     const getOrderedCategories = () => {
@@ -577,41 +579,13 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         }
     };
 
-    const handlePaymentComplete = async () => {
-        const ordersForTable = tableOrders.filter(o => o.table_id === viewingTable?.id && isUnpaid(o));
-        try {
-            if (!navigator.onLine) {
-                // Queue status updates for later sync
-                for (const order of ordersForTable) {
-                    await savePendingStatusUpdate(order.id, 'delivered');
-                }
-                toast.success('Payment recorded offline — will sync when connected');
-            } else {
-                // Fall back to queueing if the backend is unreachable mid-update, so a
-                // completed payment is never silently lost.
-                try {
-                    // Record the payment, not just fulfilment - see POSTablesView.
-                    for (const order of ordersForTable) {
-                        await updateRecord('Order', order.id, {
-                            status: 'delivered',
-                            payment_status: 'payment_confirmed',
-                        });
-                    }
-                    toast.success('Payment completed!');
-                } catch (err) {
-                    if (isNetworkError(err)) {
-                        for (const order of ordersForTable) {
-                            await savePendingStatusUpdate(order.id, 'delivered');
-                        }
-                        toast.success('Connection lost — payment recorded offline, will sync automatically');
-                    } else {
-                        throw err;
-                    }
-                }
-            }
-            setShowPayment(false); setViewingTable(null); setViewMode('tables');
-            refetchTableOrders();
-        } catch { toast.error('Failed to complete payment'); }
+    // A table's bill. The payment screen saves it, with how it was paid, through
+    // settleTableBill (kept on this till if the connection is down).
+    const settleBill = (payment) => settleTableBill({ restaurantId, table: viewingTable, terminal, payment });
+    const handlePaymentComplete = () => {
+        toast.success('Payment completed!');
+        setShowPayment(false); setViewingTable(null); setViewMode('tables');
+        refetchTableOrders();
     };
 
     // ── Hold / Recall ──────────────────────────────────────────────────────────
@@ -728,7 +702,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                             <Scissors className="h-5 w-5" aria-hidden="true" /> Split bill
                         </button>
                     )}
-                    cart={ordersForTable.flatMap(o => o.items || [])} cartTotal={total} onPaymentComplete={handlePaymentComplete} onBackToCart={() => { setShowPayment(false); setViewMode('tables'); }} posTheme={posTheme} restaurant={restaurant} restaurantId={restaurantId} restaurantName={restaurant?.name} skipOrderCreation={true} existingOrderIds={ordersForTable.map(o => o.id)} />
+                    cart={ordersForTable.flatMap(o => o.items || [])} cartTotal={total} onPaymentComplete={handlePaymentComplete} onBackToCart={() => { setShowPayment(false); setViewMode('tables'); }} posTheme={posTheme} restaurant={restaurant} restaurantId={restaurantId} restaurantName={restaurant?.name} skipOrderCreation={true} existingOrderIds={ordersForTable.map(o => o.id)} onSettleBill={settleBill} />
                 {splitBillOpen && <SplitBillDialog open={splitBillOpen} onClose={() => setSplitBillOpen(false)} orders={ordersForTable} table={viewingTable} onSplitCalculated={() => {
                     setSplitBillOpen(false);
                     // Deliberately does NOT complete the payment - the split is a
