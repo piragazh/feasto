@@ -39,14 +39,15 @@ function cashTakenForOrder(order) {
         return { cash: r2(order.cash_amount), legacy_split: false };
     }
     if (order.payment_method !== 'cash') return { cash: 0, legacy_split: false };
-    const looksSplit = /\bcard\s*:\s*£/i.test(String(order.notes || ''));
+    const looksSplit = /\bcard\s*:\s*(?:£|Rs\b)/i.test(String(order.notes || ''));
     if (looksSplit) return { cash: 0, legacy_split: true };
     return { cash: r2(Number(order.total || 0) + Number(order.tip_amount || 0)), legacy_split: false };
 }
 
 // A table pays after it orders, often in a later session: its payment time decides.
 function paidAt(order) {
-    return (order?.order_type === 'dine_in' && order.payment_confirmed_at) || order?.created_date || null;
+    return (order?.order_type === 'dine_in' && order.payment_confirmed_at)
+        || (order?.offline_created && order.offline_created_at) || order?.created_date || null;
 }
 
 function expectedCash({ openingFloat = 0, orders = [], movements = [] }) {

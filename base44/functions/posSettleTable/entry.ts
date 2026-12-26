@@ -306,9 +306,10 @@ Deno.serve(async (req) => {
             discount: Math.max(0, left.discount), tip: Math.max(0, left.tip), card: Math.max(0, left.card),
         });
 
-        const staff = await verifyStaffSession(body.staff_session, restaurant_id);
-        const actor = staff?.staff_name || user.full_name || user.email;
+        // Set only for a payment kept on the till with no connection (settleTable.js).
         const takenAt = takenOffline(body.paid_at);
+        const staff = await staffForSale(base44, body, restaurant_id, takenAt);
+        const actor = staff?.staff_name || user.full_name || user.email;
         const now = (takenAt || new Date()).toISOString();
         const terminal = Number.isInteger(Number(body.terminal)) && Number(body.terminal) > 0 ? Number(body.terminal) : undefined;
         const owed = bill - off + tip;

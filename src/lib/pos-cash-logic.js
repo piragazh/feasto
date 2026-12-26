@@ -53,7 +53,7 @@ export function cashTakenForOrder(order) {
 
     // Legacy: no structured breakdown.
     if (order.payment_method !== 'cash') return { cash: 0, legacy_split: false };
-    const looksSplit = /\bcard\s*:\s*£/i.test(String(order.notes || ''));
+    const looksSplit = /\bcard\s*:\s*(?:£|Rs\b)/i.test(String(order.notes || ''));
     if (looksSplit) return { cash: 0, legacy_split: true };
     return { cash: r2(Number(order.total || 0) + Number(order.tip_amount || 0)), legacy_split: false };
 }
@@ -61,10 +61,13 @@ export function cashTakenForOrder(order) {
 /**
  * When an order's money reached the till: which drawer session it belongs to.
  * A table orders first and pays later - often after a shift change - so its
- * payment time decides. Everything else is paid as it is rung up.
+ * payment time decides. A sale kept on a till with no connection belongs to the
+ * session it was taken in, not the one it synced in. Everything else is paid as
+ * it is rung up.
  */
 export function paidAt(order) {
-    return (order?.order_type === 'dine_in' && order.payment_confirmed_at) || order?.created_date || null;
+    return (order?.order_type === 'dine_in' && order.payment_confirmed_at)
+        || (order?.offline_created && order.offline_created_at) || order?.created_date || null;
 }
 
 /**

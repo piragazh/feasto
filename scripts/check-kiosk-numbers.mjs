@@ -8,10 +8,10 @@
  */
 import fs from 'node:fs';
 const src = fs.readFileSync(new URL('../base44/functions/kioskCreateOrder/entry.ts', import.meta.url), 'utf8');
-const a = src.indexOf('/** Today\'s date in the UK'), b = src.indexOf('Deno.serve(');
+const a = src.indexOf('/** The date on the restaurant\'s clock'), b = src.indexOf('Deno.serve(');
 // Date is injected so a test can fix the clock; the real one is used by default.
-const load = (DateImpl = Date) => new Function('Date', src.slice(a, b) + '\nreturn { nextSequence, nextKioskOrderNumber, ukDay };')(DateImpl);
-const { nextSequence, nextKioskOrderNumber, ukDay } = load();
+const load = (DateImpl = Date) => new Function('Date', src.slice(a, b) + '\nreturn { nextSequence, nextKioskOrderNumber, dayOnClock };')(DateImpl);
+const { nextSequence, nextKioskOrderNumber, dayOnClock } = load();
 /** A Date whose no-argument form returns a fixed instant. */
 const clockAt = (iso) => class extends Date {
   constructor(...args) { super(...(args.length ? args : [iso])); }
@@ -44,6 +44,16 @@ const r3 = await atMidnight.nextKioskOrderNumber(db([
   { order_number: 'K-001', created_date: naive(new Date('2026-07-01T23:10:00Z')) },
 ]), 'r1');
 ck('day boundary is UK midnight, not UTC (BST)', r3 === 'K-002', r3);
+
+// Sri Lanka: 01:00 on 2 July in Colombo is 19:30Z on 1 July. The count used to
+// restart at UK midnight - 04:30 or 05:30 in Colombo, during trading for a late shop.
+const colombo = load(clockAt('2026-07-01T19:30:00Z'));
+const late = [
+  { order_number: 'K-009', created_date: naive(new Date('2026-07-01T18:00:00Z')) },   // 23:30 on 1 July there
+  { order_number: 'K-001', created_date: naive(new Date('2026-07-01T18:45:00Z')) },   // 00:15 on 2 July there
+];
+const r4 = await colombo.nextKioskOrderNumber(db(late), 'r1', 'Asia/Colombo');
+ck('Sri Lankan shops restart at midnight in Colombo', r4 === 'K-002', r4);
 
 // NOTE: this is NOT a race test. Both reads happen after K-003 is saved, so
 // max+1 alone gives K-004. Two kiosks reading before either saves can still

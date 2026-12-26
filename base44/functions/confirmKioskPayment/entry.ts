@@ -54,6 +54,30 @@ async function verifyStaffSession(token, restaurantId) {
     } catch { return null; }
 }
 
+// region-limits:start
+// SYNC RULE: server copy of the money limits in src/lib/region.js
+// (managerDiscountMax, largeRefundFlag, aiCashLimit, loyaltySpendPerPoint,
+// cashSignOffTolerance, cashMaxFloat) and the money prefix ("£" / "Rs "). Every copy must be identical to
+// scripts/region-limits.snippet.js; scripts/check-region.mjs enforces it.
+// No country, an unknown one, no restaurant or a failed lookup = the UK limits.
+const REGION_LIMITS = {
+    GB: { managerDiscountMax: 20, largeRefundFlag: 30, prefix: '£', aiCashLimit: 50, loyaltySpendPerPoint: 1, cashSignOffTolerance: 5, cashMaxFloat: 5000 },
+    LK: { managerDiscountMax: 5000, largeRefundFlag: 10000, prefix: 'Rs ', aiCashLimit: 10000, loyaltySpendPerPoint: 100, cashSignOffTolerance: 500, cashMaxFloat: 500000 },
+};
+function regionLimits(restaurant) {
+    const c = typeof restaurant?.country === 'string' ? restaurant.country.trim().toUpperCase() : '';
+    return REGION_LIMITS[c] || REGION_LIMITS.GB;
+}
+async function restaurantForRegion(base44, restaurantId) {
+    try {
+        if (!restaurantId) return null;
+        return (await base44.asServiceRole.entities.Restaurant.filter({ id: restaurantId }))?.[0] || null;
+    } catch (_) {
+        return null;
+    }
+}
+// region-limits:end
+
 Deno.serve(async (req) => {
     if (req.method !== 'POST') {
         return Response.json({ error: 'Method not allowed' }, { status: 405 });
@@ -157,6 +181,7 @@ Deno.serve(async (req) => {
 
         const updated = await base44.asServiceRole.entities.Order.update(order_id, update);
 
+        const prefix = regionLimits(await restaurantForRegion(base44, order.restaurant_id)).prefix;
         try {
             await base44.asServiceRole.entities.PosAuditLog.create({
                 restaurant_id: order.restaurant_id,
@@ -167,7 +192,7 @@ Deno.serve(async (req) => {
                 staff_role: staff?.role,
                 order_id,
                 amount: total,
-                detail: `Took £${total.toFixed(2)}${tender ? ` by ${tender}` : ''} for kiosk order ${order.order_number || order_id.slice(-6)}`,
+                detail: `Took ${prefix}${total.toFixed(2)}${tender ? ` by ${tender}` : ''} for kiosk order ${order.order_number || order_id.slice(-6)}`,
             });
         } catch { /* the payment is recorded on the order - never fail it over the log */ }
 

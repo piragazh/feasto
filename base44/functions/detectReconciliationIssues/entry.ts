@@ -133,6 +133,11 @@ Deno.serve(async (req) => {
             // Marketplace orders (Uber Eats etc.) are paid to the marketplace, so
             // they are card orders with no Stripe payment by design - not unpaid.
             if (order.order_source === 'third_party' || order.third_party_platform) continue;
+            // Cards taken at the till go through the shop's own card machine, so there
+            // is never a Stripe payment to match: every till card sale was listed as
+            // unpaid. The same for a kiosk order paid at the counter.
+            if (order.order_source === 'pos') continue;
+            if (order.order_source === 'kiosk' && (order.payment_audit_trail || []).some(a => a?.action === 'payment_confirmed_at_counter')) continue;
             const existingIssue = await base44.asServiceRole.entities.ReconciliationIssue.filter({
                 order_id: order.id,
                 issue_type: 'unpaid_order',

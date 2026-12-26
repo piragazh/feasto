@@ -115,6 +115,119 @@ async function restaurantForRegion(base44, restaurantId) {
 }
 // region-limits:end
 
+// region-whole:start
+// SYNC RULE: server copy of wholeMoney and roundDiscount (src/lib/region.js).
+// Every copy must be identical to scripts/region-whole.snippet.js;
+// scripts/check-region.mjs enforces it and compares it with region.js.
+// Where cash has no small coins (Sri Lanka) a discount worked out from a
+// percentage is a whole amount; everywhere else it is to the penny, as before.
+const REGION_WHOLE_MONEY = { GB: false, LK: true };
+function wholeMoney(restaurant) {
+    const c = typeof restaurant?.country === 'string' ? restaurant.country.trim().toUpperCase() : '';
+    return REGION_WHOLE_MONEY[c] === true;
+}
+function roundDiscount(amount, restaurant) {
+    const n = Number(amount) || 0;
+    return wholeMoney(restaurant) ? Math.round(n) : parseFloat(n.toFixed(2));
+}
+/** Over the manager's percentage? Compared as the money the till works out: 20% of 12.99 is 2.60, which is allowed. */
+function overManagerPct(discount, subtotal, maxPct, restaurant) {
+    return subtotal > 0 && discount > roundDiscount((subtotal * maxPct) / 100, restaurant) + 0.001;
+}
+// region-whole:end
+
+// At most half the bill, as posCreateOrder and posValidateCoupon apply it.
+const MAX_COUPON_DISCOUNT_RATIO = 0.50;
+
+/** Who is on the till: from the signed PIN session only (see posCreateOrder). */
+async function verifyStaffSession(token, restaurantId, at = new Date()) {
+    try {
+        if (!token || typeof token !== 'string') return null;
+        const secret = Deno.env.get('STAFF_SESSION_SECRET');
+        if (!secret) return null;
+        const [body, sig] = token.split('.');
+        if (!body || !sig) return null;
+        const key = await crypto.subtle.importKey(
+            'raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
+        );
+        const expected = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body));
+        const hex = Array.from(new Uint8Array(expected)).map(b => b.toString(16).padStart(2, '0')).join('');
+        if (hex.length !== sig.length) return null;
+        let diff = 0;
+        for (let i = 0; i < hex.length; i++) diff |= hex.charCodeAt(i) ^ sig.charCodeAt(i);
+        if (diff !== 0) return null;
+        const payload = JSON.parse(atob(body));
+        if (payload.exp && new Date(payload.exp) < at) return null;
+        if (restaurantId && payload.restaurant_id !== restaurantId) return null;
+        return payload;
+    } catch { return null; }
+}
+
+/**
+ * When a sale kept on a till with no connection was really taken, or null for
+ * an ordinary one. Never in the future, and never older than 31 days: a tablet
+ * with a wrong clock must not put today's sale in another month.
+ */
+function takenOffline(value) {
+    if (!value) return null;
+    const t = new Date(value).getTime();
+    if (!Number.isFinite(t)) return null;
+    const now = Date.now();
+    return new Date(t > now || t < now - 31 * 24 * 60 * 60 * 1000 ? now : t);
+}
+
+/**
+ * Who took it: the signed PIN session, judged at the time of the sale (it has
+ * often run out by the time the connection returns). A PIN checked on the till
+ * while offline has no signed session, so that staff member is looked up by id
+ * instead - at this restaurant only - and marked as checked on the till.
+ */
+async function staffForSale(base44, body, restaurantId, takenAt) {
+    const signed = await verifyStaffSession(body.staff_session, restaurantId, takenAt || new Date());
+    if (signed) return signed;
+    const id = takenAt && typeof body.offline_staff_id === 'string' ? body.offline_staff_id : '';
+    if (!id) return null;
+    try {
+        const m = (await base44.asServiceRole.entities.StaffMember.filter({ id, restaurant_id: restaurantId }))?.[0];
+        return m ? { staff_id: m.id, staff_name: m.full_name, role: m.role, checked_on_till: true } : null;
+    } catch { return null; }
+}
+
+// Coupon date rules: MIRROR of src/lib/order-logic.js - a typed date means a
+// whole day on the restaurant's clock (scripts/check-coupon-dates.mjs).
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function zoneOffsetMinutes(t, timeZone) {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone, hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }).formatToParts(new Date(t));
+    const g = (k) => Number(parts.find(p => p.type === k).value);
+    return (Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second')) - t) / 60000;
+}
+
+/** Midnight on this clock at the start of a date-only value. */
+function startOfDayIn(y, m, d, timeZone) {
+    const guess = Date.UTC(y, m - 1, d, 0, 0, 0);
+    let t = guess - zoneOffsetMinutes(guess, timeZone) * 60000;
+    t = guess - zoneOffsetMinutes(t, timeZone) * 60000;      // second pass for clock-change days
+    return t;
+}
+
+function couponValidFromInstant(value, timeZone = 'Europe/London') {
+    const m = DATE_ONLY.exec(String(value || '').trim());
+    if (!m) return new Date(value);
+    return new Date(startOfDayIn(+m[1], +m[2], +m[3], timeZone));
+}
+
+function couponValidUntilInstant(value, timeZone = 'Europe/London') {
+    const m = DATE_ONLY.exec(String(value || '').trim());
+    if (!m) return new Date(value);
+    // The last instant of that day: the next day's start, minus 1ms.
+    const nextDay = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + 1));
+    return new Date(startOfDayIn(nextDay.getUTCFullYear(), nextDay.getUTCMonth() + 1, nextDay.getUTCDate(), timeZone) - 1);
+}
+
 Deno.serve(async (req) => {
     try {
         const base44 = createClientFromRequest(req);
@@ -198,10 +311,9 @@ Deno.serve(async (req) => {
         //     The charged price is recorded as-is so records match the drawer,
         //     and the discrepancy goes to the audit log for review.
         //
-        // offlineCreatedAt is destructured further down this function, so it is
-        // read directly here - referencing it at this point would throw.
-        const takenAt = offlineOrderData.created_at ? new Date(offlineOrderData.created_at) : new Date();
-        const pricedAt = Number.isNaN(takenAt.getTime()) ? new Date() : takenAt;
+        const pricedAt = takenOffline(offlineOrderData.created_at) || new Date();
+        const shopTz = regionClockTz(restaurants[0]);
+        const staff = await staffForSale(base44, offlineOrderData, offlineOrderData.restaurant_id, pricedAt);
         const priceFlags = [];
 
         const verifiedItems = offlineOrderData.items.map(cartItem => {
@@ -254,7 +366,7 @@ Deno.serve(async (req) => {
             } else {
                 // Manager threshold check
                 const pct = serverSubtotal > 0 ? (clientDiscount / serverSubtotal) * 100 : 0;
-                if (pct > MANAGER_MAX_PCT || clientDiscount > MANAGER_MAX_FIXED) {
+                if (overManagerPct(clientDiscount, serverSubtotal, MANAGER_MAX_PCT, restaurants[0]) || clientDiscount > MANAGER_MAX_FIXED) {
                     console.warn(`[OFFLINE-SYNC] Discount ${clientDiscount} exceeds manager threshold (${pct.toFixed(1)}%). Capped. restaurant=${offlineOrderData.restaurant_id} user=${user.email}`);
                     approvedDiscount = Math.min(clientDiscount, MANAGER_MAX_FIXED);
                 } else {
@@ -289,12 +401,14 @@ Deno.serve(async (req) => {
                     couponValidationNote = `Coupon "${rawCouponCode}" is not valid for this restaurant`;
                     console.warn(`[OFFLINE-SYNC] ${couponValidationNote}. restaurant=${offlineOrderData.restaurant_id} user=${user.email}`);
                 } else {
-                    // Date range checks
-                    const now = new Date();
-                    if (coupon.valid_from && new Date(coupon.valid_from) > now) {
+                    // Date range checks, at the time of the sale: the customer has
+                    // already paid, and a coupon that ran out before the connection
+                    // came back was still good when it was used.
+                    const now = pricedAt;
+                    if (coupon.valid_from && couponValidFromInstant(coupon.valid_from, shopTz) > now) {
                         couponValidationNote = `Coupon "${rawCouponCode}" is not yet valid`;
                         console.warn(`[OFFLINE-SYNC] ${couponValidationNote}. restaurant=${offlineOrderData.restaurant_id} user=${user.email}`);
-                    } else if (coupon.valid_until && new Date(coupon.valid_until) < now) {
+                    } else if (coupon.valid_until && couponValidUntilInstant(coupon.valid_until, shopTz) < now) {
                         couponValidationNote = `Coupon "${rawCouponCode}" has expired (valid_until)`;
                         console.warn(`[OFFLINE-SYNC] ${couponValidationNote}. restaurant=${offlineOrderData.restaurant_id} user=${user.email}`);
                     } else if (coupon.expires_at && new Date(coupon.expires_at) < now) {
@@ -340,7 +454,7 @@ Deno.serve(async (req) => {
                                 } else if (coupon.discount_type === 'fixed') {
                                     approvedCouponDiscount = coupon.discount_value || 0;
                                 }
-                                approvedCouponDiscount = parseFloat(Math.min(approvedCouponDiscount, serverSubtotal).toFixed(2));
+                                approvedCouponDiscount = roundDiscount(Math.min(approvedCouponDiscount, coupon.loyalty_owner ? serverSubtotal : serverSubtotal * MAX_COUPON_DISCOUNT_RATIO), restaurants[0]);
                                 approvedCouponCode = rawCouponCode;
                                 approvedCouponId = coupon.id;
                             }
@@ -353,7 +467,7 @@ Deno.serve(async (req) => {
                             } else if (coupon.discount_type === 'fixed') {
                                 approvedCouponDiscount = coupon.discount_value || 0;
                             }
-                            approvedCouponDiscount = parseFloat(Math.min(approvedCouponDiscount, serverSubtotal).toFixed(2));
+                            approvedCouponDiscount = roundDiscount(Math.min(approvedCouponDiscount, coupon.loyalty_owner ? serverSubtotal : serverSubtotal * MAX_COUPON_DISCOUNT_RATIO), restaurants[0]);
                             approvedCouponCode = rawCouponCode;
                             approvedCouponId = coupon.id;
                         }
@@ -389,11 +503,32 @@ Deno.serve(async (req) => {
         for (const flag of priceFlags) validationIssues.push(`Price below menu: ${flag}`);
 
         const needsReview = validationIssues.length > 0;
-        const syncValidationNotes = validationIssues.join('; ');
+        // Told, not flagged: the PIN was right, but no server saw it.
+        const syncValidationNotes = [...validationIssues,
+            ...(staff?.checked_on_till ? [`${staff.staff_name} signed in while the till was offline`] : [])].join('; ');
 
         // ── COMPUTE FINAL TOTAL ────────────────────────────────────────────────
         const totalDiscount = approvedDiscount + approvedCouponDiscount;
         const serverTotal = Math.max(0, serverSubtotal - totalDiscount);
+
+        // ── Tip and how it was paid (mirrors posCreateOrder) ───────────────────
+        // These used to be lost: an offline sale came back with no tip, and a
+        // split payment counted as cash for the whole bill. Card is the exact
+        // figure and cash the rest, so cash + card always equals total + tip.
+        // Unlike a live sale nothing is refused - the money is already in the till.
+        const tipSent = Number(offlineOrderData.tip_amount || 0);
+        const tipAmount = Number.isFinite(tipSent) && tipSent > 0 ? Math.round(tipSent * 100) / 100 : 0;
+        let cashAmount;
+        let cardAmount;
+        const cardSent = Number(offlineOrderData.card_amount);
+        if (offlineOrderData.payment_method && offlineOrderData.card_amount !== undefined && offlineOrderData.card_amount !== null
+            && Number.isFinite(cardSent) && cardSent >= 0) {
+            const owed = Math.round((serverTotal + tipAmount) * 100) / 100;
+            cardAmount = Math.min(Math.round(cardSent * 100) / 100, owed);
+            cashAmount = Math.round((owed - cardAmount) * 100) / 100;
+        }
+        const terminal = Number.isInteger(Number(offlineOrderData.terminal)) && Number(offlineOrderData.terminal) > 0
+            ? Number(offlineOrderData.terminal) : undefined;
 
         // Strip client-supplied financial fields — we recompute them
         const {
@@ -405,7 +540,12 @@ Deno.serve(async (req) => {
             restaurant_earnings: _re,
             coupon_code: _cc,
             synced: _synced,
-            created_at: offlineCreatedAt,
+            created_at: _createdAt,
+            staff_session: _staffSession,
+            offline_staff_id: _offlineStaffId,
+            staff_id: _staffId,
+            staff_name: _staffName,
+            staff_role: _staffRole,
             ...safeOrderData
         } = offlineOrderData;
 
@@ -436,7 +576,20 @@ Deno.serve(async (req) => {
             coupon_code: approvedCouponCode || undefined,
             total: serverTotal,
             offline_created: true,
-            offline_created_at: offlineCreatedAt || new Date().toISOString(),
+            // When the sale was taken. Reports and the cash drawer go by this, not by
+            // created_date, which is when it synced.
+            offline_created_at: pricedAt.toISOString(),
+            offline_created_by: staff?.staff_id || user.email,
+            offline_created_by_name: staff?.staff_name || undefined,
+            offline_created_by_role: staff?.role || undefined,
+            staff_id: staff?.staff_id || undefined,
+            staff_name: staff?.staff_name || undefined,
+            staff_role: staff?.role || undefined,
+            tip_amount: tipAmount,
+            tip_method: tipAmount > 0 ? (offlineOrderData.tip_method === 'card' ? 'card' : 'cash') : undefined,
+            cash_amount: cashAmount,
+            card_amount: cardAmount,
+            terminal,
             offline_synced_at: new Date().toISOString(),
             needs_review: needsReview,
             sync_validation_notes: syncValidationNotes || undefined,

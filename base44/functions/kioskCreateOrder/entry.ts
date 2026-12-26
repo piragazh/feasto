@@ -71,9 +71,9 @@ function qrPaymentMethod(wallet) {
 }
 
 
-/** Today's date in the UK, as YYYY-MM-DD. */
-function ukDay(date) {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+/** The date on the restaurant's clock (UK unless its country says otherwise), as YYYY-MM-DD. */
+function dayOnClock(date, timeZone = 'Europe/London') {
+    return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 }
 
 /** The number after the highest used today. Pure - tested on its own. */
@@ -96,15 +96,15 @@ function nextSequence(numbersToday) {
  * the same instant could compute the same number. The candidate is therefore
  * checked against today's numbers and bumped until it is free.
  */
-async function nextKioskOrderNumber(base44, restaurantId) {
-    const today = ukDay(new Date());
+async function nextKioskOrderNumber(base44, restaurantId, timeZone = 'Europe/London') {
+    const today = dayOnClock(new Date(), timeZone);
     const recent = await base44.asServiceRole.entities.Order.filter(
         { restaurant_id: restaurantId, order_source: 'kiosk' }, '-created_date', 500,
     );
     const todays = (recent || []).filter(o => {
         const raw = String(o.created_date || '');
         const d = new Date(/Z|[+-]\d\d:?\d\d$/.test(raw) ? raw : raw + 'Z');
-        return Number.isFinite(d.getTime()) && ukDay(d) === today;
+        return Number.isFinite(d.getTime()) && dayOnClock(d, timeZone) === today;
     });
     const used = new Set(todays.map(o => o.order_number));
     let candidate = nextSequence(todays.map(o => o.order_number));
@@ -728,7 +728,7 @@ Deno.serve(async (req) => {
         // shared a number - and with no receipt printer, the number on screen is
         // the customer's ONLY record. Sequential numbers also read and shout more
         // easily at collection, which is why kiosks count up.
-        const orderNum = await nextKioskOrderNumber(base44, restaurantId);
+        const orderNum = await nextKioskOrderNumber(base44, restaurantId, restaurantTz(restaurant));
 
         // For card orders, use metadata from the trusted DB record (not request fields)
         const trustedTerminalLabel = trustedTxRecord?.terminal_label || terminalLabel || 'terminal';

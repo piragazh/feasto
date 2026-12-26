@@ -94,7 +94,7 @@ function _normalizeEmail(email) {
  * Returns the session payload, or null if absent, malformed, tampered with,
  * expired, or for a different restaurant.
  */
-async function verifyStaffSession(token, restaurantId) {
+async function verifyStaffSession(token, restaurantId, at = new Date()) {
     try {
         if (!token || typeof token !== 'string') return null;
         const secret = Deno.env.get('STAFF_SESSION_SECRET');
@@ -117,7 +117,7 @@ async function verifyStaffSession(token, restaurantId) {
         if (diff !== 0) return null;
 
         const payload = JSON.parse(atob(body));
-        if (payload.exp && new Date(payload.exp) < new Date()) return null;
+        if (payload.exp && new Date(payload.exp) < at) return null;
         if (restaurantId && payload.restaurant_id !== restaurantId) return null;
         return payload;
     } catch {
@@ -223,6 +223,27 @@ async function restaurantForRegion(base44, restaurantId) {
 }
 // region-limits:end
 
+// region-whole:start
+// SYNC RULE: server copy of wholeMoney and roundDiscount (src/lib/region.js).
+// Every copy must be identical to scripts/region-whole.snippet.js;
+// scripts/check-region.mjs enforces it and compares it with region.js.
+// Where cash has no small coins (Sri Lanka) a discount worked out from a
+// percentage is a whole amount; everywhere else it is to the penny, as before.
+const REGION_WHOLE_MONEY = { GB: false, LK: true };
+function wholeMoney(restaurant) {
+    const c = typeof restaurant?.country === 'string' ? restaurant.country.trim().toUpperCase() : '';
+    return REGION_WHOLE_MONEY[c] === true;
+}
+function roundDiscount(amount, restaurant) {
+    const n = Number(amount) || 0;
+    return wholeMoney(restaurant) ? Math.round(n) : parseFloat(n.toFixed(2));
+}
+/** Over the manager's percentage? Compared as the money the till works out: 20% of 12.99 is 2.60, which is allowed. */
+function overManagerPct(discount, subtotal, maxPct, restaurant) {
+    return subtotal > 0 && discount > roundDiscount((subtotal * maxPct) / 100, restaurant) + 0.001;
+}
+// region-whole:end
+
 // Till order numbers - server side of src/lib/pos-order-number.js. The till
 // makes the number (P-023, P2-023 on till 2) so it is on the receipt that
 // prints before this save finishes; a valid one is kept as sent. An order with
@@ -252,6 +273,71 @@ async function serverTillNumber(base44, restaurantId, terminal, timeZone) {
     return `${prefix}-${String(max + 1).padStart(3, '0')}`;
 }
 
+/**
+ * When a sale kept on a till with no connection was really taken, or null for
+ * an ordinary one. Never in the future, and never older than 31 days: a tablet
+ * with a wrong clock must not put today's sale in another month.
+ */
+function takenOffline(value) {
+    if (!value) return null;
+    const t = new Date(value).getTime();
+    if (!Number.isFinite(t)) return null;
+    const now = Date.now();
+    return new Date(t > now || t < now - 31 * 24 * 60 * 60 * 1000 ? now : t);
+}
+
+/**
+ * Who took it: the signed PIN session, judged at the time of the sale (it has
+ * often run out by the time the connection returns). A PIN checked on the till
+ * while offline has no signed session, so that staff member is looked up by id
+ * instead - at this restaurant only - and marked as checked on the till.
+ */
+async function staffForSale(base44, body, restaurantId, takenAt) {
+    const signed = await verifyStaffSession(body.staff_session, restaurantId, takenAt || new Date());
+    if (signed) return signed;
+    const id = takenAt && typeof body.offline_staff_id === 'string' ? body.offline_staff_id : '';
+    if (!id) return null;
+    try {
+        const m = (await base44.asServiceRole.entities.StaffMember.filter({ id, restaurant_id: restaurantId }))?.[0];
+        return m ? { staff_id: m.id, staff_name: m.full_name, role: m.role, checked_on_till: true } : null;
+    } catch { return null; }
+}
+
+// Coupon date rules: MIRROR of src/lib/order-logic.js - a typed date means a
+// whole day on the restaurant's clock (scripts/check-coupon-dates.mjs).
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function zoneOffsetMinutes(t, timeZone) {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone, hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }).formatToParts(new Date(t));
+    const g = (k) => Number(parts.find(p => p.type === k).value);
+    return (Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second')) - t) / 60000;
+}
+
+/** Midnight on this clock at the start of a date-only value. */
+function startOfDayIn(y, m, d, timeZone) {
+    const guess = Date.UTC(y, m - 1, d, 0, 0, 0);
+    let t = guess - zoneOffsetMinutes(guess, timeZone) * 60000;
+    t = guess - zoneOffsetMinutes(t, timeZone) * 60000;      // second pass for clock-change days
+    return t;
+}
+
+function couponValidFromInstant(value, timeZone = 'Europe/London') {
+    const m = DATE_ONLY.exec(String(value || '').trim());
+    if (!m) return new Date(value);
+    return new Date(startOfDayIn(+m[1], +m[2], +m[3], timeZone));
+}
+
+function couponValidUntilInstant(value, timeZone = 'Europe/London') {
+    const m = DATE_ONLY.exec(String(value || '').trim());
+    if (!m) return new Date(value);
+    // The last instant of that day: the next day's start, minus 1ms.
+    const nextDay = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + 1));
+    return new Date(startOfDayIn(nextDay.getUTCFullYear(), nextDay.getUTCMonth() + 1, nextDay.getUTCDate(), timeZone) - 1);
+}
+
 Deno.serve(async (req) => {
     try {
         const orderData = await req.json().catch(() => ({}));
@@ -270,7 +356,9 @@ Deno.serve(async (req) => {
 
         // Who is actually operating the till. Verified from the signed session
         // token; the request body's own staff fields are ignored entirely.
-        const staffSession = await verifyStaffSession(orderData.staff_session, orderData.restaurant_id);
+        // takenAt is set only for a table order kept on a till with no connection.
+        const takenAt = orderData.offline_id ? takenOffline(orderData.offline_created_at) : null;
+        const staffSession = await staffForSale(base44, orderData, orderData.restaurant_id, takenAt);
 
         // NOTE: `total` is deliberately NOT required.
         //
@@ -367,7 +455,9 @@ Deno.serve(async (req) => {
         // needs the POS customization and meal-upgrade pricing mirrored here,
         // and getting that wrong would reprice legitimate orders - so it is a
         // separate, deliberate step rather than something rushed in here.
-        const now = new Date();
+        // An order taken while offline is judged by the menu at the time it was taken:
+        // breakfast ordered at 11:20 must not be refused because it synced at 11:40.
+        const now = takenAt || new Date();
         const menuById = new Map((menuItems || []).map(m => [m.id, m]));
 
         const verifiedItems = [];
@@ -455,7 +545,7 @@ Deno.serve(async (req) => {
                 approvedDiscount = clientDiscount;
             } else {
                 const pct = serverSubtotal > 0 ? (clientDiscount / serverSubtotal) * 100 : 0;
-                if (pct > MANAGER_MAX_PCT || clientDiscount > MANAGER_MAX_FIXED) {
+                if (overManagerPct(clientDiscount, serverSubtotal, MANAGER_MAX_PCT, restaurants[0]) || clientDiscount > MANAGER_MAX_FIXED) {
                     console.warn(`[POS] discount ${clientDiscount} exceeds manager threshold (${pct.toFixed(1)}%). Rejected. restaurant=${orderData.restaurant_id} user=${user.email}`);
                     return Response.json({
                         error: `This discount exceeds the manager limit (${MANAGER_MAX_PCT}% or ${MONEY_PREFIX}${MANAGER_MAX_FIXED}) and needs admin approval. The order has not been placed.`,
@@ -547,10 +637,10 @@ Deno.serve(async (req) => {
                 }
 
                 // Date range
-                if (coupon.valid_from && new Date(coupon.valid_from) > now) {
+                if (coupon.valid_from && couponValidFromInstant(coupon.valid_from, posTz) > now) {
                     return Response.json({ error: `Coupon "${code}" is not yet valid` }, { status: 400 });
                 }
-                if (coupon.valid_until && new Date(coupon.valid_until) < now) {
+                if (coupon.valid_until && couponValidUntilInstant(coupon.valid_until, posTz) < now) {
                     return Response.json({ error: `Coupon "${code}" has expired` }, { status: 400 });
                 }
                 if (coupon.expires_at && new Date(coupon.expires_at) < now) {
@@ -647,7 +737,7 @@ Deno.serve(async (req) => {
                 couponUsageCounts.push(vc.coupon.usage_count || 0);
                 console.log(`[POS-COUPON] Applied code="${vc.coupon.code}" type=${vc.coupon.discount_type} contribution=£${contribution.toFixed(2)}`);
             }
-            approvedCouponDiscount = parseFloat(accumulated.toFixed(2));
+            approvedCouponDiscount = roundDiscount(accumulated, restaurants[0]);
         }
 
         // Total discount = manual XOR coupon (mutually exclusive, enforced above)
@@ -713,6 +803,9 @@ Deno.serve(async (req) => {
             restaurant_earnings: _re,
             coupon_code: _cc,
             coupon_codes: _ccs,
+            staff_session: _ss,
+            offline_staff_id: _osi,
+            offline_created_at: _oca,
             ...safeOrderData
         } = orderData;
 
@@ -744,6 +837,14 @@ Deno.serve(async (req) => {
         const order = await base44.asServiceRole.entities.Order.create({
             ...safeOrderData,
             order_number: orderNumber,
+            ...(takenAt ? {
+                offline_created: true,
+                offline_created_at: takenAt.toISOString(),
+                offline_synced_at: new Date().toISOString(),
+                offline_created_by: staffSession?.staff_id || user.email,
+                offline_created_by_name: staffSession?.staff_name || undefined,
+                offline_created_by_role: staffSession?.role || undefined,
+            } : {}),
             marketing_opt_in: marketingOptIn,
             // Stamp the channel server-side. The Order entity defaults
             // order_source to 'online', and neither the POS client nor this
