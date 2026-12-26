@@ -98,8 +98,22 @@ const UK_NOTES = [5, 10, 20, 50];
  *
  * INVARIANT: every option is strictly greater than the amount owed. A button
  * that produces a short payment is worse than no button.
+ *
+ * steps: the notes a country actually hands over (region.js quickCashSteps),
+ * each giving the next amount up. On Rs 1,250 the UK rule offered Rs 1,260 and
+ * Rs 1,280; Rs 100 / 500 / 1,000 / 5,000 notes give 1,300, 1,500, 2,000, 5,000.
  */
-export function quickCashOptions(owed) {
+export function quickCashOptions(owed, steps = null) {
+    if (steps?.length) {
+        if (!(owed > 0)) return [...steps];
+        const up = steps.map((s) => (Math.floor(owed / s) + 1) * s);
+        const next = [...new Set(up)];
+        for (let k = 1; next.length < 4 && k < 20; k++) {
+            const more = up[1 % up.length] + k * steps[1 % steps.length];
+            if (!next.includes(more)) next.push(more);
+        }
+        return next.sort((a, b) => a - b).slice(0, 4);
+    }
     if (!(owed > 0)) return UK_NOTES;
     const opts = [];
 
@@ -209,11 +223,11 @@ export const TIP_PRESETS = [0, 10, 12.5, 15];
 /** Hard ceiling. A tip larger than the bill itself is almost always a keying error. */
 export const MAX_TIP_MULTIPLE = 1;
 
-/** Percentage tip on the order total, rounded to the penny. */
-export function tipFromPercent(total, percent) {
+/** Percentage tip on the order total, rounded to the penny (or the whole rupee: region.js wholeMoney). */
+export function tipFromPercent(total, percent, whole = false) {
     const t = Number(total || 0), p = Number(percent || 0);
     if (!(t > 0) || !(p > 0)) return 0;
-    return Math.round(t * p) / 100;
+    return whole ? Math.round((t * p) / 100) : Math.round(t * p) / 100;
 }
 
 /**

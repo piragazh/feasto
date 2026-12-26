@@ -96,12 +96,20 @@ function buildPerPrinterConfig(globalCfg, printerConfig) {
     };
 }
 
-function restaurantPayload(restaurant) {
+/**
+ * What the server and the print agent need to build a receipt. The country and
+ * time zone decide its currency and clock: without them a Sri Lankan receipt
+ * sent to a network printer came out in £ and UK time.
+ */
+export function restaurantPayload(restaurant) {
     return {
         name: restaurant?.name || '',
         address: restaurant?.address || '',
         phone: restaurant?.phone || '',
         logo_url: restaurant?.logo_url || '',
+        country: restaurant?.country || null,
+        timezone: restaurant?.timezone || null,
+        vat_number: restaurant?.vat_number || null,
     };
 }
 

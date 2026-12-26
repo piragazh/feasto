@@ -3,7 +3,7 @@ import { base44 } from '@/api/base44Client';
 import { Button } from "@/components/ui/button";
 import { DollarSign, CreditCard, AlertCircle, Trash2, WifiOff, CheckCircle, XCircle, Loader2, Monitor, FileText, Tag, Printer, ArrowLeft, Banknote, Keyboard } from 'lucide-react';
 import { toast } from 'sonner';
-import NumericKeypad from './NumericKeypad';
+import NumericKeypad, { keypadValue, keypadRaw } from './NumericKeypad';
 import POSDiscountPanel from './POSDiscountPanel';
 import ApplyPromotionDialog from './ApplyPromotionDialog';
 import POSLoyaltyPanel from './POSLoyaltyPanel';
@@ -12,7 +12,7 @@ import { publishCustomerDisplay } from './CustomerDisplay';
 import { printWithCentralizedConfig, hasPrinterForChannel, openCashDrawer } from '@/lib/printUtils';
 import { isNetworkError } from '@/lib/networkStatus';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
-import { TIP_PRESETS, tipFromPercent } from '@/lib/pos-money-logic';
+import { TIP_PRESETS, tipFromPercent, quickCashOptions } from '@/lib/pos-money-logic';
 import { POS_RADIUS, POS_TEXT, POS_TOUCH, POS_FOCUS, POS_TRANSITION } from '@/lib/posDesign';
 import { playSuccess, playError, playAlert } from '@/lib/posSound';
 import { staffErrorMessage } from '@/lib/function-errors';
@@ -26,26 +26,12 @@ import {
     AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useMoney } from '@/lib/MoneyContext';
-import { hasCardPayments, getRestaurantTimeZone } from '@/lib/region';
+import { hasCardPayments, getRestaurantTimeZone, getRegion } from '@/lib/region';
 import { nextTillNumber, seedTillNumber } from '@/lib/pos-order-number';
 
 // Till order numbers are topped up from the day's saved orders once per till
 // per session, not on every sale (see src/lib/pos-order-number.js).
 const seededTills = new Set();
-
-/**
- * Quick-cash denominations, generated from the amount still owed.
- *
- * A fixed [5, 10, 20, 50] list is wrong most of the time: on an £8.99 bill the
- * £5 button cannot cover it, and on a £62 bill every button is useless. Cashiers
- * then fall back to the keypad, which is slower and more error-prone during a rush.
- *
- * What staff are actually handed is a small number of realistic notes, so we
- * offer: the next round pound up, then the realistic UK notes above the total,
- * de-duplicated and capped at four. Every option is >= the amount owed, so no
- * button can produce a short payment.
- */
-const UK_NOTES = [5, 10, 20, 50];
 
 /**
  * The payment screen in the new POS design - the same keys as the classic t,
@@ -97,37 +83,10 @@ const ORDER_TYPE_LABEL = {
     phone_collection: 'Phone · collection', phone_delivery: 'Phone · delivery',
 };
 
-export function quickCashOptions(owed) {
-    if (!(owed > 0)) return UK_NOTES;
-    const opts = [];
-
-    // Next whole pound (e.g. £8.99 -> £9) - the commonest "here's the coins" case
-    const nextPound = Math.ceil(owed);
-    if (nextPound > owed) opts.push(nextPound);
-
-    // Next multiple of 5 (e.g. £8.99 -> £10, £62 -> £65)
-    const nextFive = Math.ceil(owed / 5) * 5;
-    if (nextFive > owed) opts.push(nextFive);
-
-    // Realistic notes above the total
-    for (const note of UK_NOTES) {
-        if (note > owed) opts.push(note);
-    }
-
-    // Pad with progressively rounder figures so we always fill the four slots -
-    // an exact total like £10.00 or £47.00 otherwise yields only one or two
-    // buttons and leaves dead space in the grid.
-    for (const step of [10, 20, 50, 100]) {
-        const rounded = Math.ceil(owed / step) * step;
-        if (rounded > owed) opts.push(rounded);
-        opts.push(rounded + step);
-    }
-
-    return [...new Set(opts)].filter(v => v > owed).sort((a, b) => a - b).slice(0, 4);
-}
-
 export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, onPaymentComplete, onBackToCart, restaurantId, restaurantName, orderType, posTheme = 'dark', discount: initialDiscount, onApplyDiscount, onRemoveDiscount, restaurant, skipOrderCreation = false, existingOrderIds: existingOrderIdsProp = null, onSettleBill = null, phoneDetails = {}, quickSale = false, terminal = null, ticketTitle = null, ticketActions = null }) {
-    const { money, prefix } = useMoney();
+    const { money, prefix, country } = useMoney();
+    const { wholeMoney, quickCashSteps } = getRegion(country);
+    const toRaw = (amount) => keypadRaw(amount, wholeMoney);
     // A table's bill, held as it was the moment it was paid. The table screen
     // reloads its orders every few seconds and paid ones drop off, which would
     // empty this screen while the cashier is still reading the change.
@@ -319,7 +278,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
     const totalPaid = payments.reduce((s, p) => s + p.amount, 0);
     const remaining = Math.max(0, amountDue - totalPaid);
     // Denominations recalculate as the amount owed changes (split payments, part-cash).
-    const quickCash = quickCashOptions(remaining);
+    const quickCash = quickCashOptions(remaining, quickCashSteps);
 
     /**
      * Phone orders need a contactable customer.
@@ -351,12 +310,12 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
         if (!quickSale || quickSalePrimed.current || remaining <= 0) return;
         quickSalePrimed.current = true;
         setTenderType('cash');
-        setRawValue(String(Math.round(remaining * 100)));
+        setRawValue(toRaw(remaining));
         setActiveMethod('cash');
         setShowCashConfirm(true);
     }, [quickSale, remaining]);
     const change = totalPaid - amountDue;
-    const numericInput = rawValue === '' ? 0 : parseInt(rawValue, 10) / 100;
+    const numericInput = keypadValue(rawValue, wholeMoney);
 
     // Sync to customer display whenever relevant state changes
     React.useEffect(() => {
@@ -636,7 +595,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                 coupon_code: coupon?.coupon_code || undefined,
                 total: effectiveTotal,
                 status: 'confirmed',
-                order_type: (() => { const isPh = orderType === 'phone_collection' || orderType === 'phone_delivery'; return isPh ? (orderType === 'phone_delivery' ? 'delivery' : 'collection') : (orderType || 'collection'); })(),
+                order_type: (() => { const isPh = orderType === 'phone_collection' || orderType === 'phone_delivery'; return isPh ? (orderType === 'phone_delivery' ? 'delivery' : 'collection') : (orderType || (skipOrderCreation ? 'dine_in' : 'collection')); })(),
+                ...(skipOrderCreation && ticketTitle ? { table_number: ticketTitle } : {}),
                 payment_method: finalPayments.length === 1 ? finalPayments[0].method : 'cash',
                 notes: (() => {
                     const isPh = orderType === 'phone_collection' || orderType === 'phone_delivery';
@@ -738,7 +698,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
     // Cash quick button — always pre-fill keypad and show confirm dialog
     const handleQuickCash = (amount) => {
         setActiveMethod('cash');
-        setRawValue(String(Math.round(amount * 100)));
+        setRawValue(toRaw(amount));
         setShowCashConfirm(true);
     };
 
@@ -836,7 +796,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             discount: alreadyOff + manualDiscountAmount + couponDiscountAmount,
             total: effectiveTotal,
             payment_method: payments.length === 1 ? payments[0].method : 'cash',
-            order_type: orderType || 'takeaway',
+            order_type: orderType || (skipOrderCreation ? 'dine_in' : 'takeaway'),
+                                    ...(skipOrderCreation && ticketTitle ? { table_number: ticketTitle } : {}),
             notes: payments.length > 1 ? payments.map(p => `${p.method}: ${money(p.amount)}`).join(', ') : undefined,
         };
         try {
@@ -851,13 +812,12 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
     const itemCount = cart.reduce((n, i) => n + (Number(i.quantity) || 0), 0);
     const changeOwed = Math.max(0, totalPaid - amountDue);
     const startExactCash = () => {
-        const pence = Math.round(remaining * 100);
-        setRawValue(pence > 0 ? String(pence) : '');
+        setRawValue(remaining > 0 ? toRaw(remaining) : '');
         setActiveMethod('cash');
         setShowCashConfirm(true);
     };
     const startFullCard = () => {
-        setRawValue(String(Math.round(remaining * 100)));
+        setRawValue(toRaw(remaining));
         setActiveMethod('card');
         setShowCardConfirm(true);
     };
@@ -1031,7 +991,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                                 <PosSectionLabel right={tipAmount > 0 && <span className="text-sm font-bold tabular-nums text-pos-text">+{money(tipAmount)}</span>}>Tip</PosSectionLabel>
                                 <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label="Tip amount">
                                     {TIP_PRESETS.map(pct => {
-                                        const value = tipFromPercent(effectiveTotal, pct);
+                                        const value = tipFromPercent(effectiveTotal, pct, wholeMoney);
                                         const selected = Math.abs(tipAmount - value) < 0.005;
                                         return (
                                             <button key={pct} type="button" role="radio" aria-checked={selected}
@@ -1122,7 +1082,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                 {activeMethod === 'card' && (
                     <div className="mt-4 flex flex-col gap-3">
                         <div className="grid grid-cols-2 gap-3">
-                            <PosButton variant="primary" size="hero" onClick={() => { setRawValue(String(Math.round(remaining * 100))); setShowCardConfirm(true); }}>
+                            <PosButton variant="primary" size="hero" onClick={() => { setRawValue(toRaw(remaining)); setShowCardConfirm(true); }}>
                                 Full {money(remaining)}
                             </PosButton>
                             <PosButton variant="secondary" size="hero" disabled={numericInput <= 0} onClick={() => setShowCardConfirm(true)}>
@@ -1175,7 +1135,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                                     discount: alreadyOff + manualDiscountAmount + couponDiscountAmount,
                                     total: effectiveTotal,
                                     payment_method: payments.length === 1 ? payments[0].method : 'cash',
-                                    order_type: orderType || 'takeaway',
+                                    order_type: orderType || (skipOrderCreation ? 'dine_in' : 'takeaway'),
+                                    ...(skipOrderCreation && ticketTitle ? { table_number: ticketTitle } : {}),
                                     notes: payments.length > 1 ? payments.map(p => `${p.method}: ${money(p.amount)}`).join(', ') : undefined,
                                 };
                                 try {
@@ -1342,7 +1303,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                                 </p>
                                 <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label="Tip amount">
                                     {TIP_PRESETS.map(pct => {
-                                        const value = tipFromPercent(effectiveTotal, pct);
+                                        const value = tipFromPercent(effectiveTotal, pct, wholeMoney);
                                         const selected = Math.abs(tipAmount - value) < 0.005;
                                         return (
                                             <button
@@ -1400,8 +1361,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                         </div>
 
                         <Button onClick={() => {
-                            const pence = Math.round(remaining * 100);
-                            setRawValue(pence > 0 ? String(pence) : '');
+                            setRawValue(remaining > 0 ? toRaw(remaining) : '');
                             setActiveMethod('cash');
                             setShowCashConfirm(true);
                         }} className={`w-full ${POS_TOUCH.control} ${POS_RADIUS.control} text-sm font-bold ${POS_TRANSITION} ${POS_FOCUS} ${t.inactBtn} mb-3`}>
@@ -1423,7 +1383,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                         {/* The primary action always matches the selected tender. */}
                         {tenderType === 'card' && (
                             <Button onClick={() => {
-                                setRawValue(String(Math.round(remaining * 100)));
+                                setRawValue(toRaw(remaining));
                                 setActiveMethod('card');
                                 setShowCardConfirm(true);
                             }} disabled={blockedForPhoneDetails} className={`w-full h-16 text-xl font-bold mt-auto disabled:opacity-40 ${t.cardBtn}`}>
@@ -1439,7 +1399,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                         <p className="text-green-500 text-sm font-semibold">Cash payment — enter amount</p>
                         <div className="grid grid-cols-4 gap-1.5 mb-1">
                             {quickCash.map(amt => (
-                                <Button key={amt} onClick={() => setRawValue(String(amt * 100))}
+                                <Button key={amt} onClick={() => setRawValue(toRaw(amt))}
                                     className={`pos-quick-cash ${POS_TOUCH.control} ${POS_RADIUS.control} text-sm font-bold ${numericInput === amt ? 'bg-green-600 text-white border-green-600' : t.inactBtn}`}>
                                     {prefix}{amt}
                                 </Button>
@@ -1457,7 +1417,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                     <div className="flex flex-col gap-3">
                         <p className="text-blue-500 text-sm font-semibold">Card payment</p>
                         <div className="grid grid-cols-2 gap-3">
-                            <Button onClick={() => { setRawValue(String(Math.round(remaining * 100))); setShowCardConfirm(true); }}
+                            <Button onClick={() => { setRawValue(toRaw(remaining)); setShowCardConfirm(true); }}
                                 className={`h-14 text-sm font-bold ${t.cardBtn}`}>
                                 Full remaining<br/>{money(remaining)}
                             </Button>

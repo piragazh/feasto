@@ -3,6 +3,7 @@ import { base44 } from '@/api/base44Client';
 import { toast } from 'sonner';
 import { Banknote, CreditCard, Monitor, Search, X, Loader2, Clock } from 'lucide-react';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
+import { useMoney } from '@/lib/MoneyContext';
 import { isAwaitingKioskPayment, findByOrderNumber, paymentFailureNotice } from '@/lib/kiosk-payment';
 
 // Re-exported so existing imports keep working.
@@ -30,6 +31,7 @@ const minutesSince = (iso) => {
 };
 
 export default function POSKioskPaymentLane({ orders = [], restaurantId, terminal, onPaid, isDark = true }) {
+    const { money } = useMoney();
     const [query, setQuery] = useState('');
     const [selected, setSelected] = useState(null);
     const [paying, setPaying] = useState(null);      // 'cash' | 'card' while in flight
@@ -130,7 +132,7 @@ export default function POSKioskPaymentLane({ orders = [], restaurantId, termina
                                     {o.order_number || o.id.slice(-4)}
                                 </span>
                                 <span className="text-accent-500 font-bold text-xl tabular-nums">
-                                    &pound;{Number(o.total || 0).toFixed(2)}
+                                    {money(Number(o.total || 0))}
                                 </span>
                                 <span className={`mt-auto pt-1 flex items-center gap-1 text-xs ${mins >= 10 ? 'text-amber-400 font-semibold' : sub}`}>
                                     <Clock className="h-3 w-3" />
@@ -165,7 +167,7 @@ export default function POSKioskPaymentLane({ orders = [], restaurantId, termina
                             {(selected.items || []).map((it, i) => (
                                 <li key={i} className="flex justify-between gap-3">
                                     <span className="truncate">{it.quantity}&times; {it.name}</span>
-                                    <span className="tabular-nums">&pound;{(Number(it.price || 0) * Number(it.quantity || 1)).toFixed(2)}</span>
+                                    <span className="tabular-nums">{money(Number(it.price || 0) * Number(it.quantity || 1))}</span>
                                 </li>
                             ))}
                         </ul>
@@ -173,7 +175,7 @@ export default function POSKioskPaymentLane({ orders = [], restaurantId, termina
                         <div className={`flex items-baseline justify-between border-t ${isDark ? 'border-white/10' : 'border-gray-200'} pt-3 mb-5`}>
                             <span className={`font-semibold ${sub}`}>To pay</span>
                             <span className="text-4xl font-extrabold text-accent-500 tabular-nums pos-display">
-                                &pound;{Number(selected.total || 0).toFixed(2)}
+                                {money(Number(selected.total || 0))}
                             </span>
                         </div>
 

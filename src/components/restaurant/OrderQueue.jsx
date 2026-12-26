@@ -175,11 +175,7 @@ export default function OrderQueue({ restaurantId, onOrderUpdate }) {
             printer_width: agentPrinterCfg.printer_width || '80mm',
             template: agentPrinterCfg.template || 'standard',
             order_data: order,
-            restaurant_data: {
-                name: restaurant?.name,
-                address: restaurant?.address,
-                logo_url: restaurant?.logo_url,
-            },
+            restaurant_data: restaurantPayload(restaurant),
             config: agentPrinterCfg,
         });
         toast.success('Print job sent to Android agent 📲');

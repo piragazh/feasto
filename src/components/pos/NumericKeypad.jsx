@@ -3,19 +3,29 @@ import { Button } from '@/components/ui/button';
 import { Delete } from 'lucide-react';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { getRegion } from '@/lib/region';
 
 /**
  * String-based numeric keypad — avoids the "typing 0 resets to 0" bug.
  * `rawValue` is a string like "1050" meaning £10.50 (last two digits = pence).
+ *
+ * Where cash has no small coins (region.js wholeMoney, Sri Lanka) it is the
+ * amount itself: "2000" is Rs 2,000. Typing 2000 used to give Rs 20.00.
  */
+export const keypadValue = (raw, whole = false) => (raw === '' ? 0 : whole ? Number(raw) || 0 : parseInt(raw, 10) / 100);
+export const keypadRaw = (amount, whole = false) => String(whole ? Math.round(amount * 100) / 100 : Math.round(amount * 100));
+
 export default function NumericKeypad({ rawValue = '', onRawChange, onComplete, isDark = true }) {
-    const { money } = useMoney();
+    const { money, country } = useMoney();
+    const whole = getRegion(country).wholeMoney;
     const v2 = usePosV2();
-    const numericValue = rawValue === '' ? 0 : parseInt(rawValue, 10) / 100;
+    const numericValue = keypadValue(rawValue, whole);
 
     const append = (digit) => {
-        if (rawValue === '' && digit === '0') return; // don't allow leading zeros
-        const next = rawValue + digit;
+        // An exact amount with cents was filled in for them: a new digit starts afresh.
+        const typed = rawValue.includes('.') ? '' : rawValue;
+        if (typed === '' && /^0+$/.test(digit)) return; // don't allow leading zeros
+        const next = typed + digit;
         if (next.length > 7) return; // max £99999.99
         onRawChange(next);
     };

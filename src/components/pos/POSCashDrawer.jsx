@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { Wallet, ArrowDownCircle, ArrowUpCircle, Lock, AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { countTotal } from '@/lib/pos-cash-logic';
-import { getCashDenominations } from '@/lib/region';
+import { getCashDenominations, getMoneyLimits } from '@/lib/region';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
 
@@ -103,7 +103,7 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
     // ── Revealed result after a count ────────────────────────────────────────
     if (result) {
         const v = Number(result.variance || 0);
-        const tone = v === 0 ? 'text-green-400' : Math.abs(v) <= 5 ? 'text-amber-300' : 'text-red-400';
+        const tone = v === 0 ? 'text-green-400' : Math.abs(v) <= getMoneyLimits(country).cashSignOffTolerance ? 'text-amber-300' : 'text-red-400';
         return (
             <div className={`${t.panel} border rounded-2xl p-5 space-y-4`}>
                 <h3 className={`${t.text} text-lg font-bold flex items-center gap-2`}>
@@ -137,7 +137,7 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
                         <p className="text-red-300 text-sm font-semibold">This variance needs a manager to sign it off.</p>
                         <textarea
                             value={signOffNote} onChange={e => setSignOffNote(e.target.value)}
-                            placeholder={`What explains it? e.g. change given wrongly on a ${prefix}50 note`}
+                            placeholder={`What explains it? e.g. change given wrongly on a ${prefix}${getCashDenominations(country)[0]} note`}
                             className={`w-full min-h-[80px] rounded-xl p-3 text-sm ${t.input}`}
                         />
                         <button

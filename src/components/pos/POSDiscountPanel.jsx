@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Tag, X, Percent, DollarSign, AlertCircle } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { toast } from 'sonner';
+import { getRegion } from '@/lib/region';
 import { useMoney } from '@/lib/MoneyContext';
 
 const REASON_CODES = [
@@ -33,7 +34,8 @@ export default function POSDiscountPanel({
     couponActive = false, // mutual exclusion: true when a coupon is already applied
     isOffline = false, // ✨ NEW: offline mode blocks discounts entirely
 }) {
-    const { money, prefix } = useMoney();
+    const { money, prefix, country } = useMoney();
+    const { discountPicks, wholeMoney } = getRegion(country);
     const [type, setType] = useState('percentage');
     const [value, setValue] = useState('');
     const [reasonCode, setReasonCode] = useState('');
@@ -207,7 +209,7 @@ export default function POSDiscountPanel({
                 </div>
             ) : (
                 <div className="grid grid-cols-4 gap-1">
-                    {[1, 2, 5, 10].map(a => (
+                    {discountPicks.map(a => (
                         <button
                             key={a}
                             onClick={() => setValue(String(a))}
@@ -225,10 +227,10 @@ export default function POSDiscountPanel({
                     type="number"
                     min="0"
                     max={type === 'percentage' ? 100 : cartSubtotal}
-                    step={type === 'percentage' ? 1 : 0.01}
+                    step={type === 'percentage' || wholeMoney ? 1 : 0.01}
                     value={value}
                     onChange={e => setValue(e.target.value)}
-                    placeholder={type === 'percentage' ? '% e.g. 15' : `${prefix} e.g. 5.00`}
+                    placeholder={type === 'percentage' ? '% e.g. 15' : `${prefix} e.g. ${wholeMoney ? discountPicks[1] : '5.00'}`}
                     className={inputCls}
                 />
             </div>

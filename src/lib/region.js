@@ -61,6 +61,13 @@ export const REGIONS = Object.freeze({
         loyaltySpendPerPoint: 1,
         cashSignOffTolerance: 5,
         cashMaxFloat: 5000,
+        //   wholeMoney      cash has no small coins: the keypad types whole units and
+        //                   percentage discounts / tips round to a whole unit
+        //   quickCashSteps  notes the quick-cash buttons round up to (null = the UK rule)
+        //   discountPicks   fixed-discount buttons on the till
+        wholeMoney: false,
+        quickCashSteps: null,
+        discountPicks: Object.freeze([1, 2, 5, 10]),
         cashDenominations: Object.freeze([50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01]),
     }),
     LK: Object.freeze({
@@ -91,6 +98,9 @@ export const REGIONS = Object.freeze({
         cashSignOffTolerance: 500,
         // Not set by MealDrop: the UK bound scaled like the tolerance (x100).
         cashMaxFloat: 500000,
+        wholeMoney: true,
+        quickCashSteps: Object.freeze([100, 500, 1000, 5000]),
+        discountPicks: Object.freeze([50, 100, 200, 500]),
         cashDenominations: Object.freeze([5000, 2000, 1000, 500, 100, 50, 20, 10, 5, 2, 1]),
     }),
 });
