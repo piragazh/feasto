@@ -143,3 +143,16 @@ it('Sales screen, dine-in: the table is paid through the same route', async () =
   expect(settled()[0]).toMatchObject({ order_ids: ['a'], bill_total: 1200, card_amount: 1200, terminal: 2 });
   expect(orderWrites()).toHaveLength(0);
 }, 30000);
+
+// Outline buttons are white by default: white text on one is a blank box (PK STORE, 26 Dec).
+const blank = () => [...document.querySelectorAll('button')].filter(b => { const c = b.className.split(/\s+/); return c.includes('bg-background') && c.some(x => /^text-(white|gray-[1-3]00)$/.test(x)); }).map(b => b.textContent.trim());
+for (const theme of ['dark', 'light']) it(`table bill, classic design, ${theme}: every button can be read`, async () => {
+  setCase(`readable ${theme}`); const restaurant = setup([order('a')]);
+  const { default: T } = await import('@/components/pos/POSTablesView.jsx');
+  mount(<T restaurantId="r1" posTheme={theme} restaurant={restaurant} onStartOrder={() => {}} />, { restaurant, v2: false, staff: staff[3] }); await flush(150, 3);
+  fireEvent.click([...document.querySelectorAll('div')].filter(d => /^\s*1\s*\d orders?/.test(d.textContent)).pop()); await flush(120, 2);
+  for (const t of ['Back', 'Edit items', 'Move table', 'Void', 'Take']) expect(buttonByText(document.body, t), t).toBeTruthy();
+  expect(blank()).toEqual([]);
+  await click('Move table'); expect(blank()).toEqual([]); await click('Cancel');
+  await click('Take', false, 120); expect(blank()).toEqual([]);
+}, 30000);
