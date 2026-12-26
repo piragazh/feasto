@@ -189,11 +189,15 @@ Deno.serve(async (req) => {
             return Response.json({ success: false, skipped: true, message: `No alert for ${order.order_source || 'this'} order in status ${order.status}` });
         }
 
-        // One alert per order (workflow retries, double triggers)
-        const alertKey = `wa_alert_${order.id}`;
+        // The second alert, for an order still waiting after 10 minutes (notifyHealthSweep).
+        // Server callers only: anyone else gets the ordinary first alert, once.
+        const reminder = trusted && body.reminder === true;
+
+        // One alert per order (workflow retries, double triggers), and one reminder
+        const alertKey = `${reminder ? 'wa_remind' : 'wa_alert'}_${order.id}`;
         const already = await base44.asServiceRole.entities.SmsLog.filter({ idempotency_key: alertKey }, '-created_date', 5).catch(() => []);
         if (already.some((r) => ['pending', 'sent', 'delivered', 'uncertain'].includes(r.status))) {
-            return Response.json({ success: true, duplicate: true, message: 'Restaurant already alerted for this order' });
+            return Response.json({ success: true, duplicate: true, message: `Restaurant already ${reminder ? 'reminded about' : 'alerted for'} this order` });
         }
 
         // Validate order has required fields
@@ -215,7 +219,9 @@ Deno.serve(async (req) => {
 
         const orderLabel = order.order_number || order.id.slice(-6);
         const customerName = order.guest_name || order.created_by || 'Customer';
-        const messageBody = `🍽️ *New Order #${orderLabel}*\n\nCustomer: ${customerName}\nPhone: ${order.phone || 'N/A'}\nAddress: ${order.delivery_address || 'Collection'}\n\n*Items:*\n${itemsList}\n\n*Subtotal:* ${regionMoney((order.subtotal || 0), restaurant_data)}\n*Delivery:* ${regionMoney((order.delivery_fee || 0), restaurant_data)}\n*Total:* ${regionMoney(order.total, restaurant_data)}\n\nType: ${order.order_type}\nPayment: ${order.payment_method}`;
+        // The approved template is "new order" with five values; the first one carries the reminder.
+        const headline = reminder ? `${orderLabel} - REMINDER: still not accepted` : orderLabel;
+        const messageBody = `${reminder ? `⏰ *REMINDER: Order #${orderLabel} is still not accepted*` : `🍽️ *New Order #${orderLabel}*`}\n\nCustomer: ${customerName}\nPhone: ${order.phone || 'N/A'}\nAddress: ${order.delivery_address || 'Collection'}\n\n*Items:*\n${itemsList}\n\n*Subtotal:* ${regionMoney((order.subtotal || 0), restaurant_data)}\n*Delivery:* ${regionMoney((order.delivery_fee || 0), restaurant_data)}\n*Total:* ${regionMoney(order.total, restaurant_data)}\n\nType: ${order.order_type}\nPayment: ${order.payment_method}`;
 
         // Check if WhatsApp alerts are enabled for this restaurant
         if (!restaurant_data?.whatsapp_alerts_enabled) {
@@ -253,7 +259,7 @@ Deno.serve(async (req) => {
         let metaFailure = null;
         if (metaCfg) {
             const meta = await sendMetaTemplate(metaCfg, toPhone, 'mealdrop_new_order', [
-                orderLabel,
+                headline,
                 order.items.map(item => `${item.quantity}x ${item.name}`).join(', '),
                 regionMoney((order.total || 0), restaurant_data),
                 orderTypeLine(order),
@@ -324,7 +330,7 @@ Deno.serve(async (req) => {
                                  (order.payment_method || 'Unknown');
             msgParams.contentSid = contentSid;
             msgParams.contentVariables = JSON.stringify({
-                "1": order.order_number || order.id.slice(-6),
+                "1": headline,
                 "2": itemsList,
                 "3": (order.total || 0).toFixed(2),
                 "4": orderTypeLine(order),

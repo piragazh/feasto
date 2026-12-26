@@ -105,7 +105,7 @@ else ok('a missing LK httpSMS phone never falls back to the UK SIM');
     else ok(`restaurant clock rule matches region.js on ${R.length} records`);
 
     // 5. The server clock copy (receipt printers) - identical copies, same answers.
-    const CLOCK_MIRRORS = ['base44/functions/androidPrint/entry.ts', 'base44/functions/networkPrint/entry.ts', 'base44/functions/posCreateOrder/entry.ts', 'base44/functions/syncOfflineOrder/entry.ts', 'base44/functions/posValidateCoupon/entry.ts'];
+    const CLOCK_MIRRORS = ['base44/functions/androidPrint/entry.ts', 'base44/functions/networkPrint/entry.ts', 'base44/functions/posCreateOrder/entry.ts', 'base44/functions/syncOfflineOrder/entry.ts', 'base44/functions/posValidateCoupon/entry.ts', 'base44/functions/notifyHealthSweep/entry.ts'];
     const cblock = (s) => (s.match(/\/\/ region-clock:start[\s\S]*?\/\/ region-clock:end/) || [null])[0];
     const clock = cblock(fs.readFileSync('scripts/region-clock.snippet.js', 'utf8'));
     for (const file of CLOCK_MIRRORS) {
@@ -125,7 +125,7 @@ else ok('a missing LK httpSMS phone never falls back to the UK SIM');
 {
     const MONEY_MIRRORS = ['base44/functions/aiOrderingCore/entry.ts', 'base44/functions/webChatAgent/entry.ts', 'base44/functions/androidPrint/entry.ts', 'base44/functions/networkPrint/entry.ts',
         'base44/functions/sendWhatsAppOrder/entry.ts', 'base44/functions/notifyRestaurantNewOrder/entry.ts',
-        'base44/functions/whatsappOrderNotify/entry.ts', 'base44/functions/sendNotificationFromTemplate/entry.ts'];
+        'base44/functions/whatsappOrderNotify/entry.ts', 'base44/functions/sendNotificationFromTemplate/entry.ts', 'base44/functions/notifyHealthSweep/entry.ts'];
     const mblock = (s) => (s.match(/\/\/ region-money:start[\s\S]*?\/\/ region-money:end/) || [null])[0];
     const canon = mblock(fs.readFileSync('scripts/region-money.snippet.js', 'utf8'));
     for (const file of MONEY_MIRRORS) {

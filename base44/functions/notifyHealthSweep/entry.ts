@@ -1,6 +1,13 @@
 /**
  * notifyHealthSweep — notification safety net (Phase 2, 6 Dec 2026). Runs every 5 minutes.
  * =====================================================================================
+ * 0. Orders nobody has accepted (26 Dec 2026)
+ *    A paid order waited 5 hours at Tilbury Chicken: the shop got one WhatsApp message and
+ *    nothing else told anyone. An order still waiting after 10 minutes sends the shop a
+ *    second alert; after 15 minutes MealDrop is texted (MISSED_ORDER_ALERT_PHONE) and told
+ *    in the app. Each happens once per order. This runs first and on its own, so a fault in
+ *    the text checks below can never stop it.
+ *
  * 1. httpSMS phone health
  *    Reads the phone's latest heartbeat from httpSMS (GET /v1/heartbeats?owner=HTTPSMS_FROM).
  *    No heartbeat for 15 minutes = offline. The state is kept in SystemSettings
@@ -68,7 +75,7 @@ async function latestHeartbeat() {
     }
 }
 
-async function alertAdmins(base44, title, message) {
+async function tellAdminsInApp(base44, title, message) {
     const db = base44.asServiceRole.entities;
     try {
         const admins = await db.User.filter({ role: 'admin' });
@@ -77,6 +84,10 @@ async function alertAdmins(base44, title, message) {
             await db.Notification.create({ user_email: a.email, title, message, type: 'system_alert', is_read: false }).catch(() => {});
         }
     } catch (e) { console.warn(`${LOG} in-app alert failed:`, e?.message); }
+}
+
+async function alertAdmins(base44, title, message) {
+    await tellAdminsInApp(base44, title, message);
     const phone = Deno.env.get('ADMIN_ALERT_PHONE');
     if (phone) {
         // Straight to Twilio: the alert is usually ABOUT httpSMS being down.
@@ -85,12 +96,199 @@ async function alertAdmins(base44, title, message) {
     }
 }
 
+// region-clock:start
+// SYNC RULE: server copy of getRestaurantTimeZone (src/lib/region.js).
+// Every copy must be identical to scripts/region-clock.snippet.js;
+// scripts/check-region.mjs enforces it and compares it with region.js.
+const REGION_CLOCK = { GB: 'Europe/London', LK: 'Asia/Colombo' };
+function regionClockTz(restaurant) {
+    const tz = typeof restaurant?.timezone === 'string' ? restaurant.timezone.trim() : '';
+    if (tz && tz.toUpperCase() !== 'UTC') {
+        try { new Intl.DateTimeFormat('en-GB', { timeZone: tz }); return tz; } catch (_) { /* fall through */ }
+    }
+    const c = typeof restaurant?.country === 'string' ? restaurant.country.trim().toUpperCase() : '';
+    return REGION_CLOCK[c] || 'Europe/London';
+}
+// region-clock:end
+// region-money:start
+// SYNC RULE: server copy of formatMoney (src/lib/money.js). Every copy must be
+// identical to scripts/region-money.snippet.js; scripts/check-region.mjs
+// enforces it and compares the answers with money.js. GB text is exactly the
+// old `£${x.toFixed(2)}`; other countries: "Rs 1,250.00".
+const REGION_MONEY = { GB: { symbol: '£', locale: 'en-GB', decimals: 2 }, LK: { symbol: 'Rs', locale: 'en-LK', decimals: 2 } };
+function regionMoney(amount, restaurantOrCountry) {
+    const raw = typeof restaurantOrCountry === 'string' ? restaurantOrCountry : restaurantOrCountry?.country;
+    const c = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+    const r = REGION_MONEY[c] || REGION_MONEY.GB;
+    if (r === REGION_MONEY.GB) return amount === null || amount === undefined ? '£' : `£${amount.toFixed(2)}`;
+    if (amount === null || amount === undefined) return r.symbol;
+    const n = Number(amount);
+    const text = Number.isFinite(n) ? n.toLocaleString(r.locale, { minimumFractionDigits: r.decimals, maximumFractionDigits: r.decimals }) : String(amount);
+    return `${r.symbol} ${text}`;
+}
+// region-money:end
+
+// ── 0. Orders nobody has accepted ───────────────────────────────────────────
+const SHOP_AFTER_MIN = 10;
+const OWNER_AFTER_MIN = 15;
+const STOP_AFTER_MIN = 180;          // older than this is history: never text about last week's order
+const SCHEDULED_LEAD_MIN = 60;       // an order for later only becomes urgent an hour before it is due
+const MAX_TRIES = 3;
+const MISSED_KEY = 'missed_order_alerts';
+// Keep in step with sendWhatsAppOrder: these are already in the shop's hands.
+const NOT_FOR_ACCEPTING = ['pos', 'third_party', 'kiosk', 'qr'];
+
+const asUtcMs = (v) => Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/i.test(String(v ?? '')) ? v : `${v}Z`);
+function zoneOffsetMs(t, timeZone) {
+    const parts = new Intl.DateTimeFormat('en-GB', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(t));
+    const g = (k) => Number(parts.find((p) => p.type === k).value);
+    return Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second')) - t;
+}
+/** When a scheduled order is due. Saved without a zone: it is the shop's own clock. */
+function dueMs(order, restaurant) {
+    const v = String(order.scheduled_for || '');
+    if (!order.is_scheduled || !v) return NaN;
+    if (/(?:Z|[+-]\d\d:?\d\d)$/i.test(v)) return Date.parse(v);
+    const wall = Date.parse(`${v}Z`);
+    if (!Number.isFinite(wall)) return NaN;
+    const tz = regionClockTz(restaurant);
+    const t = wall - zoneOffsetMs(wall, tz);
+    return wall - zoneOffsetMs(t, tz);
+}
+/** The moment the shop should have started answering. */
+function waitingSince(order, restaurant) {
+    const placed = asUtcMs(order.created_date);
+    const due = dueMs(order, restaurant);
+    return Number.isFinite(due) ? Math.max(placed, due - SCHEDULED_LEAD_MIN * 60000) : placed;
+}
+
+const orderName = (o) => o.order_number || `#${String(o.id).slice(-6)}`;
+const paymentWords = (o) => (!['cash', 'pay_at_counter'].includes(o.payment_method) && ['payment_confirmed', 'paid_card'].includes(o.payment_status) ? 'PAID by card' : 'not paid yet');
+function howLong(order, restaurant, waited) {
+    const due = dueMs(order, restaurant);
+    if (!Number.isFinite(due)) return `waiting ${waited} min`;
+    return `due ${new Intl.DateTimeFormat('en-GB', { timeZone: regionClockTz(restaurant), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(due))}`;
+}
+function ownerText(list) {
+    const shop = (x) => String(x.restaurant?.name || x.order.restaurant_name || 'A restaurant').trim();
+    const money = (x) => regionMoney(Number(x.order.total) || 0, x.restaurant);
+    if (list.length === 1) {
+        const x = list[0];
+        const phone = x.restaurant?.phone || x.restaurant?.alert_phone;
+        return `MealDrop: ${shop(x)} has not accepted order ${orderName(x.order)}. ${money(x)} ${String(x.order.order_type || 'order').replace(/_/g, ' ')}, ${paymentWords(x.order)}, ${howLong(x.order, x.restaurant, x.waited)}. `
+            + (phone ? `Shop: ${phone}.` : 'No phone number is set for this shop.')
+            + (x.shop === 'failed' ? ' The reminder to the shop failed.' : x.shop === 'none' ? ' It gets no order alerts.' : '');
+    }
+    const shown = list.slice(0, 4).map((x) => `${shop(x)} ${orderName(x.order)} ${money(x)} ${paymentWords(x.order) === 'PAID by card' ? 'PAID' : 'unpaid'}, ${howLong(x.order, x.restaurant, x.waited)}`);
+    return `MealDrop: ${list.length} orders not accepted. ${shown.join('; ')}${list.length > 4 ? `; and ${list.length - 4} more` : ''}.`;
+}
+
+/** Second alert to the shop, on the channel it already uses. 'sent' | 'none' | 'gone' | 'failed' */
+async function remindShop(base44, order, restaurant) {
+    const aiCoreKey = Deno.env.get('AI_CORE_API_KEY') || '';
+    if (!restaurant?.alert_phone || !(restaurant.whatsapp_alerts_enabled || restaurant.sms_alerts_enabled)) return 'none';
+    const read = async (fn, payload) => {
+        try { const res = await base44.asServiceRole.functions.invoke(fn, { ...payload, aiCoreKey }); return res?.data ?? res; }
+        catch (e) { return e?.response?.data || e?.data || { error: e?.message || String(e) }; }
+    };
+    const res = restaurant.whatsapp_alerts_enabled
+        ? await read('sendWhatsAppOrder', { order_id: order.id, reminder: true })
+        : await read('sendSMS', {
+            to: restaurant.alert_phone, orderId: order.id, restaurantId: restaurant.id, restaurantName: restaurant.name, smsType: 'restaurant_alert',
+            message: `REMINDER: order ${orderName(order)} is still not accepted. ${regionMoney(Number(order.total) || 0, restaurant)} ${order.order_type || ''}, ${paymentWords(order)}. Open your MealDrop dashboard to accept it.`,
+        });
+    if (res?.skipped) return 'gone';                         // accepted or rejected in the meantime
+    if (res?.success || res?.uncertain) return 'sent';       // unknown outcome: never risk sending it twice
+    console.error(`${LOG} shop reminder failed for ${orderName(order)}:`, JSON.stringify(res).slice(0, 300));
+    return 'failed';
+}
+
+async function missedOrders(base44, now) {
+    const db = base44.asServiceRole.entities;
+    const out = { waiting: 0, shop_reminded: 0, owner_told: 0 };
+    const pending = (await db.Order.filter({ status: 'pending' }, '-created_date', 200))
+        .filter((o) => !NOT_FOR_ACCEPTING.includes(o.order_source) && !['failed_payment', 'cancelled_payment'].includes(o.payment_status)
+            && (o.is_scheduled || now - asUtcMs(o.created_date) >= SHOP_AFTER_MIN * 60000));
+    if (!pending.length) return out;                         // the usual case: one read, nothing else
+
+    const shops = new Map();
+    const late = [];
+    for (const order of pending) {
+        if (!order.is_scheduled && now - asUtcMs(order.created_date) > STOP_AFTER_MIN * 60000) continue;
+        if (!shops.has(order.restaurant_id)) shops.set(order.restaurant_id, (await db.Restaurant.filter({ id: order.restaurant_id }).catch(() => []))[0] || null);
+        const restaurant = shops.get(order.restaurant_id);
+        const waited = Math.floor((now - waitingSince(order, restaurant)) / 60000);
+        if (waited >= SHOP_AFTER_MIN && waited <= STOP_AFTER_MIN) late.push({ order, restaurant, waited });
+    }
+    out.waiting = late.length;
+    if (!late.length) return out;
+
+    const row = (await db.SystemSettings.filter({ setting_key: MISSED_KEY }))[0];
+    let done = {};
+    try { done = JSON.parse(row?.setting_value || '{}') || {}; } catch (_) { done = {}; }
+    const at = new Date(now).toISOString();
+    const next = Object.fromEntries(Object.entries(done).filter(([, d]) => now - Date.parse(d?.at) < 12 * 3600000));
+    const todo = [];
+    for (const x of late) {
+        const d = { ...(next[x.order.id] || {}) };
+        // 'sending' that never became an outcome: that run died part-way, so try again.
+        const open = (v) => !v || (v === 'sending' && now - Date.parse(d.at) > 4 * 60000);
+        x.remind = open(d.shop) && (d.shop_tries || 0) < MAX_TRIES;
+        x.tell = x.waited >= OWNER_AFTER_MIN && open(d.owner) && (d.owner_tries || 0) < MAX_TRIES;
+        if (!x.remind && !x.tell) continue;
+        x.shop = d.shop || null;
+        if (x.remind) { d.shop = 'sending'; d.shop_tries = (d.shop_tries || 0) + 1; }
+        if (x.tell) { d.owner = 'sending'; d.owner_tries = (d.owner_tries || 0) + 1; }
+        next[x.order.id] = { ...d, at };
+        todo.push(x);
+    }
+    if (!todo.length) return out;
+
+    // Written down BEFORE anything is sent, and only if nobody else changed it since it was
+    // read: two runs at once can never both send.
+    let saved = JSON.stringify(next);
+    if (row) {
+        const claim = await db.SystemSettings.updateMany({ id: row.id, setting_value: row.setting_value }, { $set: { setting_value: saved } });
+        if (!(claim?.updated > 0)) { console.log(`${LOG} missed orders: another run has it`); return out; }
+    }
+    const id = row?.id || (await db.SystemSettings.create({ setting_key: MISSED_KEY, setting_value: saved, description: 'Which waiting orders the shop and MealDrop have been warned about. Written by notifyHealthSweep.' }))?.id;
+
+    for (const x of todo.filter((t) => t.remind)) {
+        x.shop = await remindShop(base44, x.order, x.restaurant);
+        next[x.order.id].shop = x.shop === 'failed' ? null : x.shop;
+        if (x.shop === 'sent') out.shop_reminded++;
+    }
+    const tell = todo.filter((t) => t.tell && t.shop !== 'gone');
+    if (tell.length) {
+        // Plain quotes: one curly apostrophe in a shop's name more than doubles the price of a text.
+        const text = ownerText(tell).replace(/[\u2018\u2019]/g, "'").slice(0, 480);
+        await tellAdminsInApp(base44, tell.length === 1 ? 'Order not accepted' : `${tell.length} orders not accepted`, text);
+        const phone = Deno.env.get('MISSED_ORDER_ALERT_PHONE');
+        // Straight to Twilio, like the other admin texts: this one must not wait in a queue.
+        const res = phone ? await twilioSend(phone, text, regionTwilioFrom('GB')) : { ok: true, inAppOnly: true };
+        if (!phone) console.warn(`${LOG} MISSED_ORDER_ALERT_PHONE is not set - told in the app only`);
+        else await db.SmsLog.create({ channel: 'sms', restaurant_id: tell[0].order.restaurant_id || null, restaurant_name: tell[0].restaurant?.name || null, to: phone, message: text,
+            order_id: tell[0].order.id, status: res.ok ? 'sent' : 'failed', type: 'other', provider: 'twilio', provider_message_id: res.id || null, message_sid: res.id || null,
+            failure_reason: res.ok ? null : res.error, idempotency_key: `missed_owner_${tell[0].order.id}_${next[tell[0].order.id].owner_tries}` }).catch((e) => console.error(`${LOG} log failed:`, e?.message));
+        for (const x of tell) next[x.order.id].owner = res.ok ? 'sent' : null;
+        if (res.ok) out.owner_told = tell.length; else console.error(`${LOG} missed-order text failed:`, res.error);
+    }
+    for (const x of todo.filter((t) => t.tell && t.shop === 'gone')) next[x.order.id].owner = 'gone';
+    // What failed is left open, so the next run tries it again.
+    if (id) await db.SystemSettings.updateMany({ id, setting_value: saved }, { $set: { setting_value: JSON.stringify(next) } }).catch((e) => console.error(`${LOG} missed orders: could not save the outcome:`, e?.message));
+    return out;
+}
+
 Deno.serve(async (req) => {
     try {
         const base44 = createClientFromRequest(req);
         const db = base44.asServiceRole.entities;
         const now = Date.now();
         const out = {};
+
+        // ── 0. Orders nobody has accepted ──
+        try { out.missed = await missedOrders(base44, now); }
+        catch (e) { out.missed = { error: true }; console.error(`${LOG} missed orders failed:`, e?.message || e); }
 
         // ── 1. httpSMS health ──
         const hb = await latestHeartbeat();
