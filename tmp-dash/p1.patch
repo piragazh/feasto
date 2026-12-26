@@ -1,0 +1,514 @@
+diff --git a/src/components/restaurant/menu-editor/EditorItemCard.jsx b/src/components/restaurant/menu-editor/EditorItemCard.jsx
+new file mode 100644
+index 0000000..7eadb66
+--- /dev/null
++++ b/src/components/restaurant/menu-editor/EditorItemCard.jsx
+@@ -0,0 +1,76 @@
++import React from 'react';
++import { ArrowLeft, ArrowRight, Clipboard, Copy, ImageIcon, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
++import { Button } from '@/components/ui/button';
++import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
++import { Switch } from '@/components/ui/switch';
++import MenuPhoto from '@/components/order/MenuPhoto';
++import { useMoney } from '@/lib/MoneyContext';
++import { MenuItemBadges } from '../MenuItemAdvancedFields';
++import { SECONDARY } from './fieldStyles';
++
++const NoPhoto = () => <div className="h-full w-full flex items-center justify-center"><ImageIcon className="h-6 w-6 text-pos-muted/50" /></div>;
++
++/** One item on the menu page. Everyday actions are visible; the rest are in the "more" menu. */
++export default function EditorItemCard({ item, selected, canPaste, onToggleSelect, onToggleAvailability, onEdit, onDelete, onCopyCustomizations, onPasteCustomizations, onMoveItem }) {
++    const { money } = useMoney();
++    const onSale = item.is_available !== false;
++    const groupCount = item.customization_options?.length || 0;
++    const channel = { online_only: 'Online only', pos_only: 'In store only' }[item.availability_channel];
++
++    return (
++        <div className={`flex flex-col rounded-xl border bg-white ${selected ? 'border-orange-700 ring-1 ring-orange-700' : 'border-pos-line'}`}>
++            <div className="flex gap-3 p-4 flex-1">
++                <input type="checkbox" checked={selected} onChange={() => onToggleSelect(item.id)} aria-label={`Select ${item.name}`} className="mt-0.5" />
++                <div className={`flex-1 min-w-0 ${onSale ? '' : 'opacity-60'}`}>
++                    <h4 className="font-semibold text-[15px] leading-snug text-pos-text break-words">
++                        {item.menu_item_no && <span className="font-normal text-pos-muted tabular-nums mr-1.5" title="Item number">{item.menu_item_no}</span>}
++                        {item.name}
++                    </h4>
++                    <p className="flex flex-wrap items-baseline gap-x-3 mt-1 text-sm tabular-nums">
++                        <span className="font-semibold text-pos-text" title="Online price">{money(Number(item.price || 0))}</span>
++                        {item.pos_price != null && item.pos_price !== item.price && <span className="text-pos-muted">In store {money(Number(item.pos_price))}</span>}
++                        {item.platform_prices?.default != null && <span className="text-pos-muted" title="Price on Just Eat, Deliveroo and Uber Eats">Delivery apps {money(Number(item.platform_prices.default))}</span>}
++                    </p>
++                    {item.description && <p className="text-sm text-pos-muted line-clamp-2 mt-1.5">{item.description}</p>}
++                    <div className="flex flex-wrap items-center gap-1 mt-2 empty:hidden">
++                        <MenuItemBadges item={item} />
++                        {channel && <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-pos-ground text-pos-text">{channel}</span>}
++                        {groupCount > 0 && <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-pos-ground text-pos-text">{groupCount} option group{groupCount > 1 ? 's' : ''}</span>}
++                    </div>
++                </div>
++                <div className={`relative h-20 w-20 flex-shrink-0 rounded-lg overflow-hidden bg-pos-ground ${onSale ? '' : 'opacity-60'}`}>
++                    <MenuPhoto url={item.image_url} width={240} alt="" className="h-full w-full object-cover" fallback={<NoPhoto />} />
++                    {item.ai_generated_image && <span title="AI-generated photo" className="absolute bottom-1 right-1 rounded bg-black/70 text-white text-[10px] font-semibold px-1.5 py-0.5 leading-none">AI</span>}
++                </div>
++            </div>
++            <div className="flex items-center gap-1 pl-4 pr-2 py-2 border-t border-pos-line">
++                <label className="flex items-center gap-2.5 flex-1 min-h-[44px] text-sm font-medium text-pos-text cursor-pointer">
++                    <Switch checked={onSale} onCheckedChange={() => onToggleAvailability(item)} aria-label={`${item.name} on sale`} />
++                    {onSale ? 'On sale' : 'Off sale'}
++                </label>
++                <Button variant="outline" onClick={() => onEdit(item)} className={SECONDARY} aria-label={`Edit ${item.name}`}><Pencil /> Edit</Button>
++                <DropdownMenu>
++                    <DropdownMenuTrigger asChild>
++                        <Button variant="ghost" size="icon" aria-label={`More actions for ${item.name}`} className="text-pos-muted"><MoreHorizontal /></Button>
++                    </DropdownMenuTrigger>
++                    <DropdownMenuContent align="end" className="w-56">
++                        {onMoveItem && (
++                            <>
++                                <DropdownMenuItem onSelect={() => onMoveItem(item.id, 'left')}><ArrowLeft /> Move earlier</DropdownMenuItem>
++                                <DropdownMenuItem onSelect={() => onMoveItem(item.id, 'right')}><ArrowRight /> Move later</DropdownMenuItem>
++                                <DropdownMenuSeparator />
++                            </>
++                        )}
++                        <DropdownMenuItem disabled={!groupCount} onSelect={() => onCopyCustomizations(item)}><Copy /> Copy options</DropdownMenuItem>
++                        <DropdownMenuItem disabled={!canPaste} onSelect={() => onPasteCustomizations(item)}><Clipboard /> Paste options here</DropdownMenuItem>
++                        <DropdownMenuSeparator />
++                        <DropdownMenuItem className="text-red-700 focus:text-red-700 focus:bg-red-50"
++                            onSelect={() => { if (confirm(`Delete "${item.name}"?`)) onDelete(item.id); }}>
++                            <Trash2 /> Delete item
++                        </DropdownMenuItem>
++                    </DropdownMenuContent>
++                </DropdownMenu>
++            </div>
++        </div>
++    );
++}
+diff --git a/src/components/restaurant/menu-editor/MenuItemForm.jsx b/src/components/restaurant/menu-editor/MenuItemForm.jsx
+new file mode 100644
+index 0000000..93cc52d
+--- /dev/null
++++ b/src/components/restaurant/menu-editor/MenuItemForm.jsx
+@@ -0,0 +1,276 @@
++import React, { useRef, useState } from 'react';
++import { Loader2, Sparkles, X } from 'lucide-react';
++import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
++import { Button } from '@/components/ui/button';
++import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
++import { Input } from '@/components/ui/input';
++import { Textarea } from '@/components/ui/textarea';
++import { useMoney } from '@/lib/MoneyContext';
++import { AllergensSection, NutritionSection } from '../MenuItemAdvancedFields';
++import ScheduleWindowsEditor from '../ScheduleWindowsEditor';
++import ChannelPicker from './ChannelPicker';
++import Field from './Field';
++import FormSection from './FormSection';
++import MoneyInput from './MoneyInput';
++import OptionGroups from './OptionGroups';
++import PhotoEditor from './PhotoEditor';
++import SectionNav from './SectionNav';
++import TileColourPicker from './TileColourPicker';
++import ToggleRow from './ToggleRow';
++import { INPUT, PRIMARY, SECONDARY, SELECT } from './fieldStyles';
++
++/**
++ * Add / edit a menu item. Layout only: the values, the save rules and the AI
++ * calls live in MenuManagement.jsx.
++ */
++export default function MenuItemForm({ open, editing, isDirty, saving, onClose, onSubmit, formData, setFormData, categories, menuItems, templates, ai, copiedGroup, onCopyGroup }) {
++    const { symbol } = useMoney();
++    const bodyRef = useRef(null);
++    const [active, setActive] = useState('mi-details');
++    const [confirmDiscard, setConfirmDiscard] = useState(false);
++    // Function updates only: an AI reply can land while someone is typing.
++    const set = (change) => setFormData(prev => ({ ...prev, ...change }));
++
++    const requestClose = () => (isDirty() ? setConfirmDiscard(true) : onClose());
++
++    const groups = formData.customization_options || [];
++    const sections = [
++        { id: 'mi-details', title: 'Details' },
++        { id: 'mi-photo', title: 'Photo' },
++        { id: 'mi-price', title: 'Price' },
++        { id: 'mi-options', title: 'Options', note: groups.length || null },
++        { id: 'mi-availability', title: 'Availability', note: formData.is_available ? null : 'Off sale', warn: true },
++        { id: 'mi-stock', title: 'Stock', note: formData.track_stock && formData.stock_quantity !== '' ? formData.stock_quantity : null },
++        { id: 'mi-allergens', title: 'Allergens', note: formData.allergens_confirmed ? 'Confirmed' : 'To confirm', warn: !formData.allergens_confirmed },
++        { id: 'mi-nutrition', title: 'Nutrition' },
++        { id: 'mi-display', title: 'Display' },
++    ];
++
++    const jump = (id) => {
++        const body = bodyRef.current;
++        const target = body?.querySelector(`#${id}`);
++        if (!target) return;
++        body.scrollTo({ top: target.offsetTop - body.offsetTop, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
++    };
++    const trackSection = () => {
++        const body = bodyRef.current;
++        if (!body) return;
++        const atEnd = body.scrollTop + body.clientHeight >= body.scrollHeight - 4;
++        const reached = sections.filter(s => (body.querySelector(`#${s.id}`)?.offsetTop ?? 0) - body.offsetTop <= body.scrollTop + 80);
++        setActive(atEnd ? sections[sections.length - 1].id : (reached[reached.length - 1] || sections[0]).id);
++    };
++
++    const subcategories = [...new Set(menuItems.filter(i => i.subcategory).map(i => i.subcategory))];
++    const basePrice = formData.pos_price !== '' ? Number(formData.pos_price) : (formData.price !== '' ? Number(formData.price) : null);
++
++    return (
++        <>
++            <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose(); }}>
++                <DialogContent
++                    hideClose
++                    onOpenAutoFocus={(e) => {
++                        // A new item starts in the name box; editing starts at the top, with no keyboard popping up.
++                        e.preventDefault();
++                        setActive('mi-details');
++                        (editing ? e.currentTarget : bodyRef.current?.querySelector('input'))?.focus();
++                    }}
++                    className="flex flex-col gap-0 p-0 w-full max-w-none h-screen supports-[height:100dvh]:h-[100dvh] sm:h-[min(88vh,860px)] sm:w-[calc(100vw-3rem)] sm:max-w-4xl sm:rounded-2xl overflow-hidden border-0 text-pos-text !outline-none"
++                >
++                    <form onSubmit={onSubmit} className="flex flex-col min-h-0 h-full">
++                        <div className="flex items-center gap-3 h-16 px-4 sm:px-6 border-b border-pos-line flex-shrink-0">
++                            <div className="min-w-0 flex-1">
++                                <DialogTitle className="text-lg font-bold leading-6">{editing ? 'Edit menu item' : 'Add menu item'}</DialogTitle>
++                                <DialogDescription className={editing ? 'text-xs text-pos-muted truncate' : 'sr-only'}>
++                                    {editing ? editing.name : 'Only the name and the online price are needed. You can fill in the rest later.'}
++                                </DialogDescription>
++                            </div>
++                            <Button type="button" size="icon" variant="ghost" aria-label="Close" onClick={requestClose} className="-mr-2 text-pos-muted"><X className="!size-5" /></Button>
++                        </div>
++
++                        <div className="flex flex-col md:flex-row flex-1 min-h-0">
++                            <SectionNav sections={sections} active={active} onJump={jump} />
++                            <div ref={bodyRef} onScroll={trackSection} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-2">
++
++                                <FormSection id="mi-details" title="Details">
++                                    <Field label="Item name" required>
++                                        {(id) => <Input id={id} value={formData.name} onChange={(e) => set({ name: e.target.value })} required placeholder="e.g. Classic cheeseburger" className={INPUT} />}
++                                    </Field>
++                                    <div className="grid sm:grid-cols-2 gap-5 sm:gap-4">
++                                        <Field label="Category" hint={categories.length === 0 ? 'Add categories on the menu page to organise your menu.' : null}>
++                                            {(id) => (
++                                                <select id={id} value={formData.category} onChange={(e) => set({ category: e.target.value })} className={SELECT}>
++                                                    <option value="">Select a category</option>
++                                                    {formData.category && !categories.includes(formData.category) && <option value={formData.category}>{formData.category} (removed)</option>}
++                                                    {categories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
++                                                </select>
++                                            )}
++                                        </Field>
++                                        <Field label="Subcategory" optional hint="Groups items further inside a category.">
++                                            {(id) => (
++                                                <>
++                                                    <Input id={id} value={formData.subcategory} onChange={(e) => set({ subcategory: e.target.value })} placeholder="e.g. Grilled, Vegan, Seasonal" list="subcategory-suggestions" className={INPUT} />
++                                                    <datalist id="subcategory-suggestions">{subcategories.map(s => <option key={s} value={s} />)}</datalist>
++                                                </>
++                                            )}
++                                        </Field>
++                                    </div>
++                                    <Field label="Description" optional>
++                                        {(id) => <Textarea id={id} value={formData.description} onChange={(e) => set({ description: e.target.value })} rows={3} placeholder="What is in it, and what makes it good" className="rounded-lg border-pos-line bg-white text-base md:text-sm shadow-none" />}
++                                    </Field>
++                                    <div className="rounded-lg bg-pos-ground p-3 sm:p-4">
++                                        <p className="text-sm font-semibold mb-2">Write the description with AI</p>
++                                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px_auto] gap-2">
++                                            <Input aria-label="Ingredients or keywords" placeholder="Ingredients, e.g. tomato, mozzarella, basil" value={ai.ingredients} onChange={(e) => ai.setIngredients(e.target.value)} className={INPUT} />
++                                            <select aria-label="Writing style" value={ai.tone} onChange={(e) => ai.setTone(e.target.value)} className={SELECT}>
++                                                <option value="enticing">Enticing</option>
++                                                <option value="descriptive">Descriptive</option>
++                                                <option value="simple">Simple</option>
++                                            </select>
++                                            <Button type="button" variant="outline" className={SECONDARY} onClick={ai.generateDescription} disabled={ai.writing || !formData.name}>
++                                                {ai.writing ? <Loader2 className="animate-spin" /> : <Sparkles />} {ai.writing ? 'Writing' : 'Write it'}
++                                            </Button>
++                                        </div>
++                                    </div>
++                                    <Field label="Item number" optional hint={<>Your menu board number. Staff can type it into <strong>Item #</strong> on the till to add this item.</>}>
++                                        {(id) => <Input id={id} value={formData.menu_item_no} onChange={(e) => set({ menu_item_no: e.target.value })} placeholder="e.g. 43, 101, A5" className={`${INPUT} sm:w-1/2`} />}
++                                    </Field>
++                                </FormSection>
++
++                                <FormSection id="mi-photo" title="Photo">
++                                    <PhotoEditor
++                                        url={formData.image_url} itemName={formData.name} themeColor={ai.themeColor}
++                                        hints={ai.imageHints} onHintsChange={ai.setImageHints} busy={ai.imageBusy}
++                                        onUrlChange={(image_url) => set({ image_url })} onUpload={ai.upload} onRemove={ai.removeImage}
++                                        onGenerate={ai.generateImage} onEnhance={ai.enhanceImage} onChangeBackground={ai.openBackground}
++                                        onEnhanced={(image_url) => set({ image_url, ai_generated_image: true })}
++                                    />
++                                </FormSection>
++
++                                <FormSection id="mi-price" title="Price">
++                                    <div className="grid sm:grid-cols-3 gap-5 sm:gap-4">
++                                        <Field label="Online" required>
++                                            {(id) => <MoneyInput id={id} symbol={symbol} value={formData.price} onChange={(price) => set({ price })} required placeholder="0.00" />}
++                                        </Field>
++                                        <Field label="In store" hint="Leave empty to use the online price on the till.">
++                                            {(id) => <MoneyInput id={id} symbol={symbol} value={formData.pos_price} onChange={(pos_price) => set({ pos_price })} placeholder="Same as online" />}
++                                        </Field>
++                                        <Field label="Delivery apps" hint="Uber Eats, Deliveroo and Just Eat. Leave empty to use your default markup.">
++                                            {(id) => <MoneyInput id={id} symbol={symbol} value={formData.marketplace_price} onChange={(marketplace_price) => set({ marketplace_price })} placeholder="Default" />}
++                                        </Field>
++                                    </div>
++                                    <div>
++                                        <p className="text-sm font-semibold">Timed prices</p>
++                                        <p className="text-xs text-pos-muted mt-0.5 mb-3">A lower price during set hours, such as happy hour. It switches on and off by itself, and the till shows the offer so staff can tell customers.</p>
++                                        <ScheduleWindowsEditor withPrice basePrice={basePrice} value={formData.price_windows} onChange={(price_windows) => set({ price_windows })} emptyHint="No timed prices." />
++                                    </div>
++                                </FormSection>
++
++                                <FormSection id="mi-options" title="Options" hint="Choices and extras, such as a drink, a size or toppings.">
++                                    <OptionGroups
++                                        groups={groups}
++                                        onChange={(update) => setFormData(prev => ({ ...prev, customization_options: update(prev.customization_options || []) }))}
++                                        copiedGroup={copiedGroup} onCopyGroup={onCopyGroup}
++                                        categories={categories} menuItems={menuItems} templates={templates}
++                                    />
++                                </FormSection>
++
++                                <FormSection id="mi-availability" title="Availability">
++                                    <ToggleRow label="On sale" hint="Switch off to take it off every menu straight away." checked={formData.is_available} onChange={(is_available) => set({ is_available })} />
++                                    <div>
++                                        <p className="text-sm font-semibold mb-1.5">Where it sells</p>
++                                        <ChannelPicker value={formData.availability_channel} onChange={(availability_channel) => set({ availability_channel })} />
++                                    </div>
++                                    <div>
++                                        <p className="text-sm font-semibold">Hours</p>
++                                        <p className="text-xs text-pos-muted mt-0.5 mb-3">Leave empty to sell it all day. Add a time window for breakfast, lunch or late menus. Outside those times it can&rsquo;t be ordered anywhere: till, online, kiosk or QR.</p>
++                                        <ScheduleWindowsEditor value={formData.availability_windows} onChange={(availability_windows) => set({ availability_windows })} emptyHint="Available all day." />
++                                    </div>
++                                    {(formData.availability_windows || []).length > 0 && (
++                                        <ToggleRow
++                                            label="Show on the online menu outside these hours"
++                                            hint={`${formData.show_outside_hours
++                                                ? 'Customers see it greyed out with "Available from…" but can’t order it.'
++                                                : 'Hidden from the online menu until it’s available, as on the delivery apps.'} The kiosk and QR menus always hide it.`}
++                                            checked={!!formData.show_outside_hours}
++                                            onChange={(v) => set({ show_outside_hours: v })}
++                                        />
++                                    )}
++                                </FormSection>
++
++                                <FormSection id="mi-stock" title="Stock">
++                                    <ToggleRow label="Track stock for this item" hint="At zero it comes off sale everywhere at once: till, online, kiosk and QR." checked={!!formData.track_stock} onChange={(track_stock) => set({ track_stock })} />
++                                    {formData.track_stock && (
++                                        <div className="grid grid-cols-2 gap-4">
++                                            <Field label="In stock (portions)">
++                                                {(id) => <Input id={id} type="number" min="0" step="1" value={formData.stock_quantity} onChange={(e) => set({ stock_quantity: e.target.value })} onWheel={(e) => e.currentTarget.blur()} className={INPUT} />}
++                                            </Field>
++                                            <Field label="Warn when down to">
++                                                {(id) => <Input id={id} type="number" min="0" step="1" value={formData.low_stock_threshold} onChange={(e) => set({ low_stock_threshold: e.target.value })} onWheel={(e) => e.currentTarget.blur()} placeholder="Optional" className={INPUT} />}
++                                            </Field>
++                                            {formData.auto_86ed && <p className="col-span-2 text-sm text-amber-800">This sold out automatically. Setting stock above zero puts it back on sale.</p>}
++                                        </div>
++                                    )}
++                                </FormSection>
++
++                                <FormSection id="mi-allergens" title="Dietary and allergens">
++                                    <div className="grid sm:grid-cols-2 gap-x-8">
++                                        <ToggleRow label="Vegetarian" checked={formData.is_vegetarian} onChange={(is_vegetarian) => set({ is_vegetarian })} />
++                                        <ToggleRow label="Spicy" checked={formData.is_spicy} onChange={(is_spicy) => set({ is_spicy })} />
++                                    </div>
++                                    {/* FUNCTIONAL updates: the section calls these in a row (list,
++                                        then source, then confirmed). Spreading the render-time
++                                        formData made each overwrite the last - the AI's list and
++                                        every manual tick were lost, and confirming never stuck. */}
++                                    <AllergensSection
++                                        value={formData.allergens}
++                                        onChange={(v) => setFormData(prev => ({ ...prev, allergens: v }))}
++                                        itemName={formData.name}
++                                        itemDescription={formData.description}
++                                        confirmed={formData.allergens_confirmed}
++                                        source={formData.allergens_source}
++                                        onConfirmedChange={(v) => setFormData(prev => ({ ...prev, allergens_confirmed: v }))}
++                                        onSourceChange={(v) => setFormData(prev => ({ ...prev, allergens_source: v }))}
++                                    />
++                                </FormSection>
++
++                                <FormSection id="mi-nutrition" title="Nutrition" hint="Per serving.">
++                                    <NutritionSection value={formData.nutrition} onChange={(v) => setFormData(prev => ({ ...prev, nutrition: v }))} itemName={formData.name} itemDescription={formData.description} />
++                                </FormSection>
++
++                                <FormSection id="mi-display" title="Display">
++                                    <ToggleRow label="Popular item" hint="Marks it as popular on your online menu." checked={formData.is_popular} onChange={(is_popular) => set({ is_popular })} />
++                                    <ToggleRow label="Offer in the basket" hint="Shows it in the quick-add section of the basket." checked={formData.show_in_cart_quick_add} onChange={(show_in_cart_quick_add) => set({ show_in_cart_quick_add })} />
++                                    <div>
++                                        <p className="text-sm font-semibold mb-1.5">POS tile colour</p>
++                                        <TileColourPicker value={formData.pos_tile_color} onChange={(pos_tile_color) => set({ pos_tile_color })} />
++                                        <p className="text-xs text-pos-muted mt-1.5">Pick a colour to make this item stand out on the till. You can set a category&rsquo;s colour by editing the category.</p>
++                                    </div>
++                                </FormSection>
++                            </div>
++                        </div>
++
++                        <div className="flex items-center justify-end gap-2 px-4 sm:px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-pos-line bg-white flex-shrink-0">
++                            <Button type="button" variant="outline" className={SECONDARY} onClick={requestClose}>Cancel</Button>
++                            <Button type="submit" disabled={saving} className={`${PRIMARY} flex-1 sm:flex-none sm:min-w-[140px]`}>
++                                {saving && <Loader2 className="animate-spin" />}{editing ? 'Save changes' : 'Add item'}
++                            </Button>
++                        </div>
++                    </form>
++                </DialogContent>
++            </Dialog>
++
++            <AlertDialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
++                <AlertDialogContent className="max-w-md">
++                    <AlertDialogHeader>
++                        <AlertDialogTitle>{editing ? 'Discard your changes?' : 'Discard this item?'}</AlertDialogTitle>
++                        <AlertDialogDescription>What you entered hasn&rsquo;t been saved.</AlertDialogDescription>
++                    </AlertDialogHeader>
++                    <AlertDialogFooter>
++                        <AlertDialogCancel>Keep editing</AlertDialogCancel>
++                        <AlertDialogAction className="bg-red-700 hover:bg-red-800" onClick={onClose}>Discard</AlertDialogAction>
++                    </AlertDialogFooter>
++                </AlertDialogContent>
++            </AlertDialog>
++        </>
++    );
++}
+diff --git a/src/components/restaurant/menu-editor/MenuToolbar.jsx b/src/components/restaurant/menu-editor/MenuToolbar.jsx
+new file mode 100644
+index 0000000..4017d79
+--- /dev/null
++++ b/src/components/restaurant/menu-editor/MenuToolbar.jsx
+@@ -0,0 +1,41 @@
++import React from 'react';
++import { Search, Trash2 } from 'lucide-react';
++import { Button } from '@/components/ui/button';
++import { Input } from '@/components/ui/input';
++import { INPUT, SELECT } from './fieldStyles';
++
++/** Search, filters and bulk actions for the item list. */
++export default function MenuToolbar({ search, onSearch, categories, category, onCategory, availability, onAvailability, shown, total, selectedCount, allSelected, onSelectAll, onClearSelection, onDeleteSelected, deleting }) {
++    return (
++        <div className="rounded-xl border border-pos-line bg-white">
++            <div className="flex flex-wrap gap-2 p-3 sm:p-4">
++                <div className="relative w-full lg:w-auto lg:flex-1">
++                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-pos-muted" />
++                    <Input type="search" aria-label="Search the menu" placeholder="Search by name or item number" value={search} onChange={(e) => onSearch(e.target.value)} className={`${INPUT} pl-9`} />
++                </div>
++                <select aria-label="Category" value={category} onChange={(e) => onCategory(e.target.value)} className={`${SELECT} flex-1 min-w-[140px] lg:flex-none lg:w-48`}>
++                    <option value="all">All categories</option>
++                    {categories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
++                </select>
++                <select aria-label="Availability" value={availability} onChange={(e) => onAvailability(e.target.value)} className={`${SELECT} flex-1 min-w-[140px] lg:flex-none lg:w-44`}>
++                    <option value="all">On and off sale</option>
++                    <option value="available">On sale</option>
++                    <option value="unavailable">Off sale</option>
++                </select>
++            </div>
++            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 sm:px-4 py-1 border-t border-pos-line min-h-[52px]">
++                <label className="flex items-center gap-3 min-h-[44px] text-sm font-medium text-pos-text cursor-pointer">
++                    <input type="checkbox" checked={allSelected} onChange={onSelectAll} />
++                    {selectedCount > 0 ? `${selectedCount} selected` : 'Select all'}
++                </label>
++                {selectedCount > 0 && (
++                    <>
++                        <Button variant="ghost" onClick={onDeleteSelected} disabled={deleting} className="rounded-lg text-red-700 hover:text-red-700 hover:bg-red-50"><Trash2 /> Delete {selectedCount}</Button>
++                        <Button variant="ghost" onClick={onClearSelection} className="rounded-lg text-pos-muted">Clear</Button>
++                    </>
++                )}
++                <span className="ml-auto text-sm text-pos-muted tabular-nums">{shown === total ? `${total} item${total === 1 ? '' : 's'}` : `${shown} of ${total} items`}</span>
++            </div>
++        </div>
++    );
++}
+diff --git a/src/components/restaurant/menu-editor/MoneyInput.jsx b/src/components/restaurant/menu-editor/MoneyInput.jsx
+new file mode 100644
+index 0000000..5cf7f56
+--- /dev/null
++++ b/src/components/restaurant/menu-editor/MoneyInput.jsx
+@@ -0,0 +1,23 @@
++import React from 'react';
++
++/** A price box with the currency shown inside it. Works on text, so "0." can be typed. */
++export default function MoneyInput({ symbol, prefixLabel, value, onChange, ...rest }) {
++    return (
++        <div className="flex items-center h-11 rounded-lg border border-pos-line bg-white overflow-hidden focus-within:outline focus-within:outline-2 focus-within:outline-orange-700">
++            <span className="pl-3 pr-1.5 text-sm text-pos-muted whitespace-nowrap" aria-hidden="true">
++                {prefixLabel && <span className="sm:hidden">{prefixLabel} </span>}{symbol}
++            </span>
++            <input
++                type="number"
++                step="0.01"
++                inputMode="decimal"
++                value={value}
++                onChange={(e) => onChange(e.target.value)}
++                // Scrolling the form with the wheel over a price must not change the price.
++                onWheel={(e) => e.currentTarget.blur()}
++                className="flex-1 min-w-0 h-full bg-transparent pr-2 text-base md:text-sm text-pos-text tabular-nums placeholder:text-pos-muted !outline-none"
++                {...rest}
++            />
++        </div>
++    );
++}
+diff --git a/src/components/restaurant/menu-editor/PhotoEditor.jsx b/src/components/restaurant/menu-editor/PhotoEditor.jsx
+new file mode 100644
+index 0000000..bca0fe9
+--- /dev/null
++++ b/src/components/restaurant/menu-editor/PhotoEditor.jsx
+@@ -0,0 +1,68 @@
++import React, { useRef } from 'react';
++import { ImagePlus, Loader2, Paintbrush, Sparkles, Trash2, Upload, Wand2 } from 'lucide-react';
++import { Button } from '@/components/ui/button';
++import { Input } from '@/components/ui/input';
++import AIFoodImageEnhancer from '../AIFoodImageEnhancer';
++import Field from './Field';
++import { INPUT, SECONDARY } from './fieldStyles';
++
++/** The item's picture: upload or link one, or use the AI photo tools. */
++export default function PhotoEditor({ url, itemName, themeColor, hints, onHintsChange, onUrlChange, onUpload, onRemove, onEnhanced, busy, onGenerate, onEnhance, onChangeBackground }) {
++    const fileRef = useRef(null);
++    const working = !!busy;
++    return (
++        <>
++            <div className="flex flex-col sm:flex-row gap-4">
++                <button type="button" onClick={() => fileRef.current?.click()} disabled={working}
++                    aria-label={url ? 'Replace photo' : 'Upload a photo'}
++                    className={`relative w-full sm:w-44 aspect-[4/3] sm:aspect-square flex-shrink-0 rounded-xl overflow-hidden flex items-center justify-center bg-pos-ground ${url ? '' : 'border-2 border-dashed border-pos-line hover:border-pos-muted'}`}>
++                    {url
++                        ? <img src={url} alt={itemName || 'Menu item'} className="h-full w-full object-cover" />
++                        : <span className="flex flex-col items-center gap-2 text-sm font-medium text-pos-muted"><ImagePlus className="h-6 w-6" />Upload a photo</span>}
++                    {working && (
++                        <span role="status" className="absolute inset-0 bg-white/85 flex flex-col items-center justify-center gap-2 text-sm font-medium text-pos-text px-3 text-center">
++                            <Loader2 className="h-5 w-5 animate-spin" />{busy}
++                        </span>
++                    )}
++                </button>
++                <div className="flex-1 min-w-0 space-y-4">
++                    <div className="flex flex-wrap gap-2">
++                        <Button type="button" variant="outline" className={SECONDARY} disabled={working} onClick={() => fileRef.current?.click()}>
++                            <Upload /> {url ? 'Replace photo' : 'Upload photo'}
++                        </Button>
++                        {url && (
++                            <Button type="button" variant="ghost" disabled={working} onClick={onRemove} className="rounded-lg text-red-700 hover:text-red-700 hover:bg-red-50">
++                                <Trash2 /> Remove
++                            </Button>
++                        )}
++                    </div>
++                    <input ref={fileRef} type="file" accept="image/*" className="hidden" tabIndex={-1}
++                        onChange={(e) => { const file = e.target.files?.[0]; if (file) onUpload(file); e.target.value = ''; }} />
++                    <Field label="Or use a photo link">
++                        {(id) => <Input id={id} value={url} onChange={(e) => onUrlChange(e.target.value)} placeholder="https://" disabled={working} className={INPUT} />}
++                    </Field>
++                </div>
++            </div>
++
++            <div className="rounded-lg bg-pos-ground p-3 sm:p-4 space-y-3">
++                <Field label="AI photo tools" hint={themeColor ? <>New backgrounds use your brand colour <span className="inline-block w-3 h-3 rounded-full align-[-1px]" style={{ backgroundColor: themeColor }} /> unless you choose another.</> : null}>
++                    {(id) => <Input id={id} value={hints} onChange={(e) => onHintsChange(e.target.value)} disabled={working} className={INPUT} placeholder="What to show, e.g. on a wooden board with dipping sauce" />}
++                </Field>
++                <div className="flex flex-wrap gap-2">
++                    <Button type="button" variant="outline" className={SECONDARY} disabled={working || !itemName} onClick={onGenerate}><Wand2 /> Create a photo</Button>
++                    {url && (
++                        <>
++                            <Button type="button" variant="outline" className={SECONDARY} disabled={working} onClick={onEnhance}><Sparkles /> Improve</Button>
++                            <Button type="button" variant="outline" className={SECONDARY} disabled={working} onClick={onChangeBackground}><Paintbrush /> Change background</Button>
++                            <AIFoodImageEnhancer imageUrl={url} itemName={itemName} disabled={working} onImageUpdate={onEnhanced} className={SECONDARY} />
++                        </>
++                    )}
++                </div>
++                {!itemName && <p className="text-xs text-pos-muted">Enter the item name first to create a photo.</p>}
++                <p className="text-xs text-pos-muted leading-relaxed">
++                    AI photos are for illustration and may not match the dish you serve. AI edits can change the original picture, so check the result. Consider adding a disclaimer on your menu.
++                </p>
++            </div>
++        </>
++    );
++}
