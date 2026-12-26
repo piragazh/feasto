@@ -15,7 +15,7 @@ const start = src.indexOf("const REVENUE_STATUSES");
 const end = src.indexOf('async function verifyStaffSession');
 if (start < 0 || end < 0) { console.error('posCashSession: cash logic mirror missing'); process.exit(1); }
 const mirrored = new Function('const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;\n' +
-  src.slice(start, end) + '\nreturn { cashTakenForOrder, expectedCash };')();
+  src.slice(start, end) + '\nreturn { cashTakenForOrder, paidAt, expectedCash };')();
 
 const statuses = ['collected', 'delivered', 'confirmed', 'cancelled', 'refunded', 'pending'];
 const orders = [];
@@ -29,6 +29,12 @@ for (const status of statuses) {
   orders.push({ status, payment_method: 'card', total: 30 });
   orders.push({ status, cash_amount: null, payment_method: 'cash', total: 7.77 });
   orders.push({ status, cash_amount: 33.33 });
+  for (const payment_status of [undefined, 'pending_payment', 'failed_payment', 'payment_confirmed', 'paid_card']) {
+    orders.push({ status, order_type: 'dine_in', payment_status, payment_method: 'cash', total: 21 });
+    orders.push({ status, order_type: 'dine_in', payment_status, payment_method: 'card', cash_amount: 0, card_amount: 21, total: 21,
+      created_date: '2026-12-26T09:00:00', payment_confirmed_at: '2026-12-26T18:00:00.000Z' });
+    orders.push({ status, order_type: 'collection', payment_status, payment_method: 'cash', total: 9, created_date: '2026-12-26T09:00:00', payment_confirmed_at: '2026-12-26T18:00:00.000Z' });
+  }
 }
 
 let checks = 0, mismatches = 0;
@@ -36,6 +42,7 @@ for (const o of orders) {
   checks++;
   const a = JSON.stringify(tested.cashTakenForOrder(o)), b = JSON.stringify(mirrored.cashTakenForOrder(o));
   if (a !== b) { mismatches++; console.log('  MISMATCH cashTakenForOrder', JSON.stringify(o), a, b); }
+  if (tested.paidAt(o) !== mirrored.paidAt(o)) { mismatches++; console.log('  MISMATCH paidAt', JSON.stringify(o)); }
 }
 const movementSets = [[], [{ type: 'paid_in', amount: 50 }], [{ type: 'paid_out', amount: -10 }],
   [{ type: 'paid_in', amount: 20 }, { type: 'paid_out', amount: 7.5 }], [{ type: 'bogus', amount: 99 }]];

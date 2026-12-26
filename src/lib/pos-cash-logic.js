@@ -14,10 +14,11 @@
  * version gets one of these wrong.
  *
  * SYNC RULE: any change here MUST be applied to functions/posCashSession →
- *   cashTakenForOrder, expectedCash
+ *   cashTakenForOrder, paidAt, expectedCash
  */
 
 import { countsAsRevenue } from './pos-money-logic.js';
+import { isUnpaid } from './pos-table-logic.js';
 
 const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 
@@ -35,10 +36,16 @@ const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
  * reported via `legacy_split` rather than silently guessed - a guess here would
  * either invent a shortfall or hide one.
  *
+ * UNPAID TABLE BILLS put nothing in the drawer. Their payment_method reads
+ * 'cash' only because that is the field's default, so closing the till with a
+ * table still eating made the drawer look short by the whole bill. Same rule as
+ * End of Day and Reports: a table bill is not takings until it is paid.
+ *
  * @returns {{ cash: number, legacy_split: boolean }}
  */
 export function cashTakenForOrder(order) {
     if (!order || !countsAsRevenue(order)) return { cash: 0, legacy_split: false };
+    if (order.order_type === 'dine_in' && isUnpaid(order)) return { cash: 0, legacy_split: false };
 
     if (order.cash_amount !== undefined && order.cash_amount !== null) {
         return { cash: r2(order.cash_amount), legacy_split: false };
@@ -49,6 +56,15 @@ export function cashTakenForOrder(order) {
     const looksSplit = /\bcard\s*:\s*£/i.test(String(order.notes || ''));
     if (looksSplit) return { cash: 0, legacy_split: true };
     return { cash: r2(Number(order.total || 0) + Number(order.tip_amount || 0)), legacy_split: false };
+}
+
+/**
+ * When an order's money reached the till: which drawer session it belongs to.
+ * A table orders first and pays later - often after a shift change - so its
+ * payment time decides. Everything else is paid as it is rung up.
+ */
+export function paidAt(order) {
+    return (order?.order_type === 'dine_in' && order.payment_confirmed_at) || order?.created_date || null;
 }
 
 /**

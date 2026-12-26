@@ -17,7 +17,7 @@
  *   close     → submit the blind count; returns expected + variance
  *   sign_off  → a manager accepts an out-of-tolerance variance, with a note
  *
- * SYNC RULE: cashTakenForOrder / expectedCash / countsAsRevenue mirror
+ * SYNC RULE: cashTakenForOrder / paidAt / expectedCash / countsAsRevenue mirror
  * src/lib/pos-cash-logic.js and pos-money-logic.js. Keep them in step.
  */
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
@@ -29,9 +29,12 @@ const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 // ── Mirrors of the tested logic ────────────────────────────────────────────
 const REVENUE_STATUSES = ['confirmed', 'preparing', 'ready_for_collection', 'out_for_delivery', 'delivered', 'collected'];
 const countsAsRevenue = (o) => REVENUE_STATUSES.includes(o?.status);
+const isUnpaid = (o) => !o?.payment_status || o.payment_status === 'pending_payment' || o.payment_status === 'failed_payment';
 
 function cashTakenForOrder(order) {
     if (!order || !countsAsRevenue(order)) return { cash: 0, legacy_split: false };
+    // A table bill is not cash until it is paid: its 'cash' is only the field's default.
+    if (order.order_type === 'dine_in' && isUnpaid(order)) return { cash: 0, legacy_split: false };
     if (order.cash_amount !== undefined && order.cash_amount !== null) {
         return { cash: r2(order.cash_amount), legacy_split: false };
     }
@@ -39,6 +42,11 @@ function cashTakenForOrder(order) {
     const looksSplit = /\bcard\s*:\s*£/i.test(String(order.notes || ''));
     if (looksSplit) return { cash: 0, legacy_split: true };
     return { cash: r2(Number(order.total || 0) + Number(order.tip_amount || 0)), legacy_split: false };
+}
+
+// A table pays after it orders, often in a later session: its payment time decides.
+function paidAt(order) {
+    return (order?.order_type === 'dine_in' && order.payment_confirmed_at) || order?.created_date || null;
 }
 
 function expectedCash({ openingFloat = 0, orders = [], movements = [] }) {
@@ -256,7 +264,8 @@ Deno.serve(async (req) => {
                 { restaurant_id }, '-created_date', 3000,
             );
             const inSession = recent.filter(o => {
-                const t = o.created_date ? new Date(o.created_date) : null;
+                const at = paidAt(o);
+                const t = at ? new Date(at) : null;
                 if (!t || t < openedAt || t > closedAt) return false;
                 // Single-till shops predate the terminal field; treat an
                 // unstamped order as belonging to till 1.

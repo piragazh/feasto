@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-    cashTakenForOrder, expectedCash, cashVariance, countTotal, needsSignOff,
+    cashTakenForOrder, paidAt, expectedCash, cashVariance, countTotal, needsSignOff,
 } from '../pos-cash-logic.js';
 
 const sale = (o) => ({ status: 'collected', ...o });
@@ -58,6 +58,39 @@ describe('cash taken per order', () => {
 
     it('legacy card order contributes nothing', () => {
         expect(cashTakenForOrder(sale({ payment_method: 'card', total: 30 })).cash).toBe(0);
+    });
+});
+
+describe('table bills', () => {
+    const table = (o) => ({ order_type: 'dine_in', status: 'preparing', payment_method: 'cash', total: 21, ...o });
+
+    it('REGRESSION: a table still eating is not cash in the drawer', () => {
+        // payment_method is 'cash' only because that is the field's default.
+        for (const payment_status of ['pending_payment', 'failed_payment', undefined]) {
+            expect(cashTakenForOrder(table({ payment_status })).cash).toBe(0);
+        }
+    });
+
+    it('a paid table counts only its cash', () => {
+        const paid = { status: 'delivered', payment_status: 'payment_confirmed' };
+        expect(cashTakenForOrder(table({ ...paid, cash_amount: 21, card_amount: 0 })).cash).toBe(21);
+        expect(cashTakenForOrder(table({ ...paid, cash_amount: 5, card_amount: 16 })).cash).toBe(5);
+        expect(cashTakenForOrder(table({ status: 'delivered', payment_status: 'paid_card', payment_method: 'card', cash_amount: 0, card_amount: 21 })).cash).toBe(0);
+    });
+
+    it('a table paid before amounts were recorded still counts as cash', () => {
+        expect(cashTakenForOrder(table({ status: 'delivered', payment_status: 'payment_confirmed' })).cash).toBe(21);
+    });
+
+    it('unpaid orders that are not on a table are untouched', () => {
+        expect(cashTakenForOrder({ status: 'confirmed', order_type: 'collection', payment_status: 'pending_payment', payment_method: 'cash', total: 9 }).cash).toBe(9);
+    });
+
+    it('belongs to the session it was PAID in, not ordered in', () => {
+        const o = table({ created_date: '2026-12-26T14:00:00', payment_confirmed_at: '2026-12-26T18:30:00.000Z' });
+        expect(paidAt(o)).toBe('2026-12-26T18:30:00.000Z');
+        expect(paidAt({ ...o, order_type: 'collection' })).toBe('2026-12-26T14:00:00');
+        expect(paidAt(table({ created_date: '2026-12-26T14:00:00' }))).toBe('2026-12-26T14:00:00');
     });
 });
 

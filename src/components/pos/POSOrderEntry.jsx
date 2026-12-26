@@ -31,7 +31,7 @@ import POSTablesGrid from './POSTablesGrid';
 import HeldOrdersDrawer from './HeldOrdersDrawer';
 import PhoneOrderDialog from './PhoneOrderDialog';
 import QuickItemLookupDialog from './QuickItemLookupDialog';
-import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestaurant, cacheTables, getCachedTables, savePendingStatusUpdate, setCacheMeta, savePendingTableOrder } from './POSOfflineDB';
+import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestaurant, cacheTables, getCachedTables, setCacheMeta, savePendingTableOrder } from './POSOfflineDB';
 import { isNetworkError } from '@/lib/networkStatus';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { usePosStaff } from '@/lib/PosStaffContext';
@@ -43,6 +43,7 @@ import { getRestaurantTimeZone } from '@/lib/region';
 import { useMoney } from '@/lib/MoneyContext';
 import { menuThumb, precacheMenuImages } from '@/lib/menuImages';
 import { updateRecord } from '@/lib/restaurantData';
+import { settleTableBill, useWithoutQueuedPayments } from '@/lib/settleTable';
 import { itemColor } from '@/lib/posTileColors';
 
 /** The sales screen in the new POS design - the same keys as the classic t. */
@@ -70,6 +71,8 @@ export const T_V2 = {
     floorBack:      'bg-blue-600/10 hover:bg-blue-600/20 border-blue-600/30 text-blue-700',
     bg:             'bg-pos-ground',
 };
+
+const NO_ORDERS = [];
 
 export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveItem, onUpdateQuantity, onClearCart, onReplaceItem, cartTotal, orderType, setOrderType, posTheme = 'dark', restaurant: restaurantProp, discount, onApplyDiscount, onRemoveDiscount, terminal, newDesign = false, pendingTable = null, onPendingTableUsed = null }) {
     const { money } = useMoney();
