@@ -3,6 +3,7 @@ import { Phone, User, MapPin, StickyNote, Search, CheckCircle2, Trash2, UserPlus
 import { toast } from 'sonner';
 import CustomerProfileModal from './CustomerProfileModal';
 import { useRegionCountry } from '@/lib/MoneyContext';
+import { getRegion } from '@/lib/region';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { createRecord, findCustomers } from '@/lib/restaurantData';
 
@@ -37,7 +38,8 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
     const v2 = usePosV2();
     // postcodes.io only knows UK postcodes. Elsewhere the address is typed by
     // hand (and customers can still be searched by what was typed).
-    const ukPostcodes = useRegionCountry() === 'GB';
+    const country = useRegionCountry();
+    const ukPostcodes = getRegion(country).addressLookup === 'uk_postcode';
     const [customerPhone, setCustomerPhone] = useState('');
     const [customerName, setCustomerName] = useState('');
     const [deliveryAddress, setDeliveryAddress] = useState('');
@@ -122,7 +124,7 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                 || c.saved_addresses?.some(a => a.address?.toLowerCase().includes(postcode.toLowerCase()))
             );
             setPostcodeResults(matches.slice(0, 10));
-            if (!matches.length) toast.info('No customers found with that postcode');
+            if (!matches.length) toast.info(ukPostcodes ? 'No customers found with that postcode' : 'No customers found with that address');
         } catch {
             toast.error('Search failed');
         } finally {
@@ -203,7 +205,7 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
 
     const saveNewCustomer = async () => {
         if (!customerName) { toast.error('Please enter a name'); return; }
-        const fullAddress = newAddressLine ? `${newAddressLine}, ${newPostcode}` : newPostcode;
+        const fullAddress = [newAddressLine, newPostcode].map(p => p.trim()).filter(Boolean).join(', ');
         setDeliveryAddress(fullAddress);
         try {
             const newCustomer = await createRecord('Customer', {
@@ -320,7 +322,7 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                             </button>
                             <button onClick={() => setSearchMode('postcode')}
                                 className={v2 ? `flex-1 transition-colors ${searchMode === 'postcode' ? segOn : segOff}` : `flex-1 py-2 transition-colors ${searchMode === 'postcode' ? (isDark ? 'bg-white/10 text-white' : 'bg-gray-100 text-gray-800') : textMuted}`}>
-                                📮 Search by Postcode
+                                {ukPostcodes ? '📮 Search by Postcode' : '📍 Search by Address'}
                             </button>
                         </div>
 
@@ -331,7 +333,7 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                                 <div className="flex gap-2">
                                     <input
                                         className={inputCls + ' flex-1'}
-                                        placeholder="07xxx xxxxxx"
+                                        placeholder={ukPostcodes ? '07xxx xxxxxx' : getRegion(country).phoneExample}
                                         value={customerPhone}
                                         onChange={e => setCustomerPhone(e.target.value)}
                                         onKeyDown={e => e.key === 'Enter' && doPhoneSearch(customerPhone)}
@@ -363,10 +365,10 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                         {/* Postcode search */}
                         {searchMode === 'postcode' && (
                             <div>
-                                <label className={labelCls}>Search by Postcode</label>
+                                <label className={labelCls}>{ukPostcodes ? 'Search by Postcode' : 'Search by street or area'}</label>
                                 <div className="flex gap-2">
-                                    <input className={inputCls + ' flex-1 uppercase'} placeholder="e.g. SW1A 1AA"
-                                        value={postcode} onChange={e => setPostcode(e.target.value.toUpperCase())}
+                                    <input className={inputCls + (ukPostcodes ? ' flex-1 uppercase' : ' flex-1')} placeholder={ukPostcodes ? 'e.g. SW1A 1AA' : 'e.g. Station Road'}
+                                        value={postcode} onChange={e => setPostcode(ukPostcodes ? e.target.value.toUpperCase() : e.target.value)}
                                         onKeyDown={e => e.key === 'Enter' && doPostcodeSearch()} />
                                     <button onClick={doPostcodeSearch} disabled={postcodeSearching}
                                         className={findBtn || `px-4 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${isDark ? 'bg-accent-500/10 border-accent-500/30 text-accent-400 hover:bg-accent-500/20' : 'bg-accent-50 border-accent-200 text-accent-600 hover:bg-accent-100'}`}>
@@ -408,9 +410,9 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                                                 value={newAddressLine} onChange={e => setNewAddressLine(e.target.value)} />
                                         </div>
                                         <div className="relative">
-                                            <label className={labelCls}>Postcode</label>
-                                            <input className={inputCls + ' uppercase'} placeholder="e.g. SW1A 1AA"
-                                                value={newPostcode} onChange={e => handleNewPostcodeChange(e.target.value.toUpperCase())} />
+                                            <label className={labelCls}>{ukPostcodes ? 'Postcode' : 'Town or area'}</label>
+                                            <input className={inputCls + (ukPostcodes ? ' uppercase' : '')} placeholder={ukPostcodes ? 'e.g. SW1A 1AA' : 'Town, village or landmark'}
+                                                value={newPostcode} onChange={e => handleNewPostcodeChange(ukPostcodes ? e.target.value.toUpperCase() : e.target.value)} />
                                             {showNewPostcodeDropdown && newPostcodeAuto.length > 0 && (
                                                 <div className={`absolute z-50 w-full mt-1 rounded-xl border overflow-hidden shadow-lg ${isDark ? 'bg-[#1a1d27] border-white/[0.08]' : 'bg-white border-gray-200'}`}>
                                                     {newPostcodeAuto.slice(0, 6).map(pc => (
@@ -467,8 +469,8 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                                         placeholder="Full delivery address" value={deliveryAddress}
                                         onChange={e => setDeliveryAddress(e.target.value)} />
                                 </div>
-                                {/* Postcode lookup */}
-                                <div className="relative">
+                                {/* Postcode lookup (UK postcodes only) */}
+                                {ukPostcodes && <div className="relative">
                                     <input className={inputCls + ' uppercase text-xs py-2'}
                                         placeholder="Postcode lookup (e.g. SW1A 1AA)"
                                         onChange={e => handlePostcodeInputChange(e.target.value.toUpperCase())}
@@ -483,7 +485,7 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
                                             ))}
                                         </div>
                                     )}
-                                </div>
+                                </div>}
                             </div>
                         )}
 

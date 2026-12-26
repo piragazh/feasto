@@ -54,6 +54,7 @@ import { clearStaffSession } from '@/lib/posStaffSession';
 import { formatMoney } from '@/lib/money';
 import { listStaff } from '@/lib/restaurantData';
 import { syncMyAccessOnce } from '@/lib/staffAccess';
+import { rememberTill, recallTill, forgetTill, isConnectionProblem, withTimeout, keepTillPageOnDevice, START_TIMEOUT_MS } from '@/lib/tillOffline';
 
 /**
  * Isolated clock.
@@ -107,6 +108,9 @@ export default function POSDashboard() {
         setActiveTab('order-entry');
     };
     const [accessDenied, setAccessDenied] = useState(false);
+    // Opened from the copy on this device, because the server could not be reached.
+    const [openedOffline, setOpenedOffline] = useState(false);
+    const [cannotStart, setCannotStart] = useState(false);
     const { isOnline, pendingCount, isSyncing } = useOfflineSyncState();
     const [posTheme, setPosTheme] = useState(() => localStorage.getItem('pos_theme') || 'dark');
     // New POS design, per till (src/lib/posDesignV2.js). Off = the classic POS, untouched.
@@ -151,22 +155,77 @@ export default function POSDashboard() {
         loadUserAndRestaurant();
     }, []);
 
+    const chooseTill = (r) => {
+        const urlPosNum = parseInt(new URLSearchParams(window.location.search).get('posNum')) || null;
+        const maxPos = r.max_pos_count || 1;
+        if (urlPosNum && urlPosNum >= 1 && urlPosNum <= maxPos) setPosNumber(urlPosNum);
+        else if (maxPos === 1) setPosNumber(1);
+    };
+
+    /** Open from the copy the last good start left on this device. */
+    const openFromDevice = (saved) => {
+        setUser(saved.user);
+        setStaffList(saved.staff || []);
+        if (saved.staff?.length > 0) setShowStaffLogin(true);
+        setRestaurant(saved.restaurant);
+        const palette = readCachedPalette(saved.restaurant.id) || saved.restaurant.pos_palette;
+        if (palette) setPosPalette(palette);
+        chooseTill(saved.restaurant);
+        setOpenedOffline(true);
+        toast.warning('No connection: the till opened from this device. Sales are kept here and sync when the connection returns.', { duration: 8000 });
+    };
+
+    // Opened offline: get the real thing as soon as the server answers. The person
+    // on the till and their sale are left alone.
+    useEffect(() => {
+        if (!openedOffline || !restaurant?.id) return undefined;
+        let stopped = false;
+        const refresh = async () => {
+            try {
+                const userData = await withTimeout(base44.auth.me(), START_TIMEOUT_MS);
+                const [r] = await base44.entities.Restaurant.filter({ id: restaurant.id });
+                const staff = await listStaff(restaurant.id, { activeOnly: true });
+                if (stopped || !r) return;
+                setUser(userData);
+                setStaffList(staff || []);
+                setRestaurant(r);
+                setOpenedOffline(false);
+                rememberTill({ user: userData, restaurant: r, staff });
+            } catch (e) {
+                if (stopped || isConnectionProblem(e)) return;   // still down: try again
+                stopped = true;
+                clearInterval(timer);
+                await forgetTill();
+                toast.error('The connection is back, but this till has been signed out. Sign in again to sync its sales - they are safe on this device.', {
+                    duration: Infinity, action: { label: 'Sign in', onClick: () => base44.auth.redirectToLogin() },
+                });
+            }
+        };
+        const timer = setInterval(refresh, 20000);
+        window.addEventListener('online', refresh);
+        return () => { stopped = true; clearInterval(timer); window.removeEventListener('online', refresh); };
+    }, [openedOffline, restaurant?.id]);
+
+    const signOut = async () => { await forgetTill(); base44.auth.logout(); };
+
     const loadUserAndRestaurant = async () => {
+        const urlParams = new URLSearchParams(window.location.search);
+        const urlRestaurantId = urlParams.get('restaurant_id') || urlParams.get('restaurantId');
+        const saved = await recallTill(urlRestaurantId);
+        // With a copy to open from, don't wait on a dead connection for minutes.
+        const ask = (promise) => (saved ? withTimeout(promise, START_TIMEOUT_MS) : promise);
         try {
-            const userData = await base44.auth.me();
-            if (!userData) { base44.auth.redirectToLogin(); return; }
+            const userData = await ask(base44.auth.me());
+            if (!userData) { await forgetTill(); base44.auth.redirectToLogin(); return; }
             setUser(userData);
 
             let restaurantId = null;
-            const urlParams = new URLSearchParams(window.location.search);
-            const urlRestaurantId = urlParams.get('restaurant_id') || urlParams.get('restaurantId');
-            const urlPosNum = parseInt(urlParams.get('posNum')) || null;
 
             if (userData.role === 'admin') {
-                restaurantId = urlRestaurantId || (await base44.entities.Restaurant.list())?.[0]?.id;
+                restaurantId = urlRestaurantId || (await ask(base44.entities.Restaurant.list()))?.[0]?.id;
             } else {
-                const managers = await base44.entities.RestaurantManager.filter({ user_email: userData.email, is_active: true });
-                if (!managers.length) { toast.error('No POS access'); base44.auth.redirectToLogin(); return; }
+                const managers = await ask(base44.entities.RestaurantManager.filter({ user_email: userData.email, is_active: true }));
+                if (!managers.length) { await forgetTill(); toast.error('No POS access'); base44.auth.redirectToLogin(); return; }
                 const manager = managers[0];
                 if (!manager.restaurant_ids?.length) { toast.error('No restaurants assigned'); return; }
                 if (urlRestaurantId && !manager.restaurant_ids.includes(urlRestaurantId)) {
@@ -178,14 +237,14 @@ export default function POSDashboard() {
             }
 
             if (restaurantId) {
-                const [r] = await base44.entities.Restaurant.filter({ id: restaurantId });
+                const [r] = await ask(base44.entities.Restaurant.filter({ id: restaurantId }));
                 if (!r) { toast.error('Restaurant not found'); return; }
-                if (userData.role !== 'admin' && !r.pos_enabled) { setAccessDenied(true); return; }
+                if (userData.role !== 'admin' && !r.pos_enabled) { await forgetTill(); setAccessDenied(true); return; }
                 // Staff for the sign-in screen, without PIN data (restaurantData).
                 // Loaded BEFORE the restaurant is set: if the list can't be loaded
                 // the till must stay on the loading screen, not open every screen
                 // as if the restaurant had no staff (no sign-in at all).
-                const staff = await listStaff(r.id, { activeOnly: true });
+                const staff = await ask(listStaff(r.id, { activeOnly: true }));
                 setStaffList(staff || []);
                 if (staff && staff.length > 0) setShowStaffLogin(true);
                 setRestaurant(r);
@@ -197,15 +256,22 @@ export default function POSDashboard() {
                     setPosPalette(r.pos_palette);
                     writeCachedPalette(r.id, r.pos_palette);
                 }
-                const maxPos = r.max_pos_count || 1;
-                if (urlPosNum && urlPosNum >= 1 && urlPosNum <= maxPos) setPosNumber(urlPosNum);
-                else if (maxPos === 1) setPosNumber(1);
-
+                chooseTill(r);
+                rememberTill({ user: userData, restaurant: r, staff });
+                keepTillPageOnDevice();
             } else {
                 toast.error('No restaurants available');
             }
         } catch (e) {
             console.error('POS loading error:', e);
+            // No connection is not a sign-in problem: open from the device, or say so.
+            // Sending the till to the login page only showed a browser error.
+            if (isConnectionProblem(e)) {
+                if (saved) openFromDevice(saved);
+                else setCannotStart(true);
+                return;
+            }
+            if ([401, 403].includes(e?.status || e?.response?.status)) await forgetTill();
             toast.error('Error loading POS system');
             setTimeout(() => base44.auth.redirectToLogin(), 1500);
         }
@@ -325,7 +391,10 @@ export default function POSDashboard() {
         (async () => {
             try {
                 const [fresh] = await base44.entities.Restaurant.filter({ id: restaurant.id });
-                if (fresh && !cancelled) setRestaurant(fresh);
+                if (fresh && !cancelled) {
+                    setRestaurant(fresh);
+                    rememberTill({ user, restaurant: fresh, staff: staffList });
+                }
             } catch (e) {
                 console.warn('[POS] Could not refresh restaurant after settings change:', e?.message || e);
             }
@@ -389,8 +458,23 @@ export default function POSDashboard() {
                 </div>
                 <h2 className={`${t.text} text-2xl font-bold mb-2`}>POS Access Not Enabled</h2>
                 <p className={`${t.textMuted} mb-8 max-w-sm`}>The POS module has not been enabled for your restaurant.</p>
-                <Button onClick={() => base44.auth.logout()} className={isDark ? 'bg-gray-800 hover:bg-gray-700 text-white border border-gray-700' : 'bg-white hover:bg-gray-50 text-gray-900 border border-gray-200'}>
+                <Button onClick={signOut} className={isDark ? 'bg-gray-800 hover:bg-gray-700 text-white border border-gray-700' : 'bg-white hover:bg-gray-50 text-gray-900 border border-gray-200'}>
                     Sign Out
+                </Button>
+            </div>
+        </div>
+    );
+
+    if (cannotStart) return (
+        <div className={`min-h-screen ${t.bg} flex items-center justify-center p-6`}>
+            <div className="text-center max-w-md">
+                <WifiOff className={`h-12 w-12 mx-auto mb-4 ${t.textMuted}`} aria-hidden="true" />
+                <h2 className={`${t.text} text-2xl font-bold mb-2`}>No connection</h2>
+                <p className={`${t.textMuted} mb-6`}>
+                    This device has not opened this till before, so it needs the internet once. After that it can open without it.
+                </p>
+                <Button onClick={() => { setCannotStart(false); loadUserAndRestaurant(); }} className="h-12 px-6 bg-accent-500 hover:bg-accent-600 text-white font-bold">
+                    Try again
                 </Button>
             </div>
         </div>
@@ -503,7 +587,7 @@ export default function POSDashboard() {
                     onKiosk={() => window.open(createPageUrl('KioskDashboard') + `?restaurant_id=${restaurant.id}`, '_blank')}
                     staff={activeStaffMember}
                     onSwitchStaff={switchStaff}
-                    onSignOut={() => base44.auth.logout()}
+                    onSignOut={signOut}
                     onClassicDesign={() => writeNewDesign(false)}
                     printerStatus={<POSPrinterStatus restaurant={restaurant} isDark={isDark} />}
                     clock={<POSClock />}
@@ -644,7 +728,7 @@ export default function POSDashboard() {
                         )}
 
                         <button 
-                            onClick={() => base44.auth.logout()}
+                            onClick={signOut}
                             aria-label="Sign out"
                             className={`w-11 h-11 rounded-xl flex items-center justify-center transition-all ${t.iconBtn}`}>
                             <LogOut className="h-4 w-4" aria-hidden="true" />

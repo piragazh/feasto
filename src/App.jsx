@@ -56,6 +56,9 @@ if (/^\/restaurant\/?$/i.test(window.location.pathname) || (window.location.path
 
 // Pages that guests can use. They show straight away instead of waiting for the sign-in check.
 const isPublicPage = (pathname) => /^\/(home|restaurant)?\/?$/i.test(pathname);
+// The till checks the sign-in itself, and with no connection opens from the copy on
+// the device (src/lib/tillOffline.js) - waiting here first could take minutes.
+const isTillPage = (pathname) => /^\/posdashboard\/?$/i.test(pathname);
 
 const StudioPage = Pages.MediaScreenManagement || (() => <Navigate to="/MediaScreenManagement" replace />);
 
@@ -200,7 +203,7 @@ const AuthenticatedApp = ({ customDomainRestaurantId }) => {
   const { pathname } = useLocation();
 
   // Show loading spinner while checking app public settings or auth
-  if ((isLoadingPublicSettings || isLoadingAuth) && !isPublicPage(pathname)) {
+  if ((isLoadingPublicSettings || isLoadingAuth) && !isPublicPage(pathname) && !isTillPage(pathname)) {
     return (
       <div className="fixed inset-0 flex items-center justify-center">
         <div className="w-8 h-8 border-4 border-slate-200 border-t-slate-800 rounded-full animate-spin"></div>

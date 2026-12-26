@@ -12,7 +12,8 @@
  *   - /api/*              — all backend API calls
  *   - /getManifest        — dynamic PWA manifest
  *   - checkout routes     — real-money flows must be fresh
- *   - POS routes          — transactional, must be fresh
+ *   - POS routes          — always from the network; /POSDashboard alone has a copy
+ *                           for when there is no connection (see TILL below)
  *   - admin/kitchen routes — operational, must be fresh
  *
  * UPDATE STRATEGY:
@@ -23,7 +24,10 @@
  *
  * OFFLINE SUPPORT:
  *   - Partial: app shell / menu browsing only
- *   - Payment / order submission / POS / admin will fail offline — this is correct
+ *   - Payment / order submission / admin will fail offline — this is correct
+ *   - TILL: the page and code of /POSDashboard are kept on the device, so a tablet
+ *     that restarts during an outage can still open the till (it opens from its own
+ *     saved data - src/lib/tillOffline.js). The network is always tried first.
  *   - Media screens: the players send the list of images/videos they are showing
  *     (SET_MEDIA_URLS / PRECACHE_URLS). Those files are kept in MEDIA_CACHE and
  *     served cache-first, with byte-range support so cached videos can play.
@@ -52,6 +56,8 @@ const IMAGE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 const THUMB_MAX_PX = 600;
 const DEV_LOG = false;
+const TILL_SHELL = '/__till__';
+const TILL_WAIT_MS = 8000;
 
 // URLs currently held in MEDIA_CACHE (rebuilt whenever the worker starts)
 const mediaUrls = new Set();
@@ -80,6 +86,8 @@ const isNeverCache = (url) => {
   const path = new URL(url).pathname;
   return NEVER_CACHE_PATTERNS.some((p) => p.test(path));
 };
+
+const isTillPage = (url) => /^\/POSDashboard\/?$/i.test(new URL(url).pathname);
 
 const isVersionedAsset = (url) => {
   // Vite outputs hashed filenames: /assets/index-Abc123.js
@@ -153,6 +161,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // ── The till's page: network first, the kept copy only when that fails ────────
+  if (request.mode === 'navigate' && isTillPage(request.url)) {
+    event.respondWith(serveTillPage(request, event));
+    return;
+  }
+
   // ── Never-cache routes: always go to network ──────────────────────────────
   if (isNeverCache(request.url)) {
     // Pass through — do NOT intercept. Let the browser handle it natively.
@@ -208,6 +222,44 @@ self.addEventListener('fetch', (event) => {
   // ── Everything else: network-only (don't cache API responses, manifests, etc.) ──
   // Intentional: we do not intercept, letting the browser handle normally.
 });
+
+// ─── The till's page ──────────────────────────────────────────────────────────
+
+async function keepTillShell(response) {
+  if (!response.ok || !/text\/html/i.test(response.headers.get('Content-Type') || '')) return;
+  const cache = await caches.open(STATIC_CACHE);
+  await cache.put(TILL_SHELL, new Response(await response.blob(), { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }));
+}
+
+async function serveTillPage(request, event) {
+  const network = fetch(request);
+  event.waitUntil(network.then((r) => keepTillShell(r.clone())).catch(() => {}));
+  const cache = await caches.open(STATIC_CACHE);
+  const kept = await cache.match(TILL_SHELL);
+  if (!kept) return network;
+  try {
+    // A connection that is up but going nowhere must not hold the till.
+    const response = await Promise.race([
+      network,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('slow')), TILL_WAIT_MS)),
+    ]);
+    return response.status >= 500 ? kept : response;
+  } catch {
+    return kept;
+  }
+}
+
+/** The open till names its code files: keep any not stored yet, and the page with them. */
+async function keepTill(urls) {
+  const cache = await caches.open(STATIC_CACHE);
+  for (const url of urls || []) {
+    try {
+      if (typeof url !== 'string' || new URL(url).origin !== self.location.origin || !isVersionedAsset(url)) continue;
+      if (!(await cache.match(url))) await cache.add(url);
+    } catch {}
+  }
+  try { await keepTillShell(await fetch('/POSDashboard', { cache: 'no-cache' })); } catch {}
+}
 
 // ─── Picture cache ────────────────────────────────────────────────────────────
 
@@ -417,6 +469,8 @@ self.addEventListener('message', (event) => {
     event.waitUntil(syncMediaCache(data.urls, true));
   } else if (data.type === 'PRECACHE_URLS') {
     event.waitUntil(syncMediaCache(data.urls, false));
+  } else if (data.type === 'KEEP_TILL') {
+    event.waitUntil(keepTill(data.urls));
   } else if (data.type === 'PRECACHE_IMAGES') {
     event.waitUntil(precacheImages(data.urls));
   } else if (data.type === 'CLEAR_IMAGE_CACHE') {

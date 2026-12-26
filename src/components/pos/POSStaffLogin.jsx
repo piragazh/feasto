@@ -5,6 +5,14 @@ import { cacheStaffPin, getCachedStaffPin } from './POSOfflineDB';
 import { saveStaffSession } from '@/lib/posStaffSession';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { isNetworkError } from '@/lib/networkStatus';
+import { withTimeout } from '@/lib/tillOffline';
+
+/**
+ * The server checks the PIN. On a connection that is up but going nowhere the
+ * request hung for minutes with the keypad locked; after 15 seconds it counts as
+ * offline and the PIN is checked on this till.
+ */
+const askServer = (payload) => withTimeout(base44.functions.invoke('posVerifyStaffPin', payload), 15000);
 
 async function computePinHash(staffId, pin, restaurantId) {
     const data = new TextEncoder().encode(`${staffId}:${pin}:${restaurantId}`);
@@ -110,7 +118,7 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
         if (verifying) return;
         setVerifying(true);
         try {
-            const result = await base44.functions.invoke('posVerifyStaffPin', { staff_id: staff.id });
+            const result = await askServer({ staff_id: staff.id });
             const data = result?.data ?? result;
             if (data?.valid) {
                 saveStaffSession(data.staff?.restaurant_id || staff.restaurant_id, data.session, data.session_expires, data.staff);
@@ -162,7 +170,7 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
         setVerifying(true);
         setError('');
         try {
-            const result = await base44.functions.invoke('posVerifyStaffPin', {
+            const result = await askServer({
                 staff_number: staffNumber,
                 restaurant_id: restaurant?.id,
                 pin: pinValue,
@@ -242,7 +250,7 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
         }
 
         try {
-            const result = await base44.functions.invoke('posVerifyStaffPin', {
+            const result = await askServer({
                 staff_id: selected.id,
                 pin: p,
             });
