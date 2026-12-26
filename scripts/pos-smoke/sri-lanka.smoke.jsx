@@ -52,7 +52,7 @@ for (const v2 of [false, true]) describe(`Sri Lankan till, ${v2 ? 'new' : 'class
     if (v2) await click('Other amount'); else { const b = [...document.querySelectorAll('button')].find(x => /other|custom|keypad|enter/i.test(x.textContent) && !x.disabled); fireEvent.click(b); await flush(60, 1); }
     for (const d of ['2', '0', '0', '0']) await click(d, true, 20);
     expect(shown()).toContain('Rs 2,000.00');
-    await click('OK', false, 60); await click('Process', false, 150);
+    await click(v2 ? 'Done' : 'OK', false, 60); await click('Process', false, 150);
     expect(sent('posCreateOrder')).toHaveLength(1);
     expect(sent('posCreateOrder')[0]).toMatchObject({ card_amount: 0, terminal: 2, items: [{ specialInstructions: 'no chilli' }] });
   }, 30000);
