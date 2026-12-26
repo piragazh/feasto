@@ -17,6 +17,7 @@ import {
     countsAsRevenue,
     sumRevenue,
     quickCashOptions,
+    tipFromPercent,
     changeDue,
     approveDiscount,
     canCompleteOrder,
@@ -289,5 +290,29 @@ describe('approveDiscount — restaurant currency cap', () => {
         expect(approveDiscount({ ...lk, clientDiscount: 5000, subtotal: 30000 }).approved).toBe(5000);
         expect(approveDiscount({ ...lk, clientDiscount: 5001, subtotal: 30000 }).reason).toBe('exceeds_manager_limit');
         expect(approveDiscount({ ...lk, clientDiscount: 3000, subtotal: 10000 }).reason).toBe('exceeds_manager_limit');
+    });
+});
+
+describe('Sri Lankan till money', () => {
+    const steps = [100, 500, 1000, 5000];
+    it('quick cash offers the notes people hand over', () => {
+        expect(quickCashOptions(1250, steps)).toEqual([1300, 1500, 2000, 5000]);
+        expect(quickCashOptions(300, steps)).toEqual([400, 500, 1000, 5000]);
+        expect(quickCashOptions(0, steps)).toEqual(steps);
+    });
+    it('every option covers the bill, four of them, no repeats', () => {
+        for (let owed = 1; owed <= 60000; owed += 37) {
+            const o = quickCashOptions(owed, steps);
+            expect(o.length, `Rs ${owed}`).toBe(4); expect(new Set(o).size).toBe(4);
+            for (const v of o) { expect(v, `Rs ${owed}`).toBeGreaterThan(owed); expect(v % 100).toBe(0); }
+        }
+    });
+    it('tips are whole rupees, UK tips stay to the penny', () => {
+        expect(tipFromPercent(1253, 10, true)).toBe(125); expect(tipFromPercent(12.55, 10)).toBe(1.26);
+    });
+    it('20% is allowed on every bill, in both currencies', () => {
+        expect(approveDiscount({ clientDiscount: 2.6, subtotal: 12.99, reasonCode: 'x' }).approved).toBe(2.6);
+        expect(approveDiscount({ clientDiscount: 2.61, subtotal: 12.99, reasonCode: 'x' }).reason).toBe('exceeds_manager_limit');
+        expect(approveDiscount({ clientDiscount: 251, subtotal: 1253, reasonCode: 'x', country: 'LK', managerMaxFixed: 5000 }).approved).toBe(251);
     });
 });
