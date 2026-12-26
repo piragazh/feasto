@@ -106,8 +106,29 @@ async function restaurantForRegion(base44, restaurantId) {
 }
 // region-limits:end
 
+// region-whole:start
+// SYNC RULE: server copy of wholeMoney and roundDiscount (src/lib/region.js).
+// Every copy must be identical to scripts/region-whole.snippet.js;
+// scripts/check-region.mjs enforces it and compares it with region.js.
+// Where cash has no small coins (Sri Lanka) a discount worked out from a
+// percentage is a whole amount; everywhere else it is to the penny, as before.
+const REGION_WHOLE_MONEY = { GB: false, LK: true };
+function wholeMoney(restaurant) {
+    const c = typeof restaurant?.country === 'string' ? restaurant.country.trim().toUpperCase() : '';
+    return REGION_WHOLE_MONEY[c] === true;
+}
+function roundDiscount(amount, restaurant) {
+    const n = Number(amount) || 0;
+    return wholeMoney(restaurant) ? Math.round(n) : parseFloat(n.toFixed(2));
+}
+/** Over the manager's percentage? Compared as the money the till works out: 20% of 12.99 is 2.60, which is allowed. */
+function overManagerPct(discount, subtotal, maxPct, restaurant) {
+    return subtotal > 0 && discount > roundDiscount((subtotal * maxPct) / 100, restaurant) + 0.001;
+}
+// region-whole:end
+
 /** Who is on the till: from the signed PIN session only, never the request body (see posCreateOrder). */
-async function verifyStaffSession(token, restaurantId) {
+async function verifyStaffSession(token, restaurantId, at = new Date()) {
     try {
         if (!token || typeof token !== 'string') return null;
         const secret = Deno.env.get('STAFF_SESSION_SECRET');
@@ -124,9 +145,39 @@ async function verifyStaffSession(token, restaurantId) {
         for (let i = 0; i < hex.length; i++) diff |= hex.charCodeAt(i) ^ sig.charCodeAt(i);
         if (diff !== 0) return null;
         const payload = JSON.parse(atob(body));
-        if (payload.exp && new Date(payload.exp) < new Date()) return null;
+        if (payload.exp && new Date(payload.exp) < at) return null;
         if (restaurantId && payload.restaurant_id !== restaurantId) return null;
         return payload;
+    } catch { return null; }
+}
+
+/**
+ * When a sale kept on a till with no connection was really taken, or null for
+ * an ordinary one. Never in the future, and never older than 31 days: a tablet
+ * with a wrong clock must not put today's sale in another month.
+ */
+function takenOffline(value) {
+    if (!value) return null;
+    const t = new Date(value).getTime();
+    if (!Number.isFinite(t)) return null;
+    const now = Date.now();
+    return new Date(t > now || t < now - 31 * 24 * 60 * 60 * 1000 ? now : t);
+}
+
+/**
+ * Who took it: the signed PIN session, judged at the time of the sale (it has
+ * often run out by the time the connection returns). A PIN checked on the till
+ * while offline has no signed session, so that staff member is looked up by id
+ * instead - at this restaurant only - and marked as checked on the till.
+ */
+async function staffForSale(base44, body, restaurantId, takenAt) {
+    const signed = await verifyStaffSession(body.staff_session, restaurantId, takenAt || new Date());
+    if (signed) return signed;
+    const id = takenAt && typeof body.offline_staff_id === 'string' ? body.offline_staff_id : '';
+    if (!id) return null;
+    try {
+        const m = (await base44.asServiceRole.entities.StaffMember.filter({ id, restaurant_id: restaurantId }))?.[0];
+        return m ? { staff_id: m.id, staff_name: m.full_name, role: m.role, checked_on_till: true } : null;
     } catch { return null; }
 }
 
@@ -217,8 +268,7 @@ Deno.serve(async (req) => {
         if (discount > 0) {
             if (!reason) return refuse(400, 'A reason must be selected for a discount. Please re-apply the discount with a reason.');
             // Compared as the money the till works out: 20% of 12.99 is 2.60, which is allowed.
-            const pctCap = Math.round((bill * MANAGER_MAX_PCT) / 100);
-            if (!isAdmin && (discount > pctCap || discount > lim.managerDiscountMax * 100)) {
+            if (!isAdmin && (overManagerPct(fromPence(discount), fromPence(bill), MANAGER_MAX_PCT, restaurant) || discount > lim.managerDiscountMax * 100)) {
                 return Response.json({
                     error: `This discount exceeds the manager limit (${MANAGER_MAX_PCT}% or ${lim.prefix}${lim.managerDiscountMax}) and needs admin approval. The payment has not been saved.`,
                     requires_admin: true,
@@ -258,7 +308,8 @@ Deno.serve(async (req) => {
 
         const staff = await verifyStaffSession(body.staff_session, restaurant_id);
         const actor = staff?.staff_name || user.full_name || user.email;
-        const now = new Date().toISOString();
+        const takenAt = takenOffline(body.paid_at);
+        const now = (takenAt || new Date()).toISOString();
         const terminal = Number.isInteger(Number(body.terminal)) && Number(body.terminal) > 0 ? Number(body.terminal) : undefined;
         const owed = bill - off + tip;
         const cardTaken = Math.min(card, owed);

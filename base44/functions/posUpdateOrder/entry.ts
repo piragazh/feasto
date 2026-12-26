@@ -110,7 +110,8 @@ Deno.serve(async (req) => {
         }
         const existingOrder = orders[0];
         // Discount cap and money text in the restaurant's own currency (region-limits below).
-        const lim = regionLimits(await restaurantForRegion(base44, existingOrder.restaurant_id));
+        const limitsRestaurant = await restaurantForRegion(base44, existingOrder.restaurant_id);
+        const lim = regionLimits(limitsRestaurant);
 
         if (user.role !== 'admin') {
             const managers = await base44.asServiceRole.entities.RestaurantManager.filter({
@@ -229,7 +230,7 @@ Deno.serve(async (req) => {
                 : (existingOrder.subtotal || 0);
             const discountPct = baseSubtotal > 0 ? (newDiscount / baseSubtotal) * 100 : 0;
 
-            const exceedsThreshold = newDiscount > lim.managerDiscountMax || discountPct > MANAGER_MAX_PCT;
+            const exceedsThreshold = newDiscount > lim.managerDiscountMax || overManagerPct(newDiscount, baseSubtotal, MANAGER_MAX_PCT, limitsRestaurant);
             if (exceedsThreshold && user.role !== 'admin') {
                 console.warn(`[POS-ORDER-EDIT] Discount threshold exceeded by ${user.email}: £${newDiscount} (${discountPct.toFixed(1)}%) — requires admin`);
                 return Response.json({

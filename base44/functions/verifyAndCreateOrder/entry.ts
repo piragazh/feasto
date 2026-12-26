@@ -177,17 +177,17 @@ function couponValidUntilInstant(value, timeZone = 'Europe/London') {
     return new Date(startOfDayIn(nextDay.getUTCFullYear(), nextDay.getUTCMonth() + 1, nextDay.getUTCDate(), timeZone) - 1);
 }
 
-function validateCoupon(coupon, serverSubtotal, restaurantId, now = new Date()) {
+function validateCoupon(coupon, serverSubtotal, restaurantId, now = new Date(), timeZone = 'Europe/London') {
     // A: Active status
     if (!coupon.is_active) {
         return { valid: false, reason: 'inactive', discount: 0 };
     }
 
     // B: Date range
-    if (coupon.valid_from && couponValidFromInstant(coupon.valid_from) > now) {
+    if (coupon.valid_from && couponValidFromInstant(coupon.valid_from, timeZone) > now) {
         return { valid: false, reason: 'not_yet_valid', discount: 0 };
     }
-    if (coupon.valid_until && couponValidUntilInstant(coupon.valid_until) < now) {
+    if (coupon.valid_until && couponValidUntilInstant(coupon.valid_until, timeZone) < now) {
         return { valid: false, reason: 'expired', discount: 0 };
     }
     // Precise expires_at timestamp (reward coupons)
@@ -226,7 +226,7 @@ function validateCoupon(coupon, serverSubtotal, restaurantId, now = new Date()) 
     return { valid: true, reason: null, discount: d };
 }
 
-async function resolveCouponDiscount(couponCodesInput, serverSubtotal, restaurantId, getCoupon, now = new Date(), customerKeys = null) {
+async function resolveCouponDiscount(couponCodesInput, serverSubtotal, restaurantId, getCoupon, now = new Date(), customerKeys = null, timeZone = 'Europe/London') {
     if (!couponCodesInput || (Array.isArray(couponCodesInput) && couponCodesInput.length === 0)) {
         return { error: null, discount: 0, skipped: true };
     }
@@ -259,7 +259,7 @@ async function resolveCouponDiscount(couponCodesInput, serverSubtotal, restauran
         const coupon = await getCoupon(code);
         if (!coupon) return { error: 'NOT_FOUND', discount: 0 };
 
-        const result = validateCoupon(coupon, serverSubtotal, restaurantId, now, customerKeys);
+        const result = validateCoupon(coupon, serverSubtotal, restaurantId, now, timeZone);
         if (!result.valid) return { error: result.reason.toUpperCase(), discount: 0 };
 
         validatedCoupons.push({ coupon, rawDiscount: result.discount });
@@ -594,7 +594,7 @@ async function validateOrderPricing(base44, { items, restaurantId, clientSubtota
         phoneLoyaltyKey(customerPhone, customerCountry),
     ].filter(Boolean);
 
-    const couponResult = await resolveCouponDiscount(couponCodes, serverSubtotal, restaurantId, getCoupon, new Date(), customerKeys);
+    const couponResult = await resolveCouponDiscount(couponCodes, serverSubtotal, restaurantId, getCoupon, new Date(), customerKeys, availableTz || 'Europe/London');
     if (couponResult.error) {
         console.error(`${LOG} COUPON_INVALID ${couponResult.error} codes=${JSON.stringify(couponCodes)}`);
         return { valid: false, error: 'That coupon can no longer be applied. Please remove it and try again.', code: `COUPON_${couponResult.error}` };
