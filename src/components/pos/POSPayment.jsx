@@ -126,8 +126,17 @@ export function quickCashOptions(owed) {
     return [...new Set(opts)].filter(v => v > owed).sort((a, b) => a - b).slice(0, 4);
 }
 
-export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackToCart, restaurantId, restaurantName, orderType, posTheme = 'dark', discount: initialDiscount, onApplyDiscount, onRemoveDiscount, restaurant, skipOrderCreation = false, existingOrderIds = null, phoneDetails = {}, quickSale = false, terminal = null, ticketTitle = null, ticketActions = null }) {
+export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, onPaymentComplete, onBackToCart, restaurantId, restaurantName, orderType, posTheme = 'dark', discount: initialDiscount, onApplyDiscount, onRemoveDiscount, restaurant, skipOrderCreation = false, existingOrderIds: existingOrderIdsProp = null, onSettleBill = null, phoneDetails = {}, quickSale = false, terminal = null, ticketTitle = null, ticketActions = null }) {
     const { money, prefix } = useMoney();
+    // A table's bill, held as it was the moment it was paid. The table screen
+    // reloads its orders every few seconds and paid ones drop off, which would
+    // empty this screen while the cashier is still reading the change.
+    const [paidBill, setPaidBill] = useState(null);
+    const cart = paidBill ? paidBill.cart : cartProp;
+    const cartTotal = paidBill ? paidBill.cartTotal : cartTotalProp;
+    const existingOrderIds = paidBill ? paidBill.existingOrderIds : existingOrderIdsProp;
+    // This bill's payment, the same id on every try - see posSettleTable.
+    const settlementIdRef = useRef(null);
     const isDark = posTheme === 'dark';
     // New POS design (per-till switch, src/lib/posDesignV2.js): its own layout
     // and tokens below. Classic is unchanged.
@@ -236,7 +245,11 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
     }, []);
     const loyaltyPhone = loyaltyEnabled && loyaltyCustomer?.phone ? loyaltyCustomer.phone : null;
 
-    const cartSubtotal = cart.reduce((s, i) => s + (i.pos_price != null ? i.pos_price : i.price) * i.quantity, 0);
+    const itemsTotal = cart.reduce((s, i) => s + (i.pos_price != null ? i.pos_price : i.price) * i.quantity, 0);
+    // A table owes what its orders say, not the sum of its items: an order given
+    // a discount with Edit was being charged here at full price.
+    const cartSubtotal = skipOrderCreation && Number.isFinite(cartTotal) ? cartTotal : itemsTotal;
+    const alreadyOff = Math.max(0, Math.round((itemsTotal - cartSubtotal) * 100) / 100);
     // Recompute effective total from cartSubtotal to avoid stale prop
     // Both manual discount and coupon discount are applied
     const couponDiscountAmount = coupon?.discount_amount || 0;
@@ -372,6 +385,26 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
     const createOrder = async (paymentSummary) => {
         if (blockedForPhoneDetails) {
             throw new Error(`Add the ${phoneOrderMissing.join(' and ')} before taking payment`);
+        }
+        if (restaurantId && skipOrderCreation && onSettleBill) {
+            // A table's bill: its orders already exist. Save how it was paid.
+            const result = await onSettleBill({
+                settlement_id: settlementIdRef.current,
+                order_ids: existingOrderIds || [],
+                bill_total: cartSubtotal,
+                discount: manualDiscountAmount,
+                discount_reason_code: discount?.reason_code || undefined,
+                coupon_code: coupon?.coupon_code || undefined,
+                tip_amount: tipAmount,
+                tip_method: tipAmount > 0 ? (dominantTipMethod(paymentSummary) || 'cash') : undefined,
+                // Card is the exact figure; the server works cash out as the rest.
+                card_amount: Math.round(paymentSummary
+                    .filter(p => p.method === 'card')
+                    .reduce((sum, p) => sum + Number(p.amount || 0), 0) * 100) / 100,
+                total: amountDue,
+            });
+            orderPlacedRef.current = true;
+            return result;
         }
         if (!restaurantId || skipOrderCreation) return { offline: false, skipped: true };
         const dominantMethod = paymentSummary.length === 1 ? paymentSummary[0].method : 'cash';
@@ -586,6 +619,10 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
         orderNumberRef.current = skipOrderCreation ? null
             : nextTillNumber({ restaurantId, terminal, timeZone: getRestaurantTimeZone(restaurant) });
         saleIdRef.current = newOfflineId();
+        if (skipOrderCreation) {
+            if (!settlementIdRef.current) settlementIdRef.current = newOfflineId();
+            setPaidBill({ cart, cartTotal, existingOrderIds });
+        }
 
         // Same shape that createOrder builds
         const orderDataForPrint = {
@@ -593,9 +630,9 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                 ...(orderNumberRef.current ? { order_number: orderNumberRef.current } : {}),
                 restaurant_name: restaurantName || 'POS Order',
                 items: cart.map(i => ({ menu_item_id: i.menu_item_id || i.id, name: i.name, price: i.price, quantity: i.quantity, customizations: i.customizations || {} })),
-                subtotal: cartSubtotal,
+                subtotal: cartSubtotal + alreadyOff,
                 delivery_fee: 0,
-                discount: manualDiscountAmount + couponDiscountAmount,
+                discount: alreadyOff + manualDiscountAmount + couponDiscountAmount,
                 coupon_code: coupon?.coupon_code || undefined,
                 total: effectiveTotal,
                 status: 'confirmed',
@@ -627,7 +664,9 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
             if (result?.offline) {
                 playAlert();
                 toast.success(
-                    `Order saved offline. Will sync when connection restores.`,
+                    skipOrderCreation
+                        ? 'Payment saved on this till. It will sync when the connection returns.'
+                        : `Order saved offline. Will sync when connection restores.`,
                     { icon: <WifiOff className="h-4 w-4 text-yellow-400" />, duration: 4000 }
                 );
             } else {
@@ -657,6 +696,13 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
         } catch (e) {
             completingRef.current = false;   // let the cashier retry after fixing it
             playError();
+            // Half a table's bill was saved: keep the bill as it was, so taking the
+            // same payment again finishes it. The usual words would say hand it back.
+            if (e?.code === 'PART_SAVED') {
+                toast.error(e.message, { duration: 20000 });
+                return;
+            }
+            setPaidBill(null);
             // The server's reason ("Price changed..."), not axios's
             // "Request failed with status code 400". The receipt has already
             // printed, so say plainly that this sale is NOT recorded.
@@ -785,9 +831,9 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
             id: Date.now().toString(),
             created_date: new Date().toISOString(),
             items: cart,
-            subtotal: cartSubtotal,
+            subtotal: cartSubtotal + alreadyOff,
             delivery_fee: 0,
-            discount: manualDiscountAmount + couponDiscountAmount,
+            discount: alreadyOff + manualDiscountAmount + couponDiscountAmount,
             total: effectiveTotal,
             payment_method: payments.length === 1 ? payments[0].method : 'cash',
             order_type: orderType || 'takeaway',
@@ -917,6 +963,7 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                         />
                     )}
                     <div className="space-y-1.5 pt-1">
+                        {alreadyOff > 0 && <PosTotalRow label="Already taken off this bill" value={`−${money(alreadyOff)}`} tone="success" />}
                         {(manualDiscountAmount > 0 || couponDiscountAmount > 0) && (
                             <>
                                 <PosTotalRow label="Subtotal" value={money(cartSubtotal)} />
@@ -1123,9 +1170,9 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                                     id: Date.now().toString(),
                                     created_date: new Date().toISOString(),
                                     items: cart,
-                                    subtotal: cartSubtotal,
+                                    subtotal: cartSubtotal + alreadyOff,
                                     delivery_fee: 0,
-                                    discount: manualDiscountAmount + couponDiscountAmount,
+                                    discount: alreadyOff + manualDiscountAmount + couponDiscountAmount,
                                     total: effectiveTotal,
                                     payment_method: payments.length === 1 ? payments[0].method : 'cash',
                                     order_type: orderType || 'takeaway',
@@ -1222,6 +1269,11 @@ export default function POSPayment({ cart, cartTotal, onPaymentComplete, onBackT
                     {/* The total is the anchor figure on this screen, so it stays
                         the largest number - previously "Still owed" was rendered
                         heavier than it, inverting the hierarchy. */}
+                    {alreadyOff > 0 && (
+                        <p className={`flex justify-between text-xs font-semibold ${t.subtext}`}>
+                            <span>Already taken off this bill</span><span>−{money(alreadyOff)}</span>
+                        </p>
+                    )}
                     <div className={`${t.totalBox} px-4 py-3 rounded-xl flex items-baseline justify-between gap-3`}>
                         <p className={`${t.totalTxt} text-xs font-semibold uppercase tracking-wide`}>
                             Total{(manualDiscountAmount > 0 || couponDiscountAmount > 0) ? ` (was ${money(cartSubtotal)})` : ''}
