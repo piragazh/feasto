@@ -13,7 +13,8 @@ import { asUtcTimestamp } from './platformTimestamps.js';
 
 const GRACE_MS = 6 * 60 * 60 * 1000;
 
-const timeOf = (order) => {
+/** When an order was wanted, in ms: a scheduled order's due time, else when it was placed. NaN if unknown. */
+export const orderTime = (order) => {
     if (order?.is_scheduled) {
         const due = Date.parse(order.scheduled_for);      // the shop's own clock, as the customer picked it
         if (Number.isFinite(due)) return due;
@@ -22,7 +23,7 @@ const timeOf = (order) => {
 };
 
 export function isOldPendingOrder(order, now = new Date()) {
-    const t = timeOf(order);
+    const t = orderTime(order);
     if (!Number.isFinite(t)) return false;
     return now - t > GRACE_MS && new Date(t).toDateString() !== now.toDateString();
 }

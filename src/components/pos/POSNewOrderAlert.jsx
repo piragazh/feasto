@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { base44 } from '@/api/base44Client';
-import { Bell, X, ArrowRight } from 'lucide-react';
+import { Bell, Clock, X, ArrowRight } from 'lucide-react';
 import { playAlert, getSoundSettings, primeAudioOnFirstGesture } from '@/lib/posSound';
 import { isAwaitingKioskPayment, needsCashierAttention } from '@/lib/kiosk-payment';
+import { alertsFor, orderTime } from '@/lib/old-orders';
 import { useMoney } from '@/lib/MoneyContext';
 
 /**
@@ -21,6 +22,9 @@ import { useMoney } from '@/lib/MoneyContext';
  *  - The tone repeats on an interval rather than playing once, because a single
  *    beep is easily missed in a busy kitchen. It stops as soon as the order is
  *    acknowledged or leaves pending (i.e. someone accepted it anywhere).
+ *  - An order nobody accepted on an earlier day is shown quietly, without the
+ *    bell and not as "new" (src/lib/old-orders.js). It used to ring every time a
+ *    till opened, for as long as it was left.
  */
 const POLL_MS = 10000;
 const REPEAT_TONE_MS = 8000;
@@ -115,9 +119,12 @@ export default function POSNewOrderAlert({ restaurantId, onGoToQueue, onCountCha
         };
     }, [poll]);
 
+    // Judged on every poll, so an order left overnight stops ringing by itself.
+    const { ringing, old } = alertsFor(pendingOrders);
+
     // Repeating tone while at least one order is waiting.
     useEffect(() => {
-        if (pendingOrders.length === 0) {
+        if (ringing.length === 0) {
             if (toneTimerRef.current) { clearInterval(toneTimerRef.current); toneTimerRef.current = null; }
             return undefined;
         }
@@ -141,21 +148,65 @@ export default function POSNewOrderAlert({ restaurantId, onGoToQueue, onCountCha
         return () => {
             if (toneTimerRef.current) { clearInterval(toneTimerRef.current); toneTimerRef.current = null; }
         };
-    }, [pendingOrders.length]);
+    }, [ringing.length]);
 
     if (pendingOrders.length === 0) return null;
-
-    const count = pendingOrders.length;
-    const newest = pendingOrders[0];
 
     const dismissAll = () => {
         pendingOrders.forEach(o => dismissedRef.current.add(o.id));
         setPendingOrders([]);
     };
 
+    if (ringing.length === 0) {
+        const last = old[0];
+        const unpaidKiosk = old.every(isAwaitingKioskPayment);
+        const what = `${unpaidKiosk ? 'kiosk ' : ''}order${old.length === 1 ? '' : 's'} not ${unpaidKiosk ? 'paid' : 'accepted'}`;
+        return (
+            <div
+                role="status"
+                data-old-orders
+                className="fixed inset-x-0 top-0 z-[300] flex justify-center px-4 pt-3 pointer-events-none"
+            >
+                <div className="pointer-events-auto w-full max-w-2xl rounded-2xl border-2 border-amber-400 bg-amber-50 text-amber-950 shadow-lg">
+                    <div className="flex items-center gap-3 px-4 py-3">
+                        <Clock className="h-6 w-6 shrink-0 text-amber-700" />
+                        <div className="flex-1 min-w-0">
+                            <p className="font-bold text-base leading-tight">{old.length === 1 ? `Old ${what}` : `${old.length} old ${what}`}</p>
+                            <p className="text-xs truncate">
+                                {last.order_number ? `#${last.order_number} · ` : ''}
+                                {money(Number(last.total || 0))}
+                                {` · from ${new Date(orderTime(last)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`}
+                                {old.length > 1 ? ` (+${old.length - 1} more)` : ''}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => { onGoToQueue?.(); }}
+                            className="h-11 px-4 rounded-xl bg-amber-900 text-white font-bold text-sm flex items-center gap-1.5 hover:bg-amber-950 transition-colors shrink-0"
+                        >
+                            View in Queue <ArrowRight className="h-4 w-4" />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={dismissAll}
+                            aria-label="Dismiss reminder"
+                            title="Hide until the till is next opened"
+                            className="h-11 w-11 rounded-xl hover:bg-amber-100 flex items-center justify-center shrink-0"
+                        >
+                            <X className="h-5 w-5" />
+                        </button>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    const count = ringing.length;
+    const newest = ringing[0];
+
     // Say what the cashier actually has to do. A kiosk customer is standing at
     // the counter waiting to pay; an online order needs accepting.
-    const kioskCount = pendingOrders.filter(isAwaitingKioskPayment).length;
+    const kioskCount = ringing.filter(isAwaitingKioskPayment).length;
     const newestIsKiosk = isAwaitingKioskPayment(newest);
     const title = kioskCount === count
         ? (count === 1 ? 'Kiosk order \u2014 customer paying at counter' : `${count} kiosk orders to take payment for`)
