@@ -36,6 +36,12 @@ describe('new order alert', () => {
     fireEvent.click(document.querySelector('button[aria-label^="Dismiss"]')); await flush(30, 1); await poll();
     expect(banner()).toBeNull();
   });
+  it('an old order that is already paid says so, and is the one shown', async () => {
+    setCase('paid'); await open([order('20', 3 * DAY), order('21', 30 * DAY, { payment_method: 'card', payment_status: 'payment_confirmed' })]);
+    expect(rang).not.toHaveBeenCalled(); expect(banner().textContent).toContain('2 old orders not accepted');
+    expect(banner().textContent).toContain('#C-21'); expect(banner().textContent).toContain('already paid'); cleanup();
+    await open([order('20', 3 * DAY)]); expect(banner().textContent).not.toContain('already paid');
+  });
   it('a new order rings and is called new', async () => {
     setCase('new'); await open([order('1', 60000)]);
     expect(rang).toHaveBeenCalledTimes(1); expect(banner().textContent).toContain('New online order');

@@ -28,6 +28,7 @@ import { useMoney } from '@/lib/MoneyContext';
  */
 const POLL_MS = 10000;
 const REPEAT_TONE_MS = 8000;
+const isPaid = (o) => ['payment_confirmed', 'paid_card'].includes(o?.payment_status);
 
 /**
  * The restaurant's uploaded notification sound, if one is configured
@@ -158,7 +159,7 @@ export default function POSNewOrderAlert({ restaurantId, onGoToQueue, onCountCha
     };
 
     if (ringing.length === 0) {
-        const last = old[0];
+        const last = old.find(isPaid) || old[0];
         const unpaidKiosk = old.every(isAwaitingKioskPayment);
         const what = `${unpaidKiosk ? 'kiosk ' : ''}order${old.length === 1 ? '' : 's'} not ${unpaidKiosk ? 'paid' : 'accepted'}`;
         return (
@@ -176,6 +177,8 @@ export default function POSNewOrderAlert({ restaurantId, onGoToQueue, onCountCha
                                 {last.order_number ? `#${last.order_number} · ` : ''}
                                 {money(Number(last.total || 0))}
                                 {` · from ${new Date(orderTime(last)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`}
+                                {/* Someone's money is in this one: it needs sending out or refunding. */}
+                                {isPaid(last) ? <strong> · already paid</strong> : ''}
                                 {old.length > 1 ? ` (+${old.length - 1} more)` : ''}
                             </p>
                         </div>
