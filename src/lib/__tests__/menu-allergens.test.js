@@ -12,11 +12,11 @@ import { normalizeAllergens, ALL_ALLERGENS } from '../allergens.js';
  * render-time formData - so each overwrote the one before, and the last one
  * (confirmed = false) put the old list back.
  *
- * These run the form's REAL handler code, lifted from MenuManagement.jsx,
+ * These run the form's REAL handler code, lifted from MenuItemForm.jsx,
  * under React's rules: a handler sees the formData of its render; an object
  * update replaces the state; a function update receives the latest state.
  */
-const src = fs.readFileSync(new URL('../../components/restaurant/MenuManagement.jsx', import.meta.url), 'utf8');
+const src = fs.readFileSync(new URL('../../components/restaurant/menu-editor/MenuItemForm.jsx', import.meta.url), 'utf8');
 const block = src.slice(src.indexOf('<AllergensSection'), src.indexOf('/>', src.indexOf('<AllergensSection')));
 function handler(prop) {
     const m = new RegExp(`${prop}=\\{(\\(v\\) => setFormData\\([\\s\\S]*?\\))\\}\\n`).exec(block);

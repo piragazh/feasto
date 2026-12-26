@@ -193,32 +193,29 @@ Be specific, data-driven, and actionable.`,
         <Card>
             <CardHeader>
                 <CardTitle className="flex items-center gap-2">
-                    <Sparkles className="h-5 w-5 text-purple-500" />
-                    AI Menu Insights
+                    Pricing and meal deal ideas
                 </CardTitle>
             </CardHeader>
             <CardContent>
                 {!insights ? (
-                    <div className="text-center py-8">
-                        <Sparkles className="h-16 w-16 text-purple-300 mx-auto mb-4" />
-                        <h3 className="text-lg font-semibold mb-2">Get AI-Powered Menu Recommendations</h3>
-                        <p className="text-gray-600 mb-6 max-w-md mx-auto">
-                            Analyze your sales data to discover best sellers, optimize pricing, and identify profitable meal deal opportunities.
+                    <div>
+                        <p className="text-sm text-gray-600 mb-5 max-w-lg">
+                            Looks at your delivered orders and suggests best sellers, prices to change and meal deals worth offering.
                         </p>
                         <Button 
                             onClick={generateInsights}
                             disabled={isGenerating}
-                            className="bg-purple-600 hover:bg-purple-700"
+                            className="bg-orange-500 hover:bg-orange-600"
                         >
                             {isGenerating ? (
                                 <>
                                     <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                                    Analyzing...
+                                    Working on it
                                 </>
                             ) : (
                                 <>
                                     <Sparkles className="h-4 w-4 mr-2" />
-                                    Generate Insights
+                                    Get ideas
                                 </>
                             )}
                         </Button>

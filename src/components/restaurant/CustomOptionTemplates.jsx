@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Plus, Trash2, Edit, Copy, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, Edit, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { useMoney } from '@/lib/MoneyContext';
 
@@ -142,17 +142,17 @@ export default function CustomOptionTemplates({ restaurantId }) {
             <CardHeader>
                 <div className="flex items-center justify-between">
                     <div>
-                        <CardTitle>Custom Option Templates</CardTitle>
-                        <p className="text-sm text-gray-500 mt-1">Create reusable option lists (e.g., Pizza Toppings, Burger Extras)</p>
+                        <CardTitle>Option templates</CardTitle>
+                        <p className="text-sm text-gray-500 mt-1">Lists you use again and again, such as pizza toppings. Fill an option group from one in a tap.</p>
                     </div>
                     <Dialog open={dialogOpen} onOpenChange={(open) => {
                         setDialogOpen(open);
                         if (!open) resetForm();
                     }}>
                         <DialogTrigger asChild>
-                            <Button size="sm" className="bg-orange-500 hover:bg-orange-600">
-                                <Plus className="h-4 w-4 mr-2" />
-                                New Template
+                            <Button className="bg-orange-500 hover:bg-orange-600 flex-shrink-0">
+                                <Plus />
+                                New template
                             </Button>
                         </DialogTrigger>
                         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -261,7 +261,7 @@ export default function CustomOptionTemplates({ restaurantId }) {
                                 <CardContent className="p-4">
                                     <div className="flex items-start justify-between mb-3">
                                         <div>
-                                            <h4 className="font-semibold text-lg">{template.name}</h4>
+                                            <h4 className="font-semibold">{template.name}</h4>
                                             <p className="text-sm text-gray-500">{template.options.length} options</p>
                                         </div>
                                         <div className="flex gap-2">

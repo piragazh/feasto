@@ -3,6 +3,7 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Plus, Trash2 } from 'lucide-react';
+import { INPUT, SECONDARY } from './menu-editor/fieldStyles';
 import { toMinutes } from '@/lib/pos-schedule-logic';
 import { useMoney } from '@/lib/MoneyContext';
 
@@ -43,7 +44,7 @@ export default function ScheduleWindowsEditor({ value = [], onChange, withPrice 
     return (
         <div className="space-y-2">
             {windows.length === 0 && (
-                <p className="text-xs text-gray-500">{emptyHint}</p>
+                <p className="text-sm text-pos-muted">{emptyHint}</p>
             )}
 
             {windows.map((w, i) => {
@@ -55,8 +56,8 @@ export default function ScheduleWindowsEditor({ value = [], onChange, withPrice 
                 const priceIneffective = withPrice && basePrice != null && w.price !== '' && Number.isFinite(price) && price >= Number(basePrice);
 
                 return (
-                    <div key={i} className="p-3 border border-gray-200 rounded-xl bg-gray-50 space-y-2">
-                        <div className="flex flex-wrap gap-1" role="group" aria-label="Days">
+                    <div key={i} className="p-3 sm:p-4 border border-pos-line rounded-xl space-y-3">
+                        <div className="grid grid-cols-7 gap-1 sm:max-w-md" role="group" aria-label="Days">
                             {DAY_LABELS.map((lbl, d) => {
                                 const on = (w.days || []).includes(d);
                                 return (
@@ -65,8 +66,8 @@ export default function ScheduleWindowsEditor({ value = [], onChange, withPrice 
                                         type="button"
                                         aria-pressed={on}
                                         onClick={() => toggleDay(i, d)}
-                                        className={`h-9 px-2.5 rounded-lg text-xs font-semibold border ${
-                                            on ? 'bg-orange-500 text-white border-orange-500' : 'bg-white text-gray-500 border-gray-200'
+                                        className={`h-11 !min-w-0 rounded-lg text-[13px] font-semibold border ${
+                                            on ? 'bg-orange-50 text-orange-800 border-orange-700 ring-1 ring-orange-700' : 'bg-white text-pos-muted border-pos-line hover:bg-pos-ground'
                                         }`}
                                     >
                                         {lbl}
@@ -77,39 +78,39 @@ export default function ScheduleWindowsEditor({ value = [], onChange, withPrice 
 
                         <div className="flex flex-wrap items-end gap-2">
                             <div>
-                                <Label className="text-xs">From</Label>
-                                <Input type="time" value={w.start || ''} onChange={e => update(i, { start: e.target.value })} className="h-10 w-28" />
+                                <Label className="block text-xs font-medium text-pos-muted mb-1">From</Label>
+                                <Input type="time" value={w.start || ''} onChange={e => update(i, { start: e.target.value })} className={`${INPUT} w-[124px]`} />
                             </div>
                             <div>
-                                <Label className="text-xs">Until</Label>
-                                <Input type="time" value={w.end || ''} onChange={e => update(i, { end: e.target.value })} className="h-10 w-28" />
+                                <Label className="block text-xs font-medium text-pos-muted mb-1">Until</Label>
+                                <Input type="time" value={w.end || ''} onChange={e => update(i, { end: e.target.value })} className={`${INPUT} w-[124px]`} />
                             </div>
                             {withPrice && (
                                 <>
                                     <div>
-                                        <Label className="text-xs">Price ({symbol})</Label>
+                                        <Label className="block text-xs font-medium text-pos-muted mb-1">Price ({symbol})</Label>
                                         <Input
                                             type="number" step="0.01" min="0"
                                             value={w.price ?? ''}
                                             onChange={e => update(i, { price: e.target.value === '' ? '' : Number(e.target.value) })}
-                                            className="h-10 w-24"
+                                            className={`${INPUT} w-24`} onWheel={e => e.currentTarget.blur()}
                                         />
                                     </div>
                                     <div className="flex-1 min-w-[120px]">
-                                        <Label className="text-xs">Label on till</Label>
-                                        <Input value={w.label || ''} onChange={e => update(i, { label: e.target.value })} className="h-10" placeholder="Happy Hour" />
+                                        <Label className="block text-xs font-medium text-pos-muted mb-1">Label on till</Label>
+                                        <Input value={w.label || ''} onChange={e => update(i, { label: e.target.value })} className={INPUT} placeholder="Happy Hour" />
                                     </div>
                                 </>
                             )}
-                            <Button type="button" variant="outline" onClick={() => remove(i)}
+                            <Button type="button" variant="ghost" size="icon" onClick={() => remove(i)}
                                 aria-label="Remove this time window"
-                                className="h-10 w-10 p-0 text-red-600 border-red-200 hover:bg-red-50">
+                                className="text-pos-muted hover:text-red-700 hover:bg-red-50">
                                 <Trash2 className="h-4 w-4" />
                             </Button>
                         </div>
 
                         {badTime && (
-                            <p className="text-xs text-red-600">Enter both times — this window will be ignored until you do.</p>
+                            <p className="text-xs text-red-700">Enter both times — this window will be ignored until you do.</p>
                         )}
                         {overnight && (
                             <p className="text-xs text-blue-700">
@@ -118,10 +119,10 @@ export default function ScheduleWindowsEditor({ value = [], onChange, withPrice 
                             </p>
                         )}
                         {(w.days || []).length === 0 && (
-                            <p className="text-xs text-gray-500">No days selected &mdash; applies every day.</p>
+                            <p className="text-xs text-pos-muted">No days selected &mdash; applies every day.</p>
                         )}
                         {priceIneffective && (
-                            <p className="text-xs text-amber-700">
+                            <p className="text-xs text-amber-800">
                                 This isn&rsquo;t lower than the normal price ({money(Number(basePrice))}), so it won&rsquo;t
                                 apply. Timed prices can only reduce a price.
                             </p>
@@ -130,10 +131,10 @@ export default function ScheduleWindowsEditor({ value = [], onChange, withPrice 
                 );
             })}
 
-            <Button type="button" variant="outline" onClick={add} className="h-10">
-                <Plus className="h-4 w-4 mr-1.5" /> Add time window
+            <Button type="button" variant="outline" onClick={add} className={SECONDARY}>
+                <Plus /> Add time window
             </Button>
-            <p className="text-[11px] text-gray-400">Times are your restaurant&rsquo;s local time, including British Summer Time.</p>
+            <p className="text-xs text-pos-muted">Times are your restaurant&rsquo;s local time, including British Summer Time.</p>
         </div>
     );
 }

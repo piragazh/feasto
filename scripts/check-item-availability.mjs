@@ -101,7 +101,7 @@ ck('tableCreateOrder refuses with the QR rule, now, on the restaurant clock', /w
   ck('online menu: shown-outside-hours items are greyed', /menuItems\.filter\(i => !inHours\(i, menuNow, menuTz\)\)/.test(r) && /offHours=\{offHours\}/.test(r));
   ck('REGRESSION GUARD: nothing outside its hours can be added online', /if \(item && !inHours\(item, menuNow, menuTz\)\)[\s\S]{0,200}return;/.test(r)); }
 { const sch = JSON.parse(read('base44/entities/MenuItem.jsonc').replace(/^\s*\/\/.*$/gm, '')).properties.show_outside_hours;
-  const form = strip(read('src/components/restaurant/MenuManagement.jsx'));
+  const form = strip(read('src/components/restaurant/MenuManagement.jsx')) + strip(read('src/components/restaurant/menu-editor/MenuItemForm.jsx'));
   ck('the owner\'s toggle: saved per item, OFF (hidden) by default', sch?.type === 'boolean' && sch?.default === false
     && /show_outside_hours: item\.show_outside_hours === true/.test(form)
     && /checked=\{!!formData\.show_outside_hours\}[\s\S]{0,120}show_outside_hours: v/.test(form)); }

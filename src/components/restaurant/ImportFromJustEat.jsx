@@ -3,7 +3,7 @@ import { base44 } from '@/api/base44Client';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, Upload, ExternalLink, CheckCircle } from 'lucide-react';
@@ -193,9 +193,9 @@ Make sure to extract EVERY menu item from ALL categories on the page.`,
 
     return (
         <>
-            <Button onClick={() => setIsOpen(true)} variant="outline" className="w-full">
-                <ExternalLink className="h-4 w-4 mr-2" />
-                Import from Just Eat
+            <Button onClick={() => setIsOpen(true)} variant="outline" className="w-full rounded-lg shadow-none">
+                <ExternalLink />
+                <span className="sm:hidden">Import</span><span className="hidden sm:inline">Import from Just Eat</span>
             </Button>
 
             <Dialog open={isOpen} onOpenChange={setIsOpen}>

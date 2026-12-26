@@ -144,27 +144,26 @@ Make recommendations specific, actionable, and data-driven. Keep each point conc
                 <div className="flex items-center justify-between">
                     <div>
                         <CardTitle className="flex items-center gap-2">
-                            <BarChart3 className="h-5 w-5" />
-                            AI Menu Performance Analytics
+                            What is selling
                         </CardTitle>
                         <p className="text-sm text-gray-500 mt-1">
-                            AI-powered insights on sales, trends, and menu optimization
+                            Best sellers, slow movers and trends from your order history.
                         </p>
                     </div>
                     <Button
                         onClick={analyzePerformance}
                         disabled={analyzing || orders.length === 0}
-                        className="gap-2"
+                        className="bg-orange-500 hover:bg-orange-600"
                     >
                         {analyzing ? (
                             <>
                                 <Loader2 className="h-4 w-4 animate-spin" />
-                                Analyzing...
+                                Working on it
                             </>
                         ) : (
                             <>
                                 <Sparkles className="h-4 w-4" />
-                                Analyze Performance
+                                Analyse sales
                             </>
                         )}
                     </Button>
