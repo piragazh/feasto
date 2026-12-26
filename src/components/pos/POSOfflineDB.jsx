@@ -119,6 +119,36 @@ export async function getCachedRestaurant(restaurantId) {
     return promisify(store.get(restaurantId));
 }
 
+// ─── Notes kept on this device ───────────────────────────────────────────────
+// Small records that aren't restaurants (the till's start copy, open tables),
+// in the same store under a "note:" id.
+
+export async function saveDeviceNote(name, value) {
+    const db = await openDB();
+    return promisify(txStore(db, STORES.RESTAURANTS, 'readwrite').put({ id: `note:${name}`, value }));
+}
+
+export async function readDeviceNote(name) {
+    const db = await openDB();
+    return (await promisify(txStore(db, STORES.RESTAURANTS).get(`note:${name}`)))?.value ?? null;
+}
+
+export async function deleteDeviceNote(name) {
+    const db = await openDB();
+    return promisify(txStore(db, STORES.RESTAURANTS, 'readwrite').delete(`note:${name}`));
+}
+
+// The tables' open orders, so a till opened in an outage can still take payment
+// for a table. Polled every few seconds: written only when something changed.
+let lastOpenOrders = '';
+export async function cacheOpenTableOrders(restaurantId, orders) {
+    const text = JSON.stringify([restaurantId, orders]);
+    if (text === lastOpenOrders) return;
+    lastOpenOrders = text;
+    await saveDeviceNote(`open_orders:${restaurantId}`, orders);
+}
+export const getCachedOpenTableOrders = async (restaurantId) => (await readDeviceNote(`open_orders:${restaurantId}`)) || [];
+
 // ─── Tables ──────────────────────────────────────────────────────────────────
 
 export async function cacheTables(restaurantId, tables) {
@@ -387,7 +417,9 @@ export function getLastCachedAt(restaurantId, key) {
 export async function savePendingTableOrder(orderData, tableId, tableNumber) {
     const db = await openDB();
     const store = txStore(db, STORES.PENDING_TABLE_ORDERS, 'readwrite');
-    const offline_id = `table_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    // The id the order was first sent with, like a counter sale: if that attempt did
+    // reach the server, the sync finds it instead of sending the food twice.
+    const offline_id = orderData?.offline_id || newOfflineId();
     const record = {
         ...orderData,
         offline_id,

@@ -17,12 +17,14 @@ import { toast } from 'sonner';
 import { isWithinInterval } from 'date-fns';
 import { useEffect } from 'react';
 import { useMoney } from '@/lib/MoneyContext';
+import { getRestaurantTimeZone } from '@/lib/region';
 import { lookupCouponByCode } from '@/lib/restaurantData';
 
 const MAX_COUPONS = 3; // Must match server MAX_COUPONS_PER_ORDER
 
-export default function DiscountCodeInput({ restaurantId, subtotal, cartItems = [], onCouponApply, onPromotionApply }) {
-    const { money } = useMoney();
+export default function DiscountCodeInput({ restaurantId, subtotal, cartItems = [], onCouponApply, onPromotionApply, restaurant }) {
+    const { money, country } = useMoney();
+    const timeZone = getRestaurantTimeZone(restaurant || { country });
     const [code, setCode] = useState('');
     const [isValidating, setIsValidating] = useState(false);
     const [appliedCoupons, setAppliedCoupons] = useState([]);
@@ -108,10 +110,10 @@ export default function DiscountCodeInput({ restaurantId, subtotal, cartItems = 
         if (coupon.minimum_order && subtotal < coupon.minimum_order) { toast.error(`Minimum order of ${money(coupon.minimum_order)} required`); return; }
         if (coupon.usage_limit && coupon.usage_count >= coupon.usage_limit) { toast.error('This coupon has reached its usage limit'); return; }
         const now = new Date();
-        // A typed date means a whole UK day - see order-logic.js. Imported, not
+        // A typed date means a whole day on the restaurant's clock - see order-logic.js. Imported, not
         // copied, so the checkout can never be more generous than the server.
-        if (coupon.valid_from && couponValidFromInstant(coupon.valid_from) > now) { toast.error('This coupon is not yet valid'); return; }
-        if (coupon.valid_until && couponValidUntilInstant(coupon.valid_until) < now) { toast.error('This coupon has expired'); return; }
+        if (coupon.valid_from && couponValidFromInstant(coupon.valid_from, timeZone) > now) { toast.error('This coupon is not yet valid'); return; }
+        if (coupon.valid_until && couponValidUntilInstant(coupon.valid_until, timeZone) < now) { toast.error('This coupon has expired'); return; }
 
         // Stacking compatibility check (UX only — server enforces authoritatively)
         if (appliedCoupons.length >= 1) {

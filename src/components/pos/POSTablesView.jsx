@@ -20,6 +20,8 @@ import { usePosStaff } from '@/lib/PosStaffContext';
 import usePermissionGate from '@/lib/usePermissionGate';
 import { PERMISSIONS } from '@/lib/posPermissions';
 import { updateRecord } from '@/lib/restaurantData';
+import { cacheTables, getCachedTables, cacheOpenTableOrders, getCachedOpenTableOrders } from './POSOfflineDB';
+import { isConnectionProblem } from '@/lib/tillOffline';
 import { settleTableBill, useWithoutQueuedPayments } from '@/lib/settleTable';
 
 const TABLE_W = 90;
@@ -80,23 +82,40 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
 
     const { data: tables = [], refetch: refetchTables } = useQuery({
         queryKey: ['pos-tables', restaurantId],
-        queryFn: () => base44.entities.RestaurantTable.filter({ restaurant_id: restaurantId, is_active: true }),
+        networkMode: 'always',   // offline: the copy on this till (see POSOrderEntry)
+        queryFn: async () => {
+            try {
+                const rows = await base44.entities.RestaurantTable.filter({ restaurant_id: restaurantId, is_active: true });
+                if (rows?.length) cacheTables(restaurantId, rows).catch(() => {});
+                return rows;
+            } catch (e) {
+                if (!isConnectionProblem(e)) throw e;
+                return getCachedTables(restaurantId);
+            }
+        },
         enabled: !!restaurantId,
     });
 
     const { data: openOrders = NO_ORDERS, refetch: refetchTableOrders } = useQuery({
         queryKey: ['pos-table-orders', restaurantId],
+        networkMode: 'always',
         // READY orders are included: the kitchen bumping a table's food to
         // ready used to drop it off the table, so the table looked empty, got
         // cleared, and the bill could never be paid. An order stays on its
         // table until it is paid (see pos-table-logic.js).
         queryFn: async () => {
-            const rows = await base44.entities.Order.filter({
-                restaurant_id: restaurantId,
-                order_type: 'dine_in',
-                status: { $in: OPEN_TABLE_STATUSES },
-            });
-            return (rows || []).filter(isOpenTableOrder);
+            try {
+                const rows = (await base44.entities.Order.filter({
+                    restaurant_id: restaurantId,
+                    order_type: 'dine_in',
+                    status: { $in: OPEN_TABLE_STATUSES },
+                }) || []).filter(isOpenTableOrder);
+                cacheOpenTableOrders(restaurantId, rows).catch(() => {});
+                return rows;
+            } catch (e) {
+                if (!isConnectionProblem(e)) throw e;
+                return getCachedOpenTableOrders(restaurantId);
+            }
         },
         enabled: !!restaurantId,
         refetchInterval: 3000,
@@ -308,7 +327,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     cartTotal={total}
                     skipOrderCreation
                     existingOrderIds={ordersForTable.map(o => o.id)}
-                    onSettleBill={(payment) => settleTableBill({ restaurantId, table: viewingTable, terminal, payment })}
+                    onSettleBill={(payment) => settleTableBill({ restaurantId, table: viewingTable, terminal, payment, staffId: activeStaffMember?.id })}
                     onPaymentComplete={handlePaymentComplete}
                     onBackToCart={() => { setShowPayment(false); setViewingTable(null); }}
                     restaurantId={restaurantId}

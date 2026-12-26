@@ -31,7 +31,9 @@ import POSTablesGrid from './POSTablesGrid';
 import HeldOrdersDrawer from './HeldOrdersDrawer';
 import PhoneOrderDialog from './PhoneOrderDialog';
 import QuickItemLookupDialog from './QuickItemLookupDialog';
-import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestaurant, cacheTables, getCachedTables, setCacheMeta, savePendingTableOrder } from './POSOfflineDB';
+import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestaurant, cacheTables, getCachedTables, setCacheMeta, savePendingTableOrder, newOfflineId, cacheOpenTableOrders, getCachedOpenTableOrders } from './POSOfflineDB';
+import { printKitchenTicket } from '@/lib/printUtils';
+import { isConnectionProblem } from '@/lib/tillOffline';
 import { isNetworkError } from '@/lib/networkStatus';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { usePosStaff } from '@/lib/PosStaffContext';
@@ -172,6 +174,9 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     // ── Data fetching ──────────────────────────────────────────────────────────
     const { data: restaurantFetched } = useQuery({
         queryKey: ['restaurant', restaurantId],
+        // 'always': by default these wait for the browser to say it is online, so a
+        // till opened in an outage never got as far as the copy on the device.
+        networkMode: 'always',
         queryFn: async () => {
             try { const r = (await base44.entities.Restaurant.filter({ id: restaurantId }))[0]; if (r) cacheRestaurant(r); return r; }
             catch { return getCachedRestaurant(restaurantId); }
@@ -203,6 +208,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
 
     const { data: rawMenuItems = [], refetch: refetchMenuItems, isLoading: menuLoading } = useQuery({
     queryKey: ['pos-menu-items', restaurantId],
+    networkMode: 'always',
     queryFn: async () => {
         try {
             const items = await base44.entities.MenuItem.filter({ restaurant_id: restaurantId, is_available: true });
@@ -279,6 +285,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
 
     const { data: tables = [], refetch: refetchTables } = useQuery({
         queryKey: ['pos-tables', restaurantId],
+        networkMode: 'always',
         queryFn: async () => {
             try { const result = await base44.entities.RestaurantTable.filter({ restaurant_id: restaurantId, is_active: true }); if (result?.length) cacheTables(restaurantId, result); return result; }
             catch { return getCachedTables(restaurantId); }
@@ -299,7 +306,17 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     const { data: openOrders = NO_ORDERS, refetch: refetchTableOrders } = useQuery({
         queryKey: ['pos-table-orders', restaurantId],
         // Ready orders stay on their table until paid - see pos-table-logic.js.
-        queryFn: async () => (await base44.entities.Order.filter({ restaurant_id: restaurantId, order_type: 'dine_in', status: { $in: OPEN_TABLE_STATUSES } }) || []).filter(isOpenTableOrder),
+        networkMode: 'always',
+        queryFn: async () => {
+            try {
+                const rows = (await base44.entities.Order.filter({ restaurant_id: restaurantId, order_type: 'dine_in', status: { $in: OPEN_TABLE_STATUSES } }) || []).filter(isOpenTableOrder);
+                cacheOpenTableOrders(restaurantId, rows).catch(() => {});
+                return rows;
+            } catch (e) {
+                if (!isConnectionProblem(e)) throw e;
+                return getCachedOpenTableOrders(restaurantId);
+            }
+        },
         enabled: !!restaurantId && dineInActive,
         refetchInterval: dineInActive ? 3000 : false,
         // Don't burn a request re-fetching data we just received when the
@@ -509,7 +526,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
             const orderData = {
                 restaurant_id: restaurantId,
                 restaurant_name: restaurant?.name || 'POS Order',
-                items: optimisticCart.map(item => ({ menu_item_id: item.menu_item_id || item.id, name: item.name, price: item.price, quantity: item.quantity, customizations: item.customizations || {} })),
+                items: optimisticCart.map(item => ({ menu_item_id: item.menu_item_id || item.id, name: item.name, price: item.price, quantity: item.quantity, customizations: item.customizations || {}, ...(item.specialInstructions ? { specialInstructions: item.specialInstructions } : {}) })),
                 delivery_fee: 0,
                 discount: 0,
                 status: 'preparing',
@@ -517,11 +534,30 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                 payment_method: null,
                 table_id: table.id,
                 table_number: table.table_number,
+                offline_id: newOfflineId(),
             };
+            // A printed ticket for the kitchen, where a kitchen printer is set up.
+            const categories = new Map(menuItems.map(m => [m.id, m.category]));
+            const sendToKitchenPrinter = async (saved) => {
+                const { printed, failed } = await printKitchenTicket({
+                    ...orderData,
+                    id: saved?.id || orderData.offline_id,
+                    order_number: saved?.order_number,
+                    created_date: new Date().toISOString(),
+                    items: orderData.items.map(i => ({ ...i, category: categories.get(i.menu_item_id) })),
+                }, restaurant);
+                if (failed.length > 0) {
+                    toast.error(`The kitchen ticket for ${table.table_number} did not print${printed.length ? ' on every printer' : ''}: ${failed[0].error}. Tell the kitchen.`, { duration: 10000 });
+                }
+            };
+            const keepOnTill = () => savePendingTableOrder({
+                ...orderData, staff_session: getStaffSessionToken(restaurantId), offline_staff_id: activeStaffMember?.id,
+            }, table.id, table.table_number);
 
             if (!navigator.onLine) {
                 // Offline: queue table order for sync, update local table cache optimistically
-                await savePendingTableOrder(orderData, table.id, table.table_number);
+                await keepOnTill();
+                sendToKitchenPrinter();
                 const cachedTables = await getCachedTables(restaurantId);
                 if (cachedTables) {
                     const updated = cachedTables.map(t =>
@@ -553,7 +589,8 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
             } catch (err) {
                 if (isNetworkError(err)) {
                     console.warn('[POS-TABLE] Backend unreachable — queueing table order offline:', err?.message || err);
-                    await savePendingTableOrder(orderData, table.id, table.table_number);
+                    await keepOnTill();
+                    sendToKitchenPrinter();
                     const cachedTables = await getCachedTables(restaurantId);
                     if (cachedTables) {
                         const updated = cachedTables.map(t =>
@@ -569,6 +606,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                 }
                 throw err;
             }
+            sendToKitchenPrinter(created);
             await updateRecord('RestaurantTable', table.id, { status: 'occupied', current_order_id: created.id });
             toast.success(`Order added to ${table.table_number}!`);
             onClearCart();
@@ -584,7 +622,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
 
     // A table's bill. The payment screen saves it, with how it was paid, through
     // settleTableBill (kept on this till if the connection is down).
-    const settleBill = (payment) => settleTableBill({ restaurantId, table: viewingTable, terminal, payment });
+    const settleBill = (payment) => settleTableBill({ restaurantId, table: viewingTable, terminal, payment, staffId: activeStaffMember?.id });
     const handlePaymentComplete = () => {
         toast.success('Payment completed!');
         setShowPayment(false); setViewingTable(null); setViewMode('tables');

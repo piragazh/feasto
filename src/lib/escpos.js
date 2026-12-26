@@ -63,7 +63,7 @@ function writer(chunks, cmd, columns) {
             else if (part === cmd.alignLeft) center = false;
             if (!pictures) continue;
             if (typeof part !== 'string') { chunks.push(bytes(part)); continue; }
-            for (const l of part.split(/(?<=\n)/)) {
+            for (const l of (part.match(/[^\n]*\n|[^\n]+/g) || [])) {
                 chunks.push(needsPicture(l) ? pictureLine(l.replace(/\n$/, ''), { columns, bold, tall, center }) : bytes(l));
             }
         }

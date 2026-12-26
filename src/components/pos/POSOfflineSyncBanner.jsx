@@ -173,9 +173,9 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
                     // offline_id is forwarded as the idempotency key (see posCreateOrder)
                     // so a retry after a mid-flight network drop returns the existing
                     // order instead of creating a duplicate.
-                    const { synced: _s, syncStatus: _ss, syncError: _se, syncAttempts: _sa, created_at: _ca, table_number: _tn, ...orderData } = tOrder;
+                    const { synced: _s, syncStatus: _ss, syncError: _se, syncAttempts: _sa, created_at, table_number: _tn, ...orderData } = tOrder;
                     const { offline_id, table_id } = tOrder;
-                    const result = await base44.functions.invoke('posCreateOrder', orderData);
+                    const result = await base44.functions.invoke('posCreateOrder', { ...orderData, offline_created_at: created_at });
                     if (result?.data?.order) {
                         // Link the real order to the table
                         await updateRecord('RestaurantTable', table_id, {

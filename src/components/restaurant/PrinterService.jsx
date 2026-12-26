@@ -443,7 +443,7 @@ export class PrinterService {
         if (!needsPicture(text)) { await this.sendCommand(text); return; }
         // Tamil and Sinhala lines are drawn (src/lib/printer-picture.js). A run of
         // spaces before a price becomes a right-aligned price.
-        for (const l of text.split(/(?<=\n)/)) {
+        for (const l of (text.match(/[^\n]*\n|[^\n]+/g) || [])) {
             await this.sendCommand(needsPicture(l)
                 ? pictureLine(l.replace(/\n$/, '').replace(/^(.*\S) {2,}(\S.*)$/, `$1${VALUE_MARK}$2`), { columns: this.columns || 32 })
                 : l);

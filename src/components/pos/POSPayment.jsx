@@ -12,6 +12,7 @@ import { publishCustomerDisplay } from './CustomerDisplay';
 import { printWithCentralizedConfig, hasPrinterForChannel, openCashDrawer } from '@/lib/printUtils';
 import { isNetworkError } from '@/lib/networkStatus';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
+import { usePosStaff } from '@/lib/PosStaffContext';
 import { TIP_PRESETS, tipFromPercent, quickCashOptions } from '@/lib/pos-money-logic';
 import { POS_RADIUS, POS_TEXT, POS_TOUCH, POS_FOCUS, POS_TRANSITION } from '@/lib/posDesign';
 import { playSuccess, playError, playAlert } from '@/lib/posSound';
@@ -78,6 +79,9 @@ function customizationLine(c) {
     return Object.values(c).flat().filter(v => v !== null && v !== undefined && v !== '' && typeof v !== 'object').join(', ');
 }
 
+/** The note typed on a line ("no onions"). It showed in the cart but was dropped when the sale was saved. */
+const noteOf = (item) => (item.specialInstructions ? { specialInstructions: item.specialInstructions } : {});
+
 const ORDER_TYPE_LABEL = {
     takeaway: 'Takeaway', collection: 'Collection', delivery: 'Delivery', dine_in: 'Dine in',
     phone_collection: 'Phone · collection', phone_delivery: 'Phone · delivery',
@@ -87,6 +91,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
     const { money, prefix, country } = useMoney();
     const { wholeMoney, quickCashSteps } = getRegion(country);
     const toRaw = (amount) => keypadRaw(amount, wholeMoney);
+    const { activeStaffMember } = usePosStaff();
     // A table's bill, held as it was the moment it was paid. The table screen
     // reloads its orders every few seconds and paid ones drop off, which would
     // empty this screen while the cashier is still reading the change.
@@ -388,7 +393,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                 name: item.name,
                 price: item.price,
                 quantity: item.quantity,
-                customizations: item.customizations || {}
+                customizations: item.customizations || {},
+                ...noteOf(item),
             })),
             subtotal: cartSubtotal,
             delivery_fee: 0,
@@ -412,9 +418,32 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                 : {}),
         };
 
+        // How it was paid, on which till and by whom. The queued copy carries the
+        // same: a sale taken offline used to lose all of it, and a split payment
+        // then counted as cash for the whole bill.
+        const sale = {
+            ...orderData,
+            // Sent separately from total and validated server-side. Tips are
+            // not revenue, so they must never be folded into the order total.
+            tip_amount: tipAmount > 0 ? tipAmount : undefined,
+            // Structured tender breakdown. Only the CARD figure is sent - it is
+            // exact, because card terminals never give change - and the server
+            // derives cash as the remainder so the two always reconcile. A split
+            // used to be recorded as the whole bill in cash.
+            card_amount: Math.round(paymentSummary
+                .filter(p => p.method === 'card')
+                .reduce((sum, p) => sum + Number(p.amount || 0), 0) * 100) / 100,
+            // Which till, so each cash drawer counts only its own sales.
+            terminal: terminal ?? undefined,
+            tip_method: tipAmount > 0 ? (dominantTipMethod(paymentSummary) || 'cash') : undefined,
+            staff_session: getStaffSessionToken(restaurantId),
+        };
+        // Signed in while offline: no signed session, so say who it was.
+        const queued = () => savePendingOrder({ ...sale, offline_staff_id: activeStaffMember?.id });
+
         if (!navigator.onLine) {
             // Save to IndexedDB for later sync (offline path — coupon limits won't be enforced until sync)
-            await savePendingOrder(orderData);
+            await queued();
             orderPlacedRef.current = true;
             return { offline: true };
         }
@@ -433,23 +462,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             // The server ignores any staff fields in the body and reads identity
             // from this token only.
             notePosBackendUsed();
-            const res = await base44.functions.invoke('posCreateOrder', {
-                ...orderData,
-                // Sent separately from total and validated server-side. Tips are
-                // not revenue, so they must never be folded into the order total.
-                tip_amount: tipAmount > 0 ? tipAmount : undefined,
-                // Structured tender breakdown. Only the CARD figure is sent - it is
-                // exact, because card terminals never give change - and the server
-                // derives cash as the remainder so the two always reconcile. A split
-                // used to be recorded as the whole bill in cash.
-                card_amount: Math.round(paymentSummary
-                    .filter(p => p.method === 'card')
-                    .reduce((sum, p) => sum + Number(p.amount || 0), 0) * 100) / 100,
-                // Which till, so each cash drawer counts only its own sales.
-                terminal: terminal ?? undefined,
-                tip_method: tipAmount > 0 ? (dominantTipMethod(paymentSummary) || 'cash') : undefined,
-                staff_session: getStaffSessionToken(restaurantId),
-            });
+            const res = await base44.functions.invoke('posCreateOrder', sale);
             // invoke() THROWS on a 4xx (SDK 0.8 - see pos-network-errors.test.js):
             // a refusal (discount over the manager limit, invalid coupon, failed
             // validation) lands in the catch below, never here. This check stays
@@ -467,7 +480,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
         } catch (err) {
             if (isNetworkError(err)) {
                 console.warn('[POS-PAYMENT] Backend unreachable despite navigator.onLine — queueing order offline:', err?.message || err);
-                await savePendingOrder(orderData);
+                await queued();
                 orderPlacedRef.current = true;   // queued with its reward; it syncs later
                 return { offline: true, degraded: true };
             }
@@ -505,7 +518,11 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                 change_due: hasCash ? changeAmt : 0,
                 notes: orderData.notes,
             };
-            result = await printWithCentralizedConfig(printOrder, restaurant, 'pos_order', undefined, { openCashDrawer: openDrawer });
+            result = await printWithCentralizedConfig(printOrder, restaurant, 'pos_order', undefined, {
+                openCashDrawer: openDrawer,
+                // The kitchen had its ticket when the order was sent to the table.
+                ...(skipOrderCreation ? { role: 'receipt' } : {}),
+            });
             if (result.printed.length === 0) {
                 console.error('[POS-PRINT] Receipt auto-print failed after payment:', result.failed, { restaurantId, orderTotal: effectiveTotal });
                 toast.error('Receipt did not print — use Reprint button to retry', { duration: 6000 });
@@ -527,7 +544,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
         if (!completedOrder) return;
         setReprinting(true);
         try {
-            const result = await printWithCentralizedConfig(completedOrder, restaurant, 'pos_order');
+            const result = await printWithCentralizedConfig(completedOrder, restaurant, 'pos_order', undefined, { role: 'receipt' });
             if (result.printed.length > 0) {
                 toast.success('Receipt reprinted');
             } else {
@@ -588,7 +605,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                 restaurant_id: restaurantId,
                 ...(orderNumberRef.current ? { order_number: orderNumberRef.current } : {}),
                 restaurant_name: restaurantName || 'POS Order',
-                items: cart.map(i => ({ menu_item_id: i.menu_item_id || i.id, name: i.name, price: i.price, quantity: i.quantity, customizations: i.customizations || {} })),
+                items: cart.map(i => ({ menu_item_id: i.menu_item_id || i.id, name: i.name, price: i.price, quantity: i.quantity, customizations: i.customizations || {}, ...noteOf(i), ...(i.category ? { category: i.category } : {}) })),
                 subtotal: cartSubtotal + alreadyOff,
                 delivery_fee: 0,
                 discount: alreadyOff + manualDiscountAmount + couponDiscountAmount,
@@ -801,7 +818,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             notes: payments.length > 1 ? payments.map(p => `${p.method}: ${money(p.amount)}`).join(', ') : undefined,
         };
         try {
-            const result = await printWithCentralizedConfig(orderData, restaurant, 'pos_order');
+            const result = await printWithCentralizedConfig(orderData, restaurant, 'pos_order', undefined, { role: 'receipt' });
             if (result.printed.length > 0) toast.success(`Printed via ${result.printed.map(p => p.name).join(', ')}`);
             else toast.error(result.failed[0]?.error || 'No printer available');
         } catch (e) {
@@ -1140,7 +1157,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                                     notes: payments.length > 1 ? payments.map(p => `${p.method}: ${money(p.amount)}`).join(', ') : undefined,
                                 };
                                 try {
-                                    const result = await printWithCentralizedConfig(orderData, restaurant, 'pos_order');
+                                    const result = await printWithCentralizedConfig(orderData, restaurant, 'pos_order', undefined, { role: 'receipt' });
                                     if (result.printed.length > 0) {
                                         toast.success(`Printed via ${result.printed.map(p => p.name).join(', ')}`);
                                     } else {

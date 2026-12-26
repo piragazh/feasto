@@ -3,6 +3,7 @@ import { Tag, X, Percent, DollarSign, AlertCircle } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { toast } from 'sonner';
 import { getRegion } from '@/lib/region';
+import { staffErrorMessage } from '@/lib/function-errors';
 import { useMoney } from '@/lib/MoneyContext';
 
 const REASON_CODES = [
@@ -79,7 +80,7 @@ export default function POSDiscountPanel({
             setReasonCode('');
             setOpen(false);
         } catch (err) {
-            toast.error(err?.message || 'Failed to apply discount');
+            toast.error(staffErrorMessage(err, 'Failed to apply discount'));
         } finally {
             setLoading(false);
         }

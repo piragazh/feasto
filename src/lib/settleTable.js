@@ -45,7 +45,7 @@ export async function sendSettlement(payload) {
  * Record the payment of a table's bill. Resolves { offline } like a counter
  * sale; throws when the server refuses it (the bill changed, already paid...).
  */
-export async function settleTableBill({ restaurantId, table, terminal, payment }) {
+export async function settleTableBill({ restaurantId, table, terminal, payment, staffId }) {
     const { total, ...money } = payment;
     const payload = {
         restaurant_id: restaurantId,
@@ -55,7 +55,9 @@ export async function settleTableBill({ restaurantId, table, terminal, payment }
         ...money,
     };
     const keep = async () => {
-        await savePendingSettlement(payload, { total, tableNumber: table?.table_number });
+        // When it was paid, and who by, are fixed now: it may sync tomorrow, after
+        // the staff session has run out.
+        await savePendingSettlement({ ...payload, paid_at: new Date().toISOString(), offline_staff_id: staffId || undefined }, { total, tableNumber: table?.table_number });
         await refreshQueuedTablePayments();
     };
     if (!navigator.onLine) {

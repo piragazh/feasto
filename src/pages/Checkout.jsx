@@ -1751,6 +1751,7 @@ export default function Checkout() {
                                 <CardContent>
                                     <DiscountCodeInput
                                         restaurantId={restaurantId}
+                                        restaurant={restaurant}
                                         subtotal={subtotal}
                                         cartItems={cart}
                                         onCouponApply={(coupons) => {
