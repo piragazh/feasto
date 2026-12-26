@@ -309,6 +309,60 @@ export async function markStatusUpdateSynced(offline_id) {
     if (record) await promisify(store.put({ ...record, synced: true }));
 }
 
+// ─── Pending table payments ──────────────────────────────────────────────────
+// A table bill paid while the connection was down (src/lib/settleTable.js). Kept
+// in the status-updates store, which they replace for tables, with the whole
+// payment under `settlement`: a bare "delivered" lost how the bill was paid.
+
+export async function savePendingSettlement(settlement, { total, tableNumber } = {}) {
+    const db = await openDB();
+    const store = txStore(db, STORES.PENDING_STATUS_UPDATES, 'readwrite');
+    const record = {
+        offline_id: settlement.settlement_id,
+        order_id: settlement.order_ids?.[0],
+        restaurant_id: settlement.restaurant_id,
+        settlement,
+        total,
+        table_number: tableNumber,
+        synced: false,
+        syncStatus: 'pending',
+        syncError: null,
+        syncAttempts: 0,
+        created_at: new Date().toISOString(),
+    };
+    await promisify(store.put(record));
+    return record;
+}
+
+export async function getPendingSettlements(restaurantId) {
+    const all = (await getAllPendingStatusUpdates()).filter(r => r.settlement);
+    return restaurantId ? all.filter(r => r.restaurant_id === restaurantId) : all;
+}
+
+/** Payments the server keeps refusing (the bill changed, already paid): a manager decides. */
+export async function getStuckSettlements(restaurantId) {
+    return (await getPendingSettlements(restaurantId)).filter(r => (r.syncAttempts || 0) >= MAX_SYNC_ATTEMPTS);
+}
+
+async function patchSettlement(offline_id, change) {
+    const db = await openDB();
+    const store = txStore(db, STORES.PENDING_STATUS_UPDATES, 'readwrite');
+    const record = await promisify(store.get(offline_id));
+    if (record) await promisify(store.put({ ...record, ...change(record) }));
+}
+
+export const markSettlementFailed = (offline_id, errorMessage) =>
+    patchSettlement(offline_id, r => ({ syncStatus: 'failed', syncError: errorMessage, syncAttempts: (r.syncAttempts || 0) + 1 }));
+
+export const resetSettlementSyncAttempts = (offline_id) =>
+    patchSettlement(offline_id, () => ({ syncStatus: 'pending', syncError: null, syncAttempts: 0 }));
+
+export async function discardPendingSettlement(offline_id) {
+    const db = await openDB();
+    const store = txStore(db, STORES.PENDING_STATUS_UPDATES, 'readwrite');
+    await promisify(store.delete(offline_id));
+}
+
 // ─── Cache metadata ──────────────────────────────────────────────────────────
 
 const META_KEY = 'pos_cache_meta';
