@@ -100,45 +100,46 @@ export function computeAndVerifyTotal({ serverSubtotal, deliveryFee, discount },
  * the last day - and one "valid from 22 September" only started at 01:00 that
  * day.
  *
- * A date a person typed means a whole UK day: valid_from starts at 00:00 UK on
- * that date, valid_until runs to 23:59:59.999 UK on that date. Values that carry
+ * A date a person typed means a whole day on the RESTAURANT's clock (UK unless
+ * its country says otherwise): valid_from starts at 00:00 on that date,
+ * valid_until runs to 23:59:59.999 on that date. Values that carry
  * a time (expires_at on reward coupons) are precise already and untouched.
  *
- * SYNC RULE: mirrored in functions/verifyAndCreateOrder and
- * functions/posValidateCoupon, and used by the checkout - all four must agree,
+ * SYNC RULE: mirrored in functions/verifyAndCreateOrder, posValidateCoupon,
+ * posCreateOrder and syncOfflineOrder, and used by the checkout - all must agree,
  * or a coupon the checkout accepts could be refused after the customer pays.
  */
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-function londonOffsetMinutes(t) {
+function zoneOffsetMinutes(t, timeZone) {
     const parts = new Intl.DateTimeFormat('en-GB', {
-        timeZone: 'Europe/London', hourCycle: 'h23',
+        timeZone, hourCycle: 'h23',
         year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
     }).formatToParts(new Date(t));
     const g = (k) => Number(parts.find(p => p.type === k).value);
     return (Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second')) - t) / 60000;
 }
 
-/** UK midnight at the start of a date-only value. */
-function ukStartOfDay(y, m, d) {
+/** Midnight on this clock at the start of a date-only value. */
+function startOfDayIn(y, m, d, timeZone) {
     const guess = Date.UTC(y, m - 1, d, 0, 0, 0);
-    let t = guess - londonOffsetMinutes(guess) * 60000;
-    t = guess - londonOffsetMinutes(t) * 60000;      // second pass for clock-change days
+    let t = guess - zoneOffsetMinutes(guess, timeZone) * 60000;
+    t = guess - zoneOffsetMinutes(t, timeZone) * 60000;      // second pass for clock-change days
     return t;
 }
 
-export function couponValidFromInstant(value) {
+export function couponValidFromInstant(value, timeZone = 'Europe/London') {
     const m = DATE_ONLY.exec(String(value || '').trim());
     if (!m) return new Date(value);
-    return new Date(ukStartOfDay(+m[1], +m[2], +m[3]));
+    return new Date(startOfDayIn(+m[1], +m[2], +m[3], timeZone));
 }
 
-export function couponValidUntilInstant(value) {
+export function couponValidUntilInstant(value, timeZone = 'Europe/London') {
     const m = DATE_ONLY.exec(String(value || '').trim());
     if (!m) return new Date(value);
-    // The last instant of that UK day: the next UK day's start, minus 1ms.
+    // The last instant of that day: the next day's start, minus 1ms.
     const nextDay = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + 1));
-    return new Date(ukStartOfDay(nextDay.getUTCFullYear(), nextDay.getUTCMonth() + 1, nextDay.getUTCDate()) - 1);
+    return new Date(startOfDayIn(nextDay.getUTCFullYear(), nextDay.getUTCMonth() + 1, nextDay.getUTCDate(), timeZone) - 1);
 }
 
 /**
@@ -170,17 +171,17 @@ export function couponRestaurantScope(coupon) {
  *        ['email:sam@x.com', 'phone:07123456789']. A coupon with an owner can
  *        only be used by that person.
  */
-export function validateCoupon(coupon, serverSubtotal, restaurantId, now = new Date(), customerKeys = null) {
+export function validateCoupon(coupon, serverSubtotal, restaurantId, now = new Date(), customerKeys = null, timeZone = 'Europe/London') {
     // A: Active status
     if (!coupon.is_active) {
         return { valid: false, reason: 'inactive', discount: 0 };
     }
 
     // B: Date range
-    if (coupon.valid_from && couponValidFromInstant(coupon.valid_from) > now) {
+    if (coupon.valid_from && couponValidFromInstant(coupon.valid_from, timeZone) > now) {
         return { valid: false, reason: 'not_yet_valid', discount: 0 };
     }
-    if (coupon.valid_until && couponValidUntilInstant(coupon.valid_until) < now) {
+    if (coupon.valid_until && couponValidUntilInstant(coupon.valid_until, timeZone) < now) {
         return { valid: false, reason: 'expired', discount: 0 };
     }
     // Precise expires_at timestamp (reward coupons)

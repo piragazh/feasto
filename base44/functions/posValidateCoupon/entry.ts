@@ -43,38 +43,102 @@ function _normalizeEmail(email) {
 }
 
 // Coupon date rules: MIRROR of src/lib/order-logic.js - a typed date means a
-// whole UK day. Must match the checkout and verifyAndCreateOrder exactly.
+// whole day on the restaurant's clock. Must match the checkout,
+// verifyAndCreateOrder and posCreateOrder exactly.
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-function londonOffsetMinutes(t) {
+function zoneOffsetMinutes(t, timeZone) {
     const parts = new Intl.DateTimeFormat('en-GB', {
-        timeZone: 'Europe/London', hourCycle: 'h23',
+        timeZone, hourCycle: 'h23',
         year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
     }).formatToParts(new Date(t));
     const g = (k) => Number(parts.find(p => p.type === k).value);
     return (Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second')) - t) / 60000;
 }
 
-function ukStartOfDay(y, m, d) {
+function startOfDayIn(y, m, d, timeZone) {
     const guess = Date.UTC(y, m - 1, d, 0, 0, 0);
-    let t = guess - londonOffsetMinutes(guess) * 60000;
-    t = guess - londonOffsetMinutes(t) * 60000;      // second pass for clock-change days
+    let t = guess - zoneOffsetMinutes(guess, timeZone) * 60000;
+    t = guess - zoneOffsetMinutes(t, timeZone) * 60000;      // second pass for clock-change days
     return t;
 }
 
-function couponValidFromInstant(value) {
+function couponValidFromInstant(value, timeZone = 'Europe/London') {
     const m = DATE_ONLY.exec(String(value || '').trim());
     if (!m) return new Date(value);
-    return new Date(ukStartOfDay(+m[1], +m[2], +m[3]));
+    return new Date(startOfDayIn(+m[1], +m[2], +m[3], timeZone));
 }
 
-function couponValidUntilInstant(value) {
+function couponValidUntilInstant(value, timeZone = 'Europe/London') {
     const m = DATE_ONLY.exec(String(value || '').trim());
     if (!m) return new Date(value);
-    // The last instant of that UK day: the next UK day's start, minus 1ms.
+    // The last instant of that day: the next day's start, minus 1ms.
     const nextDay = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + 1));
-    return new Date(ukStartOfDay(nextDay.getUTCFullYear(), nextDay.getUTCMonth() + 1, nextDay.getUTCDate()) - 1);
+    return new Date(startOfDayIn(nextDay.getUTCFullYear(), nextDay.getUTCMonth() + 1, nextDay.getUTCDate(), timeZone) - 1);
 }
+
+// At most half the bill, as posCreateOrder and the online checkout apply it.
+const MAX_COUPON_DISCOUNT_RATIO = 0.50;
+
+// region-clock:start
+// SYNC RULE: server copy of getRestaurantTimeZone (src/lib/region.js).
+// Every copy must be identical to scripts/region-clock.snippet.js;
+// scripts/check-region.mjs enforces it and compares it with region.js.
+const REGION_CLOCK = { GB: 'Europe/London', LK: 'Asia/Colombo' };
+function regionClockTz(restaurant) {
+    const tz = typeof restaurant?.timezone === 'string' ? restaurant.timezone.trim() : '';
+    if (tz && tz.toUpperCase() !== 'UTC') {
+        try { new Intl.DateTimeFormat('en-GB', { timeZone: tz }); return tz; } catch (_) { /* fall through */ }
+    }
+    const c = typeof restaurant?.country === 'string' ? restaurant.country.trim().toUpperCase() : '';
+    return REGION_CLOCK[c] || 'Europe/London';
+}
+// region-clock:end
+
+// region-limits:start
+// SYNC RULE: server copy of the money limits in src/lib/region.js
+// (managerDiscountMax, largeRefundFlag, aiCashLimit, loyaltySpendPerPoint,
+// cashSignOffTolerance, cashMaxFloat) and the money prefix ("£" / "Rs "). Every copy must be identical to
+// scripts/region-limits.snippet.js; scripts/check-region.mjs enforces it.
+// No country, an unknown one, no restaurant or a failed lookup = the UK limits.
+const REGION_LIMITS = {
+    GB: { managerDiscountMax: 20, largeRefundFlag: 30, prefix: '£', aiCashLimit: 50, loyaltySpendPerPoint: 1, cashSignOffTolerance: 5, cashMaxFloat: 5000 },
+    LK: { managerDiscountMax: 5000, largeRefundFlag: 10000, prefix: 'Rs ', aiCashLimit: 10000, loyaltySpendPerPoint: 100, cashSignOffTolerance: 500, cashMaxFloat: 500000 },
+};
+function regionLimits(restaurant) {
+    const c = typeof restaurant?.country === 'string' ? restaurant.country.trim().toUpperCase() : '';
+    return REGION_LIMITS[c] || REGION_LIMITS.GB;
+}
+async function restaurantForRegion(base44, restaurantId) {
+    try {
+        if (!restaurantId) return null;
+        return (await base44.asServiceRole.entities.Restaurant.filter({ id: restaurantId }))?.[0] || null;
+    } catch (_) {
+        return null;
+    }
+}
+// region-limits:end
+
+// region-whole:start
+// SYNC RULE: server copy of wholeMoney and roundDiscount (src/lib/region.js).
+// Every copy must be identical to scripts/region-whole.snippet.js;
+// scripts/check-region.mjs enforces it and compares it with region.js.
+// Where cash has no small coins (Sri Lanka) a discount worked out from a
+// percentage is a whole amount; everywhere else it is to the penny, as before.
+const REGION_WHOLE_MONEY = { GB: false, LK: true };
+function wholeMoney(restaurant) {
+    const c = typeof restaurant?.country === 'string' ? restaurant.country.trim().toUpperCase() : '';
+    return REGION_WHOLE_MONEY[c] === true;
+}
+function roundDiscount(amount, restaurant) {
+    const n = Number(amount) || 0;
+    return wholeMoney(restaurant) ? Math.round(n) : parseFloat(n.toFixed(2));
+}
+/** Over the manager's percentage? Compared as the money the till works out: 20% of 12.99 is 2.60, which is allowed. */
+function overManagerPct(discount, subtotal, maxPct, restaurant) {
+    return subtotal > 0 && discount > roundDiscount((subtotal * maxPct) / 100, restaurant) + 0.001;
+}
+// region-whole:end
 
 Deno.serve(async (req) => {
     if (req.method !== 'POST') {
@@ -152,12 +216,16 @@ Deno.serve(async (req) => {
             return Response.json({ valid: false, error: 'This coupon is not valid for this restaurant' }, { status: 200 });
         }
 
+        // Dates, money text and rounding follow the restaurant's country (UK unless set).
+        const restaurant = await restaurantForRegion(base44, restaurant_id);
+        const timeZone = regionClockTz(restaurant);
+
         // ── Date range ────────────────────────────────────────────────────────
         const now = new Date();
-        if (coupon.valid_from && couponValidFromInstant(coupon.valid_from) > now) {
+        if (coupon.valid_from && couponValidFromInstant(coupon.valid_from, timeZone) > now) {
             return Response.json({ valid: false, error: 'This coupon is not yet valid' }, { status: 200 });
         }
-        if (coupon.valid_until && couponValidUntilInstant(coupon.valid_until) < now) {
+        if (coupon.valid_until && couponValidUntilInstant(coupon.valid_until, timeZone) < now) {
             return Response.json({ valid: false, error: 'This coupon has expired' }, { status: 200 });
         }
         if (coupon.expires_at && new Date(coupon.expires_at) < now) {
@@ -168,7 +236,7 @@ Deno.serve(async (req) => {
         if (coupon.minimum_order && orderSubtotal < coupon.minimum_order) {
             return Response.json({
                 valid: false,
-                error: `Minimum order of £${coupon.minimum_order.toFixed(2)} required for this coupon`,
+                error: `Minimum order of ${regionLimits(restaurant).prefix}${coupon.minimum_order.toFixed(2)} required for this coupon`,
             }, { status: 200 });
         }
 
@@ -237,8 +305,11 @@ Deno.serve(async (req) => {
             discountAmount = 0; // BOGO: caller must handle — not computable here without item detail
         }
 
-        discountAmount = Math.min(discountAmount, orderSubtotal);
-        discountAmount = parseFloat(discountAmount.toFixed(2));
+        // The same cap posCreateOrder applies when the sale is saved. Without it the
+        // till showed (and took) less than the order was then recorded at. A loyalty
+        // reward is worth its full value - see posCreateOrder.
+        const cap = coupon.loyalty_owner ? orderSubtotal : orderSubtotal * MAX_COUPON_DISCOUNT_RATIO;
+        discountAmount = roundDiscount(Math.min(discountAmount, cap), restaurant);
 
         console.log(`[POS-COUPON] Validated: code=${normalizedCode} restaurant=${restaurant_id} discount=£${discountAmount} by=${user.email}`);
 

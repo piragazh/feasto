@@ -156,6 +156,17 @@ export function getMoneyLimits(restaurantOrCountry) {
     };
 }
 
+/** Cash here has no small coins, so percentage discounts and tips are whole amounts (Sri Lanka). */
+export function wholeMoney(restaurantOrCountry) {
+    return getRegion(restaurantOrCountry).wholeMoney;
+}
+
+/** A discount worked out from a percentage: to the penny, or the whole rupee. Mirrored on the server (region-whole). */
+export function roundDiscount(amount, restaurantOrCountry) {
+    const n = Number(amount) || 0;
+    return wholeMoney(restaurantOrCountry) ? Math.round(n) : parseFloat(n.toFixed(2));
+}
+
 /** Notes and coins for a till count, largest first. */
 export function getCashDenominations(restaurantOrCountry) {
     return getRegion(restaurantOrCountry).cashDenominations;
