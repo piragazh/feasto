@@ -197,7 +197,7 @@ Deno.serve(async (req) => {
         const alertKey = `${reminder ? 'wa_remind' : 'wa_alert'}_${order.id}`;
         const already = await base44.asServiceRole.entities.SmsLog.filter({ idempotency_key: alertKey }, '-created_date', 5).catch(() => []);
         if (already.some((r) => ['pending', 'sent', 'delivered', 'uncertain'].includes(r.status))) {
-            return Response.json({ success: true, duplicate: true, message: `Restaurant already ${reminder ? 'reminded about' : 'alerted for'} this order` });
+            return Response.json({ success: true, duplicate: true, reminder, message: `Restaurant already ${reminder ? 'reminded about' : 'alerted for'} this order` });
         }
 
         // Validate order has required fields
@@ -280,8 +280,8 @@ Deno.serve(async (req) => {
                     type: 'restaurant_alert',
                     idempotency_key: alertKey,
                 });
-                if (meta.ok) return Response.json({ success: true, provider: 'whatsapp_meta', message_id: meta.id, message: 'Order sent to restaurant WhatsApp' });
-                return Response.json({ success: false, uncertain: true, error: meta.error }, { status: 502 });
+                if (meta.ok) return Response.json({ success: true, reminder, provider: 'whatsapp_meta', message_id: meta.id, message: 'Order sent to restaurant WhatsApp' });
+                return Response.json({ success: false, uncertain: true, reminder, error: meta.error }, { status: 502 });
             }
             metaFailure = meta.error;
             console.warn(`[sendWhatsAppOrder] Meta refused (${meta.error}) - falling back to Twilio`);
@@ -382,7 +382,7 @@ Deno.serve(async (req) => {
         });
 
         return Response.json({ 
-            success: true, 
+            success: true, reminder, 
             message_sid: message.sid,
             message: 'Order sent to restaurant WhatsApp'
         });

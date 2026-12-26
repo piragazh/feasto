@@ -198,7 +198,10 @@ async function remindShop(base44, order, restaurant) {
             message: `REMINDER: order ${orderName(order)} is still not accepted. ${regionMoney(Number(order.total) || 0, restaurant)} ${order.order_type || ''}, ${paymentWords(order)}. Open your MealDrop dashboard to accept it.`,
         });
     if (res?.skipped) return 'gone';                         // accepted or rejected in the meantime
-    if (res?.success || res?.uncertain) return 'sent';       // unknown outcome: never risk sending it twice
+    // WhatsApp must say it was the REMINDER: an older copy of the sender answers "already
+    // alerted" with success, and counting that would hide that nothing was sent.
+    const reminded = !restaurant.whatsapp_alerts_enabled || res?.reminder === true;
+    if (reminded && (res?.success || res?.uncertain)) return 'sent';   // unknown outcome: never risk sending it twice
     console.error(`${LOG} shop reminder failed for ${orderName(order)}:`, JSON.stringify(res).slice(0, 300));
     return 'failed';
 }
