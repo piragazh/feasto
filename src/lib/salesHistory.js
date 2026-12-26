@@ -22,14 +22,17 @@ export const saleTime = (order) => (order?.offline_created && order.offline_crea
  * Every order made since `since` (Date), newest first; since = null reads them all.
  * Throws if a page fails: a report must not show part of the sales as the total.
  */
-export async function ordersSince(restaurantId, since) {
+export const ordersSince = (restaurantId, since) => recordsSince('Order', restaurantId, since);
+
+/** The same for any record a report adds up (the till's audit log). */
+export async function recordsSince(entity, restaurantId, since) {
     const seen = new Map();
     for (let page = 0; page < MAX_PAGES; page++) {
-        const rows = await base44.entities.Order.filter({ restaurant_id: restaurantId }, '-created_date', PAGE, page * PAGE) || [];
+        const rows = await base44.entities[entity].filter({ restaurant_id: restaurantId }, '-created_date', PAGE, page * PAGE) || [];
         for (const o of rows) seen.set(o.id, o);
         // Judged by created_date: a sale is never created on the server before it was made.
         const oldest = rows[rows.length - 1]?.created_date;
         if (rows.length < PAGE || (since && oldest && new Date(oldest) < since)) return [...seen.values()];
     }
-    throw new Error('Too many orders to add up in one report. Choose a shorter period.');
+    throw new Error('Too many records to add up in one report. Choose a shorter period.');
 }

@@ -523,8 +523,8 @@ export function orderPrintChannel(order) {
  * queue, order history, Live Orders. Routes exactly like an automatic print,
  * so on the Android POS app it goes to the app's printer.
  */
-export function printOrderTicket(order, restaurant) {
-    return printWithCentralizedConfig(order, restaurant, orderPrintChannel(order));
+export function printOrderTicket(order, restaurant, options) {
+    return printWithCentralizedConfig(order, restaurant, orderPrintChannel(order), undefined, options);
 }
 
 /**

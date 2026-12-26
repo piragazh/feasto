@@ -8,6 +8,10 @@ import { format, startOfDay, endOfDay } from 'date-fns';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { isUnpaid } from '@/lib/pos-table-logic';
+import { ordersSince, saleTime } from '@/lib/salesHistory';
+import POSReportNotice from './POSReportNotice';
+
+const NO_ORDERS = [];
 
 export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
     const { money } = useMoney();
@@ -31,15 +35,16 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
     const selectedStart = startOfDay(new Date(reportDate + 'T00:00:00'));
     const selectedEnd = endOfDay(new Date(reportDate + 'T23:59:59'));
 
-    const { data: orders = [], isFetching, refetch } = useQuery({
+    const { data: orders = NO_ORDERS, isFetching, error: ordersError, refetch } = useQuery({
         queryKey: ['eod-orders', restaurantId, reportDate],
-        queryFn: () => base44.entities.Order.filter({ restaurant_id: restaurantId }, '-created_date', 500),
+        // The whole day, however many orders (salesHistory.js).
+        queryFn: () => ordersSince(restaurantId, selectedStart),
         staleTime: 0,
     });
 
     const stats = useMemo(() => {
         const dayOrders = orders.filter(o => {
-            const d = new Date(o.created_date);
+            const d = new Date(saleTime(o));
             return d >= selectedStart && d <= selectedEnd;
         });
 
@@ -90,6 +95,8 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
         };
     }, [orders, reportDate]);
 
+    // Never print or show a day's total worked out from part of its orders.
+    const notReady = !!ordersError || (isFetching && orders.length === 0);
     const printEOD = async () => {
         setIsPrinting(true);
         try {
@@ -151,7 +158,7 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                     <Button
                         size="sm"
                         onClick={printEOD}
-                        disabled={isPrinting}
+                        disabled={isPrinting || notReady}
                         className="h-11 bg-accent-500 hover:bg-accent-600 text-white gap-2"
                     >
                         <Printer className="h-4 w-4" />
@@ -163,7 +170,8 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
             {/* Empty state. An all-zero Z-report looks identical to a broken screen,
                 and staff running end-of-day need to be sure the till genuinely took
                 nothing rather than that the data failed to load. */}
-            {stats.orderCount === 0 && stats.cancelled.length === 0 && (
+            <POSReportNotice loading={isFetching && orders.length === 0} error={ordersError} onRetry={refetch} />
+            {!notReady && stats.orderCount === 0 && stats.cancelled.length === 0 && (
                 <div className={`${t.card} rounded-2xl p-12 text-center`}>
                     <Receipt className={`h-12 w-12 mx-auto mb-3 opacity-20 ${t.text}`} />
                     <p className={`${t.text} font-semibold`}>No orders on this date</p>
@@ -279,7 +287,7 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                                 </div>
                                 <div className="text-right">
                                     <span className="text-red-400 font-bold">{money((o.total || 0))}</span>
-                                    <p className={`${t.textMuted} text-xs`}>{format(new Date(o.created_date), 'HH:mm')}</p>
+                                    <p className={`${t.textMuted} text-xs`}>{format(new Date(saleTime(o)), 'HH:mm')}</p>
                                 </div>
                             </div>
                         ))}

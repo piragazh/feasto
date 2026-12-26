@@ -27,6 +27,7 @@ import POSPrinterSettings from '@/components/pos/POSPrinterSettings.jsx';
 import POSKitchenStationSettings from '@/components/pos/POSKitchenStationSettings.jsx';
 import POSSetupNotices from '@/components/pos/POSSetupNotices.jsx';
 import POSReceiptDetailsSettings from '@/components/pos/POSReceiptDetailsSettings.jsx';
+import POSTipSettings from '@/components/pos/POSTipSettings.jsx';
 import POSSoundSettings from '@/components/pos/POSSoundSettings.jsx';
 import POSQuickSaleSettings from '@/components/pos/POSQuickSaleSettings.jsx';
 import POSPermissionSettings from '@/components/pos/POSPermissionSettings.jsx';
@@ -867,6 +868,7 @@ export default function POSDashboard() {
                             <POSPrinterSettings restaurantId={restaurant.id} />
                             <POSKitchenStationSettings restaurantId={restaurant.id} restaurant={restaurant} />
                             <POSReceiptDetailsSettings restaurantId={restaurant.id} restaurant={restaurant} />
+                            <POSTipSettings restaurantId={restaurant.id} restaurant={restaurant} />
                         </div>
                     </div>
                 )}

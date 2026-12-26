@@ -647,6 +647,14 @@
       "type": "string",
       "description": "The restaurant's VAT registration number, printed on receipts when set (e.g. GB123456789). Leave empty if not VAT-registered."
     },
+    "tips_enabled": {
+      "type": "boolean",
+      "description": "Whether the till offers a tip on dine-in bills. Not set = yes."
+    },
+    "tips_on_takeaway": {
+      "type": "boolean",
+      "description": "Whether the till also offers a tip on takeaway sales. Not set = no."
+    },
     "kds_stations": {
       "type": "array",
       "description": "Kitchen display stations (Kitchen, Parcel counter, Cocktail bar...). Each kitchen screen picks one. Lines are routed by menu category and optionally order type; lines no station claims go to the default station. See src/lib/kds-stations.js.",

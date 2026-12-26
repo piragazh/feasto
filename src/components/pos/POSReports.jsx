@@ -15,9 +15,12 @@ import moment from 'moment';
 import { revenueByTender } from '@/lib/pos-money-logic';
 import { useMoney } from '@/lib/MoneyContext';
 import { hourlySales } from '@/lib/pos-report-logic';
+import { ordersSince, saleTime } from '@/lib/salesHistory';
+import POSReportNotice from './POSReportNotice';
 import { isUnpaid } from '@/lib/pos-table-logic';
 import { getRestaurantTimeZone } from '@/lib/region';
 
+const NO_ORDERS = [];
 const COLORS = ['#f97316', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899'];
 
 const PRESETS = [
@@ -81,10 +84,12 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
         return p?.end?.() || moment().endOf('day');
     }, [preset, endDate]);
 
-    const { data: orders = [] } = useQuery({
-        queryKey: ['pos-reports-orders', restaurantId],
-        queryFn: () => base44.entities.Order.filter({ restaurant_id: restaurantId }, '-created_date', 1000),
-        enabled: !!restaurantId,
+    // Every order of the period, however many (salesHistory.js).
+    const periodStart = effectiveStart.valueOf();
+    const { data: orders = NO_ORDERS, isFetching: ordersLoading, error: ordersError, refetch: retryOrders } = useQuery({
+        queryKey: ['pos-reports-orders', restaurantId, periodStart],
+        queryFn: () => ordersSince(restaurantId, new Date(periodStart)),
+        enabled: !!restaurantId && Number.isFinite(periodStart),
     });
 
     const { data: restaurant } = useQuery({
@@ -109,7 +114,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
             if (!REVENUE_STATUSES.includes(order.status)) return false;
             // An unpaid table bill is not takings yet (same rule as End of day).
             if (order.order_type === 'dine_in' && isUnpaid(order)) return false;
-            const d = moment(order.created_date);
+            const d = moment(saleTime(order));
             return d.isBetween(effectiveStart, effectiveEnd, null, '[]');
         });
     }, [orders, effectiveStart, effectiveEnd]);
@@ -130,7 +135,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
     const salesData = useMemo(() => {
         const map = {};
         filteredOrders.forEach(o => {
-            const day = moment(o.created_date).format('MMM DD');
+            const day = moment(saleTime(o)).format('MMM DD');
             map[day] = (map[day] || 0) + (o.total || 0);
         });
         return Object.entries(map).map(([date, total]) => ({ date, total: parseFloat(total.toFixed(2)) }));
@@ -149,7 +154,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
     }, [filteredOrders]);
 
     // Hourly sales on the restaurant's own clock (see pos-report-logic.js).
-    const hourly = useMemo(() => hourlySales(filteredOrders, getRestaurantTimeZone(restaurant)), [filteredOrders, restaurant]);
+    const hourly = useMemo(() => hourlySales(filteredOrders, getRestaurantTimeZone(restaurant), saleTime), [filteredOrders, restaurant]);
 
     const statusData = useMemo(() => {
         const map = {};
@@ -280,6 +285,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
 
     return (
         <div className={v2 ? 'space-y-4' : 'space-y-4 max-h-[calc(100vh-200px)] overflow-y-auto pb-6'}>
+            <POSReportNotice loading={ordersLoading && orders.length === 0} error={ordersError} onRetry={retryOrders} />
 
             {/* ── Filter Bar ── */}
             {v2 ? (

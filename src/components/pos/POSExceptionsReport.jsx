@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
 import { AlertTriangle, ShieldAlert, Ban, Percent, Pencil, KeyRound, Loader2, Undo2 } from 'lucide-react';
 import { useMoney } from '@/lib/MoneyContext';
+import { recordsSince } from '@/lib/salesHistory';
 
 /**
  * Exceptions report.
@@ -79,10 +80,10 @@ export default function POSExceptionsReport({ restaurantId, posTheme = 'dark' })
     const [typeFilter, setTypeFilter] = useState('all');
 
     const { data: entries = [], isLoading, isError } = useQuery({
-        queryKey: ['pos-exceptions', restaurantId],
-        // Capped fetch, filtered by date below - see the header comment for why
+        queryKey: ['pos-exceptions', restaurantId, range],
+        // The whole period, filtered by date below - see the header comment for why
         // the range is not pushed to the server.
-        queryFn: () => base44.entities.PosAuditLog.filter({ restaurant_id: restaurantId }, '-created_date', 1000),
+        queryFn: () => recordsSince('PosAuditLog', restaurantId, rangeBounds(range).start),
         enabled: !!restaurantId,
         refetchInterval: 60000,
     });

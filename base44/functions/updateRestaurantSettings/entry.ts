@@ -109,6 +109,9 @@ const ALLOWED_FIELDS = new Set([
     'qr_ordering_enabled',
     'kds_stations',
     'vat_number',
+    // When the till offers a tip
+    'tips_enabled',
+    'tips_on_takeaway',
 ]);
 
 // ── Brand Studio validation ──────────────────────────────────────────────────
@@ -448,6 +451,10 @@ Deno.serve(async (req) => {
                 }
                 safeUpdates.google_review_url = raw.slice(0, 500);
             }
+        }
+
+        for (const flag of ['tips_enabled', 'tips_on_takeaway']) {
+            if (flag in safeUpdates) safeUpdates[flag] = safeUpdates[flag] === true;
         }
 
         // VAT number: printed on receipts, so letters, digits and spaces only.

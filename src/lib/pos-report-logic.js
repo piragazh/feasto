@@ -37,19 +37,20 @@ export const hourRangeLabel = (h) => `${hourLabel(h)}–${hourLabel((h + 1) % 24
 /**
  * @param {Array} orders  revenue orders already filtered to the period
  * @param {string} timeZone  restaurant time zone
+ * @param {Function} [timeOf]  when a sale was made (saleTime in salesHistory.js: offline sales sync later)
  * @returns {{ rows: Array<{hour,label,range,orders,revenue,avgOrder,share,perDay}>, days: number, total: number, peak: object|null }}
  *   rows run from the first to the last trading hour, quiet hours in between
  *   included as zero so gaps are visible.
  */
-export function hourlySales(orders, timeZone) {
+export function hourlySales(orders, timeZone, timeOf = (o) => o.created_date) {
     const buckets = Array.from({ length: 24 }, (_, hour) => ({ hour, orders: 0, revenue: 0 }));
     const days = new Set();
     for (const o of orders || []) {
-        const h = hourIn(o.created_date, timeZone);
+        const h = hourIn(timeOf(o), timeZone);
         if (h == null) continue;
         buckets[h].orders += 1;
         buckets[h].revenue += Number(o.total) || 0;
-        const d = dayIn(o.created_date, timeZone);
+        const d = dayIn(timeOf(o), timeZone);
         if (d) days.add(d);
     }
     const total = buckets.reduce((s, b) => s + b.revenue, 0);

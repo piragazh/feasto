@@ -197,6 +197,10 @@
           "customizations": {
             "type": "object"
           },
+          "specialInstructions": {
+            "type": "string",
+            "description": "The note staff typed on this line at the till (e.g. no onions). Shown on the kitchen screen and printed on tickets."
+          },
           "itemQuantities": {
             "type": "object"
           },

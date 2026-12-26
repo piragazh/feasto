@@ -23,6 +23,7 @@ import NetworkPrinterManager, { NetworkPrinterStatusBadge } from '@/components/r
 import PrinterDiagnosticTool from '@/components/restaurant/PrinterDiagnosticTool';
 import AndroidAgentSetupPanel from '@/components/restaurant/AndroidAgentSetupPanel';
 import qzTrayService from '@/lib/qzTrayService';
+import { normaliseStations } from '@/lib/kds-stations';
 import { isNativePrintApp, listNativePrinters, nativePrintRaw, nativeOpenSettings, resolveNativeTarget } from '@/lib/nativePrint';
 
 // How each printer is reached. 'usb' is a legacy value: browsers cannot print
@@ -480,7 +481,7 @@ function AndroidAppPrinterPanel({ printer, onUpdate }) {
 }
 
 // ── Single printer card ────────────────────────────────────────────────────
-function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantId }) {
+function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantId, stations = [] }) {
     const btSlotIndex = resolveBtSlotIndex(printers || [printer], printer);
     const service = BT_SERVICES[btSlotIndex] ?? null;
     const type = printer.connection_type || 'bluetooth';
@@ -822,6 +823,20 @@ function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantI
                     </button>
                 </div>
                 <p className="text-xs text-gray-400 mt-1.5">A Receipt printer and a Kitchen printer can both be assigned to the same order type below — both get a copy automatically.</p>
+                {printer.role === 'kitchen' && stations.length > 0 && (
+                    <label className="block mt-3">
+                        <span className="text-xs text-gray-500 uppercase tracking-wide block mb-1">Prints items for</span>
+                        <select
+                            value={stations.some(s => s.id === printer.station_id) ? printer.station_id : ''}
+                            onChange={e => onUpdate({ station_id: e.target.value })}
+                            className="w-full h-11 rounded-lg border border-gray-300 bg-white px-3 text-sm"
+                        >
+                            <option value="">Every item</option>
+                            {stations.map(s => <option key={s.id} value={s.id}>{s.name} only</option>)}
+                        </select>
+                        <span className="text-xs text-gray-400 mt-1.5 block">Stations are set in POS Settings, Kitchen stations.</span>
+                    </label>
+                )}
             </div>
 
             {/* Order type assignments */}
@@ -1201,6 +1216,7 @@ export default function CentralizedPrinterSettings({ restaurantId }) {
                     <div className="grid md:grid-cols-2 gap-4">
                         {printers.map((printer, i) => (
                             <PrinterCard
+                                stations={normaliseStations(restaurant?.kds_stations)}
                                 key={i}
                                 index={i}
                                 printer={printer}

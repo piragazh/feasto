@@ -4,6 +4,7 @@ import { base44 } from '@/api/base44Client';
 import { AlertTriangle, Info, Loader2 } from 'lucide-react';
 import { tipsByStaff } from '@/lib/pos-money-logic';
 import { useMoney } from '@/lib/MoneyContext';
+import { ordersSince, saleTime } from '@/lib/salesHistory';
 
 /**
  * Tip distribution report.
@@ -32,6 +33,14 @@ const RANGES = {
     month:  { label: 'Last 30 days', days: 30 },
 };
 
+/** Midnight at the start of the chosen period. */
+function startOf(range) {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - RANGES[range].days);
+    return start;
+}
+
 export default function POSTipReport({ restaurantId, posTheme = 'dark' }) {
     const { money } = useMoney();
     const isDark = posTheme === 'dark';
@@ -46,17 +55,15 @@ export default function POSTipReport({ restaurantId, posTheme = 'dark' }) {
     const [range, setRange] = useState('week');
 
     const { data: orders = [], isLoading, isError } = useQuery({
-        queryKey: ['pos-tip-orders', restaurantId],
-        queryFn: () => base44.entities.Order.filter({ restaurant_id: restaurantId }, '-created_date', 2000),
+        queryKey: ['pos-tip-orders', restaurantId, range],
+        queryFn: () => ordersSince(restaurantId, startOf(range)),
         enabled: !!restaurantId,
         refetchInterval: 120000,
     });
 
     const rows = useMemo(() => {
-        const start = new Date();
-        start.setHours(0, 0, 0, 0);
-        start.setDate(start.getDate() - RANGES[range].days);
-        const inRange = orders.filter(o => o.created_date && new Date(o.created_date) >= start);
+        const start = startOf(range);
+        const inRange = orders.filter(o => saleTime(o) && new Date(saleTime(o)) >= start);
         return tipsByStaff(inRange);
     }, [orders, range]);
 

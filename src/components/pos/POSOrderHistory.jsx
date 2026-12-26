@@ -9,6 +9,10 @@ import { printOrderTicket } from '@/lib/printUtils';
 import { Input } from '@/components/ui/input';
 import { format, subDays, startOfDay, endOfDay } from 'date-fns';
 import { useMoney } from '@/lib/MoneyContext';
+import { ordersSince, saleTime } from '@/lib/salesHistory';
+import POSReportNotice from './POSReportNotice';
+
+const NO_ORDERS = [];
 
 const STATUS_COLORS = {
     pending:               'bg-yellow-500/10 text-yellow-400 border-yellow-500/30',
@@ -55,7 +59,7 @@ function OrderRowV2({ order, restaurant }) {
     const reprint = async () => {
         setPrinting(true);
         try {
-            const result = await printOrderTicket(order, restaurant);
+            const result = await printOrderTicket(order, restaurant, { role: 'receipt' });
             if (result.printed.length > 0) toast.success(`Printed via ${result.printed.map(p => p.name).join(', ')}`);
             else toast.error(`Print failed: ${result.failed[0]?.error || 'no printer set up - see Settings > Printing'}`, { duration: 6000 });
         } catch (e) {
@@ -70,7 +74,7 @@ function OrderRowV2({ order, restaurant }) {
                 className="w-full min-h-[64px] flex items-center gap-4 px-4 py-3 text-left hover:bg-pos-raised transition-colors">
                 <div className="min-w-0 w-40 flex-shrink-0">
                     <p className="text-base font-extrabold text-pos-text truncate">{order.order_number || `#${order.id.slice(-6).toUpperCase()}`}</p>
-                    <p className="text-sm font-semibold text-pos-muted tabular-nums">{format(new Date(order.created_date), 'dd MMM, HH:mm')}</p>
+                    <p className="text-sm font-semibold text-pos-muted tabular-nums">{format(new Date(saleTime(order)), 'dd MMM, HH:mm')}</p>
                 </div>
                 <PosBadge tone={STATUS_TONE[order.status] || 'neutral'}>{STATUS_LABELS[order.status] || wordsOf(order.status)}</PosBadge>
                 <span className="hidden md:block text-sm font-semibold text-pos-muted truncate">
@@ -133,7 +137,7 @@ function OrderRow({ order, t, isDark, restaurant }) {
     const reprint = async () => {
         setPrinting(true);
         try {
-            const result = await printOrderTicket(order, restaurant);
+            const result = await printOrderTicket(order, restaurant, { role: 'receipt' });
             if (result.printed.length > 0) toast.success(`Printed via ${result.printed.map(p => p.name).join(', ')}`);
             else toast.error(`Print failed: ${result.failed[0]?.error || 'no printer set up - see Settings > Printing'}`, { duration: 6000 });
         } catch (e) {
@@ -157,7 +161,7 @@ function OrderRow({ order, t, isDark, restaurant }) {
                             {order.order_number || `#${order.id.slice(-6).toUpperCase()}`}
                         </p>
                         <p className={`${t.textSub} text-xs`}>
-                            {format(new Date(order.created_date), 'dd MMM yyyy, HH:mm')}
+                            {format(new Date(saleTime(order)), 'dd MMM yyyy, HH:mm')}
                         </p>
                     </div>
                     <span className={`text-[11px] font-semibold border px-2 py-0.5 rounded-full ${statusClass}`}>
@@ -256,7 +260,7 @@ function OrderRow({ order, t, isDark, restaurant }) {
 }
 
 export default function POSOrderHistory({ restaurantId, posTheme = 'dark', restaurant }) {
-    const { money, prefix } = useMoney();
+    const { money } = useMoney();
     const isDark = posTheme === 'dark';
     const v2 = usePosV2();
     const t = {
@@ -283,18 +287,19 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
     // { created_date: { $gte: '2026-01-01' } } returns zero rows while the same
     // query without it returns orders normally. A previous version filtered
     // server-side and silently showed an empty History for every date preset.
-    // Fetch recent orders and narrow by date on the client instead.
-    const { data: orders = [], isLoading } = useQuery({
-        queryKey: ['pos-order-history', restaurantId],
-        queryFn: async () => base44.entities.Order.filter({ restaurant_id: restaurantId }, '-created_date', 500),
+    // Fetch the period's orders page by page and narrow by date on the client instead.
+    const { data: orders = NO_ORDERS, isLoading, error: ordersError, refetch: retryOrders } = useQuery({
+        queryKey: ['pos-order-history', restaurantId, datePreset],
+        queryFn: () => ordersSince(restaurantId, from || null),
         enabled: !!restaurantId,
-        refetchInterval: 30000,
+        // Today is worth keeping live; reading a month again every 30 seconds is not.
+        refetchInterval: datePreset === 'Today' ? 30000 : false,
     });
 
     const filtered = orders.filter(order => {
         // Date range applied client-side (see note on the query above)
         if (from || to) {
-            const created = order.created_date ? new Date(order.created_date) : null;
+            const created = saleTime(order) ? new Date(saleTime(order)) : null;
             if (!created || isNaN(created)) return false;
             if (from && created < from) return false;
             if (to && created > to) return false;
@@ -352,6 +357,7 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
                     <PosStat icon={Banknote} tone="accent" label="Revenue" value={money(totalRevenue)} hint="Excludes cancelled and refunded" />
                     <PosStat icon={TrendingUp} label="Average order" value={money(paidCount ? totalRevenue / paidCount : 0)} />
                 </div>
+                <POSReportNotice error={ordersError} onRetry={retryOrders} />
                 <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
                     {isLoading ? (
                         [0, 1, 2, 3].map(i => <div key={i} className="h-16 rounded-2xl bg-pos-surface border border-pos-line animate-pulse" />)
@@ -416,11 +422,12 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
                 </div>
                 <div>
                     <p className={`${t.textMuted} text-[11px] font-semibold uppercase tracking-wider`}>Avg. Order</p>
-                    <p className={`${t.text} font-bold text-lg`}>{prefix}{filtered.length ? (totalRevenue / filtered.filter(o => !['cancelled','refunded'].includes(o.status)).length || 0).toFixed(2) : '0.00'}</p>
+                    <p className={`${t.text} font-bold text-lg`}>{money(paidCount ? totalRevenue / paidCount : 0)}</p>
                 </div>
             </div>
 
             {/* Order list */}
+            <POSReportNotice error={ordersError} onRetry={retryOrders} />
             <div className="flex-1 min-h-0 overflow-y-auto space-y-2 scrollbar-hide">
                 {isLoading ? (
                     <div className="flex items-center justify-center h-40">

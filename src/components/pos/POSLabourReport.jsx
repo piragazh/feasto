@@ -7,6 +7,7 @@ import { labourSummary, workedMinutes, entryPay, rateInForce, isForgottenClockOu
 import { sumRevenue } from '@/lib/pos-money-logic';
 import { roleHasPermission, PERMISSIONS } from '@/lib/posPermissions';
 import { useMoney } from '@/lib/MoneyContext';
+import { ordersSince, saleTime } from '@/lib/salesHistory';
 import { createRecord, listPayRates, listStaff } from '@/lib/restaurantData';
 
 /**
@@ -33,6 +34,14 @@ const RANGES = {
     fortnight: { label: 'Last 14 days', days: 14 },
     month: { label: 'Last 30 days', days: 30 },
 };
+
+/** Midnight at the start of the chosen period. */
+function startOf(range) {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - RANGES[range].days);
+    return start;
+}
 
 export default function POSLabourReport({ restaurantId, restaurant, activeStaffMember, posTheme = 'dark' }) {
     const { money, prefix } = useMoney();
@@ -63,8 +72,8 @@ export default function POSLabourReport({ restaurantId, restaurant, activeStaffM
         queryFn: () => base44.entities.TimeEntry.filter({ restaurant_id: restaurantId }, '-clock_in', 2000) });
     const ratesQ = useQuery({ queryKey: ['labour-rates', restaurantId], enabled,
         queryFn: () => listPayRates(restaurantId) });
-    const ordersQ = useQuery({ queryKey: ['labour-orders', restaurantId], enabled,
-        queryFn: () => base44.entities.Order.filter({ restaurant_id: restaurantId }, '-created_date', 3000) });
+    const ordersQ = useQuery({ queryKey: ['labour-orders', restaurantId, range], enabled,
+        queryFn: () => ordersSince(restaurantId, startOf(range)) });
     const staffQ = useQuery({ queryKey: ['labour-staff', restaurantId], enabled,
         queryFn: () => listStaff(restaurantId) });
 
@@ -72,13 +81,11 @@ export default function POSLabourReport({ restaurantId, restaurant, activeStaffM
     const failed = entriesQ.isError || ratesQ.isError || ordersQ.isError;
 
     const { summary, perStaff, flagged } = useMemo(() => {
-        const start = new Date();
-        start.setHours(0, 0, 0, 0);
-        start.setDate(start.getDate() - RANGES[range].days);
+        const start = startOf(range);
         const now = new Date();
 
         const entries = (entriesQ.data || []).filter(e => e.clock_in && new Date(e.clock_in) >= start);
-        const orders = (ordersQ.data || []).filter(o => o.created_date && new Date(o.created_date) >= start);
+        const orders = (ordersQ.data || []).filter(o => saleTime(o) && new Date(saleTime(o)) >= start);
         const rates = ratesQ.data || [];
 
         const s = labourSummary(entries, rates, sumRevenue(orders), now);
