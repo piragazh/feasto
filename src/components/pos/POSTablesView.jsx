@@ -20,9 +20,11 @@ import { usePosStaff } from '@/lib/PosStaffContext';
 import usePermissionGate from '@/lib/usePermissionGate';
 import { PERMISSIONS } from '@/lib/posPermissions';
 import { updateRecord } from '@/lib/restaurantData';
+import { settleTableBill, useWithoutQueuedPayments } from '@/lib/settleTable';
 
 const TABLE_W = 90;
 const TABLE_H = 90;
+const NO_ORDERS = [];
 
 export default function POSTablesView({ restaurantId, posTheme = 'dark', restaurant = null, onStartOrder = null }) {
     const { money } = useMoney();
@@ -82,7 +84,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
         enabled: !!restaurantId,
     });
 
-    const { data: tableOrders = [], refetch: refetchTableOrders } = useQuery({
+    const { data: openOrders = NO_ORDERS, refetch: refetchTableOrders } = useQuery({
         queryKey: ['pos-table-orders', restaurantId],
         // READY orders are included: the kitchen bumping a table's food to
         // ready used to drop it off the table, so the table looked empty, got
@@ -100,6 +102,8 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
         refetchInterval: 3000,
         staleTime: 0,
     });
+    // A bill paid here while offline is not owed again before it syncs.
+    const tableOrders = useWithoutQueuedPayments(openOrders);
 
     const { bind: dragBind, positionOf, draggingId, dragStyle } = useTableDrag({
         containerRef: floorRef,
@@ -120,7 +124,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     // the same as the order queue. They were unguarded here, so a void from
     // the table screen by a role without order.void hit the server's refusal
     // with no way to ask a manager.
-    const { activeStaffMember, restaurant: staffRestaurant } = usePosStaff();
+    const { activeStaffMember, restaurant: staffRestaurant, terminal } = usePosStaff();
     const { guard, overrideDialog } = usePermissionGate({ restaurant: restaurant || staffRestaurant, activeStaffMember });
     const [editingOrder, setEditingOrder] = useState(null);  // order being edited on the table
     const [voidingOrder, setVoidingOrder] = useState(null);  // order being voided from the table
@@ -253,16 +257,14 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
 
     const shapeClass = (shape) => shape === 'round' ? 'rounded-full' : shape === 'rect' ? 'rounded-xl' : 'rounded-xl';
 
+    // The payment screen has already saved the bill (onSettleBill below). What is
+    // left: finish any order on the table that was paid at the counter earlier,
+    // and free the table.
     const handlePaymentComplete = async () => {
-        const ordersForTable = tableOrders.filter(o => o.table_id === viewingTable.id);
-        for (const order of ordersForTable) {
-            // Record the payment, not just the fulfilment. Setting only `status`
-            // left the order at payment_status 'pending_payment' forever, so a
-            // settled table was indistinguishable from an open tab and nothing
-            // could detect an order completed without being paid for.
-            const patch = { status: 'delivered' };
-            if (isUnpaid(order)) patch.payment_status = 'payment_confirmed';
-            await updateRecord('Order', order.id, patch);
+        const paidEarlier = tableOrders.filter(o => o.table_id === viewingTable.id && !isUnpaid(o));
+        for (const order of paidEarlier) {
+            try { await updateRecord('Order', order.id, { status: 'delivered' }); }
+            catch (e) { console.warn('[POS-TABLE] could not finish paid order', order.id, e?.message || e); }
         }
         // Free the table — mark as needs_cleaning so staff can reset it
         try {
@@ -306,6 +308,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     cartTotal={total}
                     skipOrderCreation
                     existingOrderIds={ordersForTable.map(o => o.id)}
+                    onSettleBill={(payment) => settleTableBill({ restaurantId, table: viewingTable, terminal, payment })}
                     onPaymentComplete={handlePaymentComplete}
                     onBackToCart={() => { setShowPayment(false); setViewingTable(null); }}
                     restaurantId={restaurantId}
