@@ -14,7 +14,7 @@
  * Run: node scripts/check-region.mjs   (part of npm run check:mirrors)
  */
 import fs from 'node:fs';
-import { REGIONS, getRestaurantTimeZone, getRegion } from '../src/lib/region.js';
+import { REGIONS, getRestaurantTimeZone, getRegion, roundDiscount, wholeMoney } from '../src/lib/region.js';
 import { restaurantTz, COUNTRY_TZ } from '../src/lib/item-availability.js';
 import { toE164 } from '../src/lib/phone.js';
 import { formatMoney } from '../src/lib/money.js';
@@ -105,7 +105,7 @@ else ok('a missing LK httpSMS phone never falls back to the UK SIM');
     else ok(`restaurant clock rule matches region.js on ${R.length} records`);
 
     // 5. The server clock copy (receipt printers) - identical copies, same answers.
-    const CLOCK_MIRRORS = ['base44/functions/androidPrint/entry.ts', 'base44/functions/networkPrint/entry.ts', 'base44/functions/posCreateOrder/entry.ts', 'base44/functions/syncOfflineOrder/entry.ts'];
+    const CLOCK_MIRRORS = ['base44/functions/androidPrint/entry.ts', 'base44/functions/networkPrint/entry.ts', 'base44/functions/posCreateOrder/entry.ts', 'base44/functions/syncOfflineOrder/entry.ts', 'base44/functions/posValidateCoupon/entry.ts'];
     const cblock = (s) => (s.match(/\/\/ region-clock:start[\s\S]*?\/\/ region-clock:end/) || [null])[0];
     const clock = cblock(fs.readFileSync('scripts/region-clock.snippet.js', 'utf8'));
     for (const file of CLOCK_MIRRORS) {
@@ -169,7 +169,7 @@ else ok('a missing LK httpSMS phone never falls back to the UK SIM');
 
 // 8. The server money-limits copy (discount cap, large-refund flag, money prefix).
 {
-    const LIMIT_MIRRORS = ['posApplyDiscount', 'posUpdateOrder', 'approveRefund', 'posCreateOrder', 'syncOfflineOrder', 'aiOrderingCore', 'awardLoyaltyPoints', 'verifyAndCreateOrder', 'posCashSession', 'chatbotQuery', 'posSettleTable'].map((f) => `base44/functions/${f}/entry.ts`);
+    const LIMIT_MIRRORS = ['posApplyDiscount', 'posUpdateOrder', 'approveRefund', 'posCreateOrder', 'syncOfflineOrder', 'aiOrderingCore', 'awardLoyaltyPoints', 'verifyAndCreateOrder', 'posCashSession', 'chatbotQuery', 'posSettleTable', 'posValidateCoupon', 'confirmKioskPayment'].map((f) => `base44/functions/${f}/entry.ts`);
     const lb = (s) => (s.match(/\/\/ region-limits:start[\s\S]*?\/\/ region-limits:end/) || [null])[0];
     const canon = lb(fs.readFileSync('scripts/region-limits.snippet.js', 'utf8'));
     for (const file of LIMIT_MIRRORS) {
@@ -193,6 +193,36 @@ else ok('a missing LK httpSMS phone never falls back to the UK SIM');
     if (uk.managerDiscountMax !== 20 || uk.largeRefundFlag !== 30 || uk.prefix !== '£') bad('UK limits must stay £20 / £30');
     else if (uk.aiCashLimit !== 50 || uk.loyaltySpendPerPoint !== 1 || uk.cashSignOffTolerance !== 5 || uk.cashMaxFloat !== 5000) bad('UK AI cash £50 / 1 point per £1 / £5 tolerance / £5000 float must stay');
     else ok('existing UK restaurants keep £20 / £30');
+}
+
+// 9. The server whole-money copy (percentage discounts in whole rupees; the 20% cap).
+{
+    const wb = (s) => (s.match(/\/\/ region-whole:start[\s\S]*?\/\/ region-whole:end/) || [null])[0];
+    const canon = wb(fs.readFileSync('scripts/region-whole.snippet.js', 'utf8'));
+    for (const f of ['posApplyDiscount', 'posUpdateOrder', 'posCreateOrder', 'syncOfflineOrder', 'posSettleTable', 'posValidateCoupon']) {
+        const b = wb(fs.readFileSync(`base44/functions/${f}/entry.ts`, 'utf8'));
+        if (b !== canon) bad(`${f} region-whole block ${b ? 'differs from scripts/region-whole.snippet.js' : 'is missing'}`);
+        else ok(`${f} carries the whole-money rule unchanged`);
+    }
+    const m = new Function(`${canon}\nreturn { REGION_WHOLE_MONEY, wholeMoney, roundDiscount, overManagerPct };`)();
+    const want = Object.fromEntries(Object.entries(REGIONS).map(([c, r]) => [c, r.wholeMoney]));
+    if (JSON.stringify(m.REGION_WHOLE_MONEY) !== JSON.stringify(want)) bad('region-whole countries differ from region.js');
+    const who = [null, {}, { country: null }, { country: 'GB' }, { country: 'LK' }, { country: ' lk ' }, { country: 'XX' }];
+    let diffs = 0, refused = 0, sums = 0;
+    for (const w of who) {
+        if (m.wholeMoney(w) !== wholeMoney(w)) diffs++;
+        for (let p = 1; p <= 30000; p += 7) {
+            const bill = wholeMoney(w) ? p : p / 100;
+            sums++;
+            const off = roundDiscount((bill * 20) / 100, w);
+            if (m.roundDiscount((bill * 20) / 100, w) !== off) diffs++;
+            if (m.overManagerPct(off, bill, 20, w)) refused++;                         // 20% must always be allowed
+            if (!m.overManagerPct(off + (wholeMoney(w) ? 1 : 0.01), bill, 20, w)) refused++;   // one step more must not
+        }
+    }
+    if (diffs) bad(`${diffs} whole-money answers differ from region.js`);
+    else if (refused) bad(`the 20% cap is wrong on ${refused} bills`);
+    else ok(`20% off is allowed, and a step more refused, on ${sums} bills`);
 }
 
 if (failures) { console.log(`\ncheck-region: ${failures} problem(s)`); process.exit(1); }

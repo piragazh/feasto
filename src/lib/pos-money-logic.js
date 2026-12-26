@@ -31,6 +31,8 @@
  *   - components/pos/POSEndOfDay   → REVENUE_STATUSES, countsAsRevenue
  */
 
+import { roundDiscount } from './region.js';
+
 // ─── Payment state ────────────────────────────────────────────────────────────
 
 /**
@@ -157,13 +159,15 @@ export const MANAGER_MAX_FIXED = 20;
  */
 // managerMaxFixed: the restaurant's fixed cap in its own currency
 // (src/lib/region.js managerDiscountMax). Default = the UK £20, as before.
-export function approveDiscount({ clientDiscount = 0, subtotal = 0, reasonCode, isAdmin = false, managerMaxFixed = MANAGER_MAX_FIXED }) {
+export function approveDiscount({ clientDiscount = 0, subtotal = 0, reasonCode, isAdmin = false, managerMaxFixed = MANAGER_MAX_FIXED, country = 'GB' }) {
     if (!(clientDiscount > 0)) return { approved: 0, reason: null };
     if (!reasonCode) return { approved: null, reason: 'no_reason_code' };
     if (isAdmin) return { approved: clientDiscount, reason: null };
 
-    const pct = subtotal > 0 ? (clientDiscount / subtotal) * 100 : 0;
-    if (pct > MANAGER_MAX_PCT || clientDiscount > managerMaxFixed) {
+    // Compared as the money the till works out: 20% of £12.99 is £2.60, which is
+    // 20.02% of the bill and was refused after the receipt had printed.
+    const overPct = subtotal > 0 && clientDiscount > roundDiscount((subtotal * MANAGER_MAX_PCT) / 100, country) + 0.001;
+    if (overPct || clientDiscount > managerMaxFixed) {
         return { approved: null, reason: 'exceeds_manager_limit' };
     }
     return { approved: clientDiscount, reason: null };
