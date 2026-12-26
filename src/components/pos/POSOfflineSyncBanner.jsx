@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { base44 } from '@/api/base44Client';
-import { getAllPendingUnsynced, markOrderSynced, markOrderSyncFailed, getAllPendingStatusUpdates, markStatusUpdateSynced, getLastCachedAt, getAllPendingTableOrders, markTableOrderSynced, markTableOrderSyncFailed, getRetryablePendingOrders, getRetryableTableOrders, getStuckOrders, getStuckTableOrders, resetOrderSyncAttempts, resetTableOrderSyncAttempts, discardPendingOrder, discardPendingTableOrder, MAX_SYNC_ATTEMPTS } from './POSOfflineDB';
-import { checkBackendReachable } from '@/lib/networkStatus';
+import { getAllPendingUnsynced, markOrderSynced, markOrderSyncFailed, getAllPendingStatusUpdates, markStatusUpdateSynced, getLastCachedAt, getAllPendingTableOrders, markTableOrderSynced, markTableOrderSyncFailed, getRetryablePendingOrders, getRetryableTableOrders, getStuckOrders, getStuckTableOrders, resetOrderSyncAttempts, resetTableOrderSyncAttempts, discardPendingOrder, discardPendingTableOrder, MAX_SYNC_ATTEMPTS, getStuckSettlements, markSettlementFailed, resetSettlementSyncAttempts, discardPendingSettlement } from './POSOfflineDB';
+import { checkBackendReachable, isNetworkError } from '@/lib/networkStatus';
+import { sendSettlement, refreshQueuedTablePayments } from '@/lib/settleTable';
 import { WifiOff, RefreshCw, AlertTriangle, X } from 'lucide-react';
 import { toast } from 'sonner';
 import POSConfirmDialog from './POSConfirmDialog';
@@ -138,6 +139,21 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
             // 2. Sync pending status updates
             const statusUpdates = await getAllPendingStatusUpdates();
             for (const update of statusUpdates) {
+                // A table bill paid while offline: send the whole payment.
+                if (update.settlement) {
+                    if (restaurantId && update.restaurant_id !== restaurantId) continue;
+                    if ((update.syncAttempts || 0) >= MAX_SYNC_ATTEMPTS) continue;   // waiting for a manager
+                    try {
+                        await sendSettlement(update.settlement);
+                        await markStatusUpdateSynced(update.offline_id);
+                        synced++;
+                    } catch (error) {
+                        // Only a refusal counts towards review; no connection just waits.
+                        if (!isNetworkError(error)) await markSettlementFailed(update.offline_id, error.message);
+                        failed++;
+                    }
+                    continue;
+                }
                 try {
                     await updateRecord('Order', update.order_id, { status: update.status });
                     await markStatusUpdateSynced(update.offline_id);
@@ -208,7 +224,8 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
             const tableOrderCount = restaurantId
                 ? tableRemaining.filter(o => o.restaurant_id === restaurantId).length
                 : tableRemaining.length;
-            const stuck = [...(await getStuckOrders(restaurantId)), ...(await getStuckTableOrders(restaurantId))];
+            const stuck = [...(await getStuckOrders(restaurantId)), ...(await getStuckTableOrders(restaurantId)), ...(await getStuckSettlements(restaurantId))];
+            await refreshQueuedTablePayments();
             updateShared({
                 isSyncing: false,
                 pendingCount: orderCount + statusRemaining.length + tableOrderCount,
@@ -240,7 +257,7 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
         const tableOrderCount = restaurantId
             ? tableOrders.filter(o => o.restaurant_id === restaurantId).length
             : tableOrders.length;
-        const stuck = [...(await getStuckOrders(restaurantId)), ...(await getStuckTableOrders(restaurantId))];
+        const stuck = [...(await getStuckOrders(restaurantId)), ...(await getStuckTableOrders(restaurantId)), ...(await getStuckSettlements(restaurantId))];
         updateShared({
             pendingCount: orderCount + statusUpdates.length + tableOrderCount,
             stuckCount: stuck.length,
@@ -250,7 +267,9 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
     const openStuckReview = useCallback(async () => {
         const orders = await getStuckOrders(restaurantId);
         const tables = await getStuckTableOrders(restaurantId);
+        const payments = await getStuckSettlements(restaurantId);
         setStuckOrders([
+            ...payments.map(o => ({ ...o, _kind: 'payment' })),
             ...orders.map(o => ({ ...o, _kind: 'order' })),
             ...tables.map(o => ({ ...o, _kind: 'table' })),
         ]);
@@ -333,8 +352,8 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
                                 <div className="min-w-0">
                                     <p className="text-sm font-semibold text-white">
                                         {money(Number(o.total || 0))}
-                                        <span className="text-gray-400 font-normal"> · {o.items?.length || 0} item{(o.items?.length || 0) === 1 ? '' : 's'}</span>
-                                        {o._kind === 'table' && o.table_number && (
+                                        <span className="text-gray-400 font-normal"> · {o._kind === 'payment' ? 'table payment' : `${o.items?.length || 0} item${(o.items?.length || 0) === 1 ? '' : 's'}`}</span>
+                                        {o._kind !== 'order' && o.table_number && (
                                             <span className="text-gray-400 font-normal"> · Table {o.table_number}</span>
                                         )}
                                     </p>
@@ -348,7 +367,8 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
                                 <div className="flex flex-col gap-1.5 shrink-0">
                                     <button
                                         onClick={async () => {
-                                            if (o._kind === 'table') await resetTableOrderSyncAttempts(o.offline_id);
+                                            if (o._kind === 'payment') await resetSettlementSyncAttempts(o.offline_id);
+                                            else if (o._kind === 'table') await resetTableOrderSyncAttempts(o.offline_id);
                                             else await resetOrderSyncAttempts(o.offline_id);
                                             await refreshCount();
                                             await openStuckReview();
@@ -382,18 +402,21 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
 
     const discardDialog = pendingDiscard ? (
         <POSConfirmDialog
-            title="Discard this order?"
-            message={`This ${money(Number(pendingDiscard.total || 0))} order will be permanently deleted from this device and never synced. This cannot be undone.`}
+            title={pendingDiscard._kind === 'payment' ? 'Discard this payment?' : 'Discard this order?'}
+            message={pendingDiscard._kind === 'payment'
+                ? `This ${money(Number(pendingDiscard.total || 0))} table payment will be removed from this device and never recorded. The table's bill will show as unpaid again. This cannot be undone.`
+                : `This ${money(Number(pendingDiscard.total || 0))} order will be permanently deleted from this device and never synced. This cannot be undone.`}
             confirmLabel="Discard"
             onCancel={() => setPendingDiscard(null)}
             onConfirm={async () => {
                 const o = pendingDiscard;
                 setPendingDiscard(null);
-                if (o._kind === 'table') await discardPendingTableOrder(o.offline_id);
+                if (o._kind === 'payment') { await discardPendingSettlement(o.offline_id); await refreshQueuedTablePayments(); }
+                else if (o._kind === 'table') await discardPendingTableOrder(o.offline_id);
                 else await discardPendingOrder(o.offline_id);
                 await refreshCount();
                 await openStuckReview();
-                toast.success('Order discarded');
+                toast.success(o._kind === 'payment' ? 'Payment discarded' : 'Order discarded');
             }}
             isDark
         />
