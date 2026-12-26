@@ -718,13 +718,14 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                 {/* 24px was far below the touch floor and sat inside the
                                     tile's own tap zone, so on a touchscreen this and
                                     "open table" competed for the same finger. Now a
-                                    proper 44px target pinned to the corner. */}
+                                    proper 44px target pinned to the corner - the bottom one,
+                                    because at the top it covered the start of the table name. */}
                                 <Button
                                     size="sm"
                                     variant="ghost"
                                     aria-label={`Actions for ${table.table_number}`}
                                     onClick={(e) => { e.stopPropagation(); setSelectedTableForActions(table); setTableActionsOpen(true); }}
-                                    className={`absolute ${v2 ? '-bottom-4 -right-4' : '-top-2 -left-2'} h-11 w-11 p-0 rounded-full z-10 ${t.tileAction}`}
+                                    className={`absolute -bottom-4 -right-4 h-11 w-11 p-0 rounded-full z-10 ${t.tileAction}`}
                                 >
                                     <Settings className="h-4 w-4" />
                                 </Button>

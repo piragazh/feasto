@@ -50,6 +50,13 @@ function DenominationCounter({ counts, onChange, t }) {
     );
 }
 
+/** When the drawer was opened. A drawer left open for days says which day, not just a time. */
+const openedLabel = (at) => {
+    const d = new Date(at);
+    const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${time}`;
+};
+
 export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = 'dark' }) {
     const { money, prefix, country } = useMoney();
     const isDark = posTheme === 'dark';
@@ -217,7 +224,7 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
                         <Wallet className="h-5 w-5" /> Till {terminal} open
                     </h3>
                     <p className={`${t.sub} text-xs`}>
-                        Since {new Date(session.opened_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+                        Since {openedLabel(session.opened_at)}
                         {session.opened_by_name ? ` by ${session.opened_by_name}` : ''} · float {money(Number(session.opening_float || 0))}
                     </p>
                 </div>
