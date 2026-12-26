@@ -54,7 +54,9 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
         tableIdle:isDark ? 'bg-gray-700 border-gray-600' : 'bg-gray-100 border-gray-300',
         iconBtn:  isDark ? 'text-gray-400 hover:text-white' : 'text-gray-400 hover:text-gray-900',
         grid:     isDark ? '#374151' : '#d1d5db',
-        backBtn:  isDark ? 'text-white border-gray-600' : 'text-gray-700 border-gray-300',
+        // Outline buttons are white by default, so white text needs its own background.
+        backBtn:  isDark ? 'bg-gray-700 hover:bg-gray-600 text-white hover:text-white border-gray-600' : 'text-gray-700 border-gray-300',
+        voidBtn:  isDark ? 'bg-transparent hover:bg-red-500/10 text-red-400 hover:text-red-300 border-red-500/40' : 'text-red-600 hover:text-red-700 border-red-500/40 hover:bg-red-500/10',
         tileAction: isDark
             ? 'bg-gray-900/90 border border-white/20 text-gray-300 hover:text-white hover:bg-gray-800 shadow-lg'
             : 'bg-white border border-gray-300 text-gray-500 hover:text-gray-900 shadow-lg',
@@ -466,7 +468,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                 <Button
                                     onClick={() => guard(PERMISSIONS.ORDER_VOID, (ovr) => setVoidingOrder({ ...order, __override: ovr }), { label: 'void an order', orderId: order.id, amount: order.total })}
                                     variant="outline"
-                                    className="h-11 text-xs text-red-400 border-red-500/40 hover:bg-red-500/10"
+                                    className={`h-11 text-xs ${t.voidBtn}`}
                                 >
                                     Void
                                 </Button>
