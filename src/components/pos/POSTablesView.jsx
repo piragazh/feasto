@@ -3,7 +3,7 @@ import useTableDrag from './useTableDrag';
 import { base44 } from '@/api/base44Client';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from "@/components/ui/button";
-import { Users, Settings, Grid3x3, LayoutGrid, ArrowLeft, UtensilsCrossed, ArrowRightLeft, Ban, Edit2, CreditCard, Move, Check } from 'lucide-react';
+import { Users, Settings, Grid3x3, LayoutGrid, ArrowLeft, UtensilsCrossed, ArrowRightLeft, Ban, Edit2, CreditCard, Move, Check, Plus } from 'lucide-react';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { tableTint } from '@/lib/posTileColors';
 import { PosScreenHeader, PosSegmented, PosButton, PosBadge } from './POSUIKit';
@@ -15,15 +15,18 @@ import OrderEditDialog from './OrderEditDialog';
 import VoidOrderDialog from './VoidOrderDialog';
 import POSPayment from './POSPayment';
 import { useMoney } from '@/lib/MoneyContext';
-import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue, SEATING_RESET, minutesSeated, seatedTone, formatSeated, floorSummary } from '@/lib/pos-table-logic';
+import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue, minutesSeated, seatedTone, formatSeated, floorSummary } from '@/lib/pos-table-logic';
 import SeatTableDialog from './SeatTableDialog';
 import { usePosStaff } from '@/lib/PosStaffContext';
 import usePermissionGate from '@/lib/usePermissionGate';
 import { PERMISSIONS } from '@/lib/posPermissions';
 import { updateRecord } from '@/lib/restaurantData';
-import { cacheTables, getCachedTables, cacheOpenTableOrders, getCachedOpenTableOrders } from './POSOfflineDB';
+import { cacheOpenTableOrders, changePendingTableOrder, getCachedOpenTableOrders } from './POSOfflineDB';
+import { useOfflineSyncState } from './POSOfflineSyncBanner';
 import { isConnectionProblem } from '@/lib/tillOffline';
-import { settleTableBill, useWithoutQueuedPayments } from '@/lib/settleTable';
+import { staffErrorMessage } from '@/lib/function-errors';
+import { settleTableBill } from '@/lib/settleTable';
+import { loadTables, refreshTillTables, releasePaidTable, saveTable, useTableBills } from '@/lib/tillTables';
 
 const TABLE_W = 90;
 const TABLE_H = 90;
@@ -86,16 +89,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     const { data: tables = [], refetch: refetchTables } = useQuery({
         queryKey: ['pos-tables', restaurantId],
         networkMode: 'always',   // offline: the copy on this till (see POSOrderEntry)
-        queryFn: async () => {
-            try {
-                const rows = await base44.entities.RestaurantTable.filter({ restaurant_id: restaurantId, is_active: true });
-                if (rows?.length) cacheTables(restaurantId, rows).catch(() => {});
-                return rows;
-            } catch (e) {
-                if (!isConnectionProblem(e)) throw e;
-                return getCachedTables(restaurantId);
-            }
-        },
+        queryFn: () => loadTables(restaurantId),
         enabled: !!restaurantId,
     });
 
@@ -124,8 +118,15 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
         refetchInterval: 3000,
         staleTime: 0,
     });
-    // A bill paid here while offline is not owed again before it syncs.
-    const tableOrders = useWithoutQueuedPayments(openOrders);
+    // With what this till holds until it syncs: orders taken and bills paid offline.
+    const refetchAll = () => Promise.all([refetchTableOrders(), refetchTables()]);
+    const tableOrders = useTableBills(restaurantId, openOrders, refetchAll);
+    const { isOnline } = useOfflineSyncState();
+    /** An order the server already has can only be changed there. One still on this till can be changed here. */
+    const ifReachable = (order, run) => {
+        if (isOnline || order.kept_on_till) { run(); return; }
+        toast.error('No internet. This order was already sent, so it can be changed when the connection is back. You can still add items and take payment.', { duration: 9000 });
+    };
 
     const { bind: dragBind, positionOf, draggingId, dragStyle } = useTableDrag({
         containerRef: floorRef,
@@ -176,7 +177,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
             if (data?.error) throw new Error(data.error);
             await refetchTableOrders();
         } catch (e) {
-            toast.error(e?.message || 'Could not update that item');
+            toast.error(staffErrorMessage(e, 'Not changed: no connection. Try again when it is back.'));
         }
     };
 
@@ -195,7 +196,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
         } catch (e) {
             // Deliberately explicit: a waiter must never be left assuming a
             // course went when it didn't.
-            toast.error(`${COURSE_LABELS[course]} was NOT sent: ${e?.message || 'unknown error'}`);
+            toast.error(`${COURSE_LABELS[course]} was NOT sent: ${staffErrorMessage(e, 'no connection. Tell the kitchen.')}`);
         } finally {
             setFiring(null);
         }
@@ -204,14 +205,17 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     const moveOrderToTable = async (order, destTable) => {
         setMoving(true);
         try {
-            await updateRecord('Order', order.id, {
-                table_id: destTable.id,
-                table_number: destTable.table_number,
-            });
+            const to = { table_id: destTable.id, table_number: destTable.table_number };
+            if (order.kept_on_till) {
+                await changePendingTableOrder(order.offline_id, to);
+                await refreshTillTables();
+            } else {
+                await updateRecord('Order', order.id, to);
+            }
 
             const remainingOnSource = getTableOrders(order.table_id).filter(o => o.id !== order.id);
             if (remainingOnSource.length === 0) {
-                await updateRecord('RestaurantTable', order.table_id, {
+                await saveTable(restaurantId, order.table_id, {
                     status: 'available',
                     current_order_id: null,
                 });
@@ -219,7 +223,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                 // Source still has orders - keep it occupied but drop a stale pointer.
                 const src = tables.find(t => t.id === order.table_id);
                 if (src?.current_order_id === order.id) {
-                    await updateRecord('RestaurantTable', order.table_id, {
+                    await saveTable(restaurantId, order.table_id, {
                         current_order_id: remainingOnSource[0].id,
                     });
                 }
@@ -227,7 +231,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
 
             const destPatch = { status: 'occupied' };
             if (!destTable.current_order_id) destPatch.current_order_id = order.id;
-            await updateRecord('RestaurantTable', destTable.id, destPatch);
+            await saveTable(restaurantId, destTable.id, destPatch);
 
             toast.success(`Moved to ${destTable.table_number}`);
             setMovingOrder(null);
@@ -235,7 +239,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
             await refetchTableOrders();
             await refetchTables();
         } catch (e) {
-            toast.error('Could not move the order: ' + (e?.message || 'unknown error'));
+            toast.error('Could not move the order: ' + staffErrorMessage(e, 'no connection.'));
         } finally {
             setMoving(false);
         }
@@ -286,13 +290,8 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
             catch (e) { console.warn('[POS-TABLE] could not finish paid order', order.id, e?.message || e); }
         }
         // Free the table — mark as needs_cleaning so staff can reset it
-        try {
-            await updateRecord('RestaurantTable', viewingTable.id, {
-                status: 'needs_cleaning',
-                current_order_id: null,
-                ...SEATING_RESET,
-            });
-        } catch { /* non-blocking — table cleanup can be done manually */ }
+        try { await releasePaidTable(restaurantId, viewingTable.id); }
+        catch { /* non-blocking — table cleanup can be done manually */ }
         toast.success('Payment completed!');
         setShowPayment(false);
         setViewingTable(null);
@@ -373,7 +372,8 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                         <div key={order.id} className={v2 ? 'border border-pos-line bg-pos-raised rounded-2xl p-4' : `border ${isDark ? 'border-white/10' : 'border-gray-200'} rounded-xl p-3`}>
                             <div className="flex items-center justify-between mb-2">
                                 <span className={`${t.text} ${v2 ? 'font-extrabold text-base' : 'font-semibold text-sm'} flex items-center gap-2`}>
-                                    {order.order_number ? `#${order.order_number}` : `#${order.id.slice(-6)}`}
+                                    {order.order_number ? `#${order.order_number}` : order.kept_on_till ? 'New order' : `#${order.id.slice(-6)}`}
+                                    {order.kept_on_till && <PosBadge tone="warning">Waiting to sync</PosBadge>}
                                     {order.status === 'ready_for_collection' && <PosBadge tone="success">Ready to serve</PosBadge>}
                                     {!isUnpaid(order) && <PosBadge tone="info">Paid</PosBadge>}
                                 </span>
@@ -389,7 +389,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                         {/* Course and seat, set per line. Changing them
                                             goes through posCourseUpdate, which can only
                                             write course/seat/fired - never a price. */}
-                                        <select
+                                        {!order.kept_on_till && <><select
                                             value={courseOf(it)}
                                             onChange={(e) => assignLine(order, i, { course: e.target.value })}
                                             aria-label={`Course for ${it.name}`}
@@ -406,7 +406,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                             <option value="">Table</option>
                                             {Array.from({ length: Math.max(Number(viewingTable.capacity) || 0, 8) }, (_, n) => n + 1)
                                                 .map(n => <option key={n} value={n}>Seat {n}</option>)}
-                                        </select>
+                                        </select></>}
                                         <span className="tabular-nums flex-shrink-0 w-14 text-right">{money((Number(it.price || 0) * (it.quantity || 1)))}</span>
                                     </div>
                                 ))}
@@ -414,7 +414,8 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                 {/* Firing. A held course is shown as HELD, never merely
                                     absent - a waiter who thinks mains were sent must be
                                     able to see that they weren't. */}
-                                <div className="flex flex-wrap gap-1.5 pt-2">
+                                {/* Courses are fired on the kitchen screen, which gets this order when it syncs. */}
+                                {!order.kept_on_till && <div className="flex flex-wrap gap-1.5 pt-2">
                                     {groupByCourse(order.items || []).map(g => (
                                         <button
                                             key={g.course}
@@ -433,7 +434,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                                 : `Fire ${g.label}${g.partial ? ' (rest)' : ''}`}
                                         </button>
                                     ))}
-                                </div>
+                                </div>}
                             </div>
                             {/* Correct a table order in place: change what was rung
                                 in, move it to the right table, or void it entirely.
@@ -443,28 +444,28 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                 double void. */}
                             {v2 ? (
                                 <div className="grid grid-cols-3 gap-2">
-                                    <PosButton variant="secondary" size="lg" icon={Edit2} onClick={() => guard(PERMISSIONS.ORDER_EDIT, () => setEditingOrder(order), { label: 'edit an order', orderId: order.id, amount: order.total })}>Edit items</PosButton>
-                                    <PosButton variant="secondary" size="lg" icon={ArrowRightLeft} onClick={() => guard(PERMISSIONS.TABLE_MOVE, () => setMovingOrder(order), { label: 'move an order to another table', orderId: order.id })}>Move table</PosButton>
-                                    <PosButton variant="secondary" size="lg" icon={Ban} onClick={() => guard(PERMISSIONS.ORDER_VOID, (ovr) => setVoidingOrder({ ...order, __override: ovr }), { label: 'void an order', orderId: order.id, amount: order.total })} className="pos-tone-text-danger hover:!bg-red-600/10">Void</PosButton>
+                                    <PosButton variant="secondary" size="lg" icon={Edit2} onClick={() => ifReachable(order, () => guard(PERMISSIONS.ORDER_EDIT, () => setEditingOrder(order), { label: 'edit an order', orderId: order.id, amount: order.total }))}>Edit items</PosButton>
+                                    <PosButton variant="secondary" size="lg" icon={ArrowRightLeft} onClick={() => ifReachable(order, () => guard(PERMISSIONS.TABLE_MOVE, () => setMovingOrder(order), { label: 'move an order to another table', orderId: order.id }))}>Move table</PosButton>
+                                    <PosButton variant="secondary" size="lg" icon={Ban} onClick={() => ifReachable(order, () => guard(PERMISSIONS.ORDER_VOID, (ovr) => setVoidingOrder({ ...order, __override: ovr }), { label: 'void an order', orderId: order.id, amount: order.total }))} className="pos-tone-text-danger hover:!bg-red-600/10">Void</PosButton>
                                 </div>
                             ) : (
                             <div className="grid grid-cols-3 gap-2">
                                 <Button
-                                    onClick={() => guard(PERMISSIONS.ORDER_EDIT, () => setEditingOrder(order), { label: 'edit an order', orderId: order.id, amount: order.total })}
+                                    onClick={() => ifReachable(order, () => guard(PERMISSIONS.ORDER_EDIT, () => setEditingOrder(order), { label: 'edit an order', orderId: order.id, amount: order.total }))}
                                     variant="outline"
                                     className={`h-11 text-xs ${t.backBtn}`}
                                 >
                                     Edit items
                                 </Button>
                                 <Button
-                                    onClick={() => guard(PERMISSIONS.TABLE_MOVE, () => setMovingOrder(order), { label: 'move an order to another table', orderId: order.id })}
+                                    onClick={() => ifReachable(order, () => guard(PERMISSIONS.TABLE_MOVE, () => setMovingOrder(order), { label: 'move an order to another table', orderId: order.id }))}
                                     variant="outline"
                                     className={`h-11 text-xs ${t.backBtn}`}
                                 >
                                     Move table
                                 </Button>
                                 <Button
-                                    onClick={() => guard(PERMISSIONS.ORDER_VOID, (ovr) => setVoidingOrder({ ...order, __override: ovr }), { label: 'void an order', orderId: order.id, amount: order.total })}
+                                    onClick={() => ifReachable(order, () => guard(PERMISSIONS.ORDER_VOID, (ovr) => setVoidingOrder({ ...order, __override: ovr }), { label: 'void an order', orderId: order.id, amount: order.total }))}
                                     variant="outline"
                                     className={`h-11 text-xs ${t.voidBtn}`}
                                 >
@@ -481,6 +482,13 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                         <p className={`${t.textSub} text-xs ${v2 ? 'font-extrabold uppercase tracking-wider' : 'font-semibold uppercase tracking-wide'}`}>Amount due</p>
                         <p className={`${t.text} ${v2 ? 'text-4xl font-extrabold tracking-tight' : 'text-3xl font-bold'} tabular-nums leading-none mt-1`}>{money(total)}</p>
                     </div>
+                    <div className="flex items-center gap-3">
+                    {/* More for the same table: a new order on the same bill, with its
+                        options and its kitchen ticket. Works with no connection too. */}
+                    {onStartOrder && (v2
+                        ? <PosButton variant="secondary" size="hero" icon={Plus} onClick={() => onStartOrder(viewingTable)}>Add items</PosButton>
+                        : <Button onClick={() => onStartOrder(viewingTable)} variant="outline" className={`h-14 px-6 text-base font-bold rounded-xl ${t.backBtn}`}>Add items</Button>
+                    )}
                     {/* Everything on the table already paid (e.g. paid at the
                         counter): nothing to charge, just close the table. */}
                     {ordersForTable.length > 0 && total <= 0 ? (
@@ -502,6 +510,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                         Take Payment
                     </Button>
                     )}
+                    </div>
                 </div>
 
                 {editingOrder && (
@@ -509,7 +518,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                         order={editingOrder}
                         open={!!editingOrder}
                         onClose={() => setEditingOrder(null)}
-                        onUpdate={async () => { await refetchTableOrders(); await refetchTables(); }}
+                        onUpdate={async () => { await refreshTillTables(); await refetchAll(); }}
                         restaurantId={restaurantId}
                     />
                 )}
@@ -522,16 +531,18 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                         overrideToken={voidingOrder?.__override}
                         onUpdate={async () => {
                             setVoidingOrder(null);
+                            await refreshTillTables();
                             await refetchTableOrders();
                             await refetchTables();
                             // If that was the last order, the table is free again.
                             const left = getTableOrders(viewingTable.id).filter(o => o.id !== voidingOrder.id);
                             if (left.length === 0) {
                                 try {
-                                    await updateRecord('RestaurantTable', viewingTable.id, {
+                                    await saveTable(restaurantId, viewingTable.id, {
                                         status: 'available',
                                         current_order_id: null,
                                     });
+                                    await refetchTables();
                                 } catch { /* non-blocking - can be reset from the floor plan */ }
                                 setViewingTable(null);
                             }
@@ -825,7 +836,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     table={selectedTableForActions}
                     tables={tables}
                     tableOrders={getTableOrders(selectedTableForActions.id)}
-                    onRefresh={() => { refetchTables(); refetchTableOrders(); }}
+                    onRefresh={refetchAll}
                 />
             )}
         </div>

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { UtensilsCrossed, Delete } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { cacheStaffPin, getCachedStaffPin } from './POSOfflineDB';
-import { saveStaffSession } from '@/lib/posStaffSession';
+import { clearStaffSession, saveStaffSession } from '@/lib/posStaffSession';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { isNetworkError } from '@/lib/networkStatus';
 import { withTimeout } from '@/lib/tillOffline';
@@ -205,7 +205,8 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
                 }
                 const entered = await computePinHash(match.id, pinValue, match.restaurant_id);
                 if (entered === cached.pin_hash) {
-                    onLogin(cached.staff_info);
+                    clearStaffSession(match.restaurant_id);   // never someone else's
+                    onLogin(cached.staff_info, { offlinePin: pinValue });
                 } else {
                     setError('Incorrect staff number or PIN');
                     setPin('');
@@ -235,7 +236,8 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
                 }
                 const enteredHash = await computePinHash(selected.id, p, selected.restaurant_id);
                 if (enteredHash === cached.pin_hash) {
-                    onLogin(cached.staff_info);
+                    clearStaffSession(selected.restaurant_id);
+                    onLogin(cached.staff_info, { offlinePin: p });
                 } else {
                     setError('Incorrect PIN. Try again.');
                     setPin('');
@@ -279,7 +281,8 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
                 if (cached) {
                     const enteredHash = await computePinHash(selected.id, p, selected.restaurant_id);
                     if (enteredHash === cached.pin_hash) {
-                        onLogin(cached.staff_info);
+                        clearStaffSession(selected.restaurant_id);
+                        onLogin(cached.staff_info, { offlinePin: p });
                         return;
                     }
                 }

@@ -1,13 +1,17 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { base44 } from '@/api/base44Client';
-import { getAllPendingUnsynced, markOrderSynced, markOrderSyncFailed, getAllPendingStatusUpdates, markStatusUpdateSynced, getLastCachedAt, getAllPendingTableOrders, markTableOrderSynced, markTableOrderSyncFailed, getRetryablePendingOrders, getRetryableTableOrders, getStuckOrders, getStuckTableOrders, resetOrderSyncAttempts, resetTableOrderSyncAttempts, discardPendingOrder, discardPendingTableOrder, MAX_SYNC_ATTEMPTS, getStuckSettlements, markSettlementFailed, resetSettlementSyncAttempts, discardPendingSettlement } from './POSOfflineDB';
-import { checkBackendReachable, isNetworkError } from '@/lib/networkStatus';
-import { sendSettlement, refreshQueuedTablePayments } from '@/lib/settleTable';
+import { getAllPendingUnsynced, markOrderSynced, markOrderSyncFailed, getAllPendingStatusUpdates, markStatusUpdateSynced, getLastCachedAt, getAllPendingTableOrders, markTableOrderSynced, markTableOrderSyncFailed, getRetryablePendingOrders, getRetryableTableOrders, getStuckOrders, getStuckTableOrders, resetOrderSyncAttempts, resetTableOrderSyncAttempts, discardPendingOrder, discardPendingTableOrder, MAX_SYNC_ATTEMPTS, getStuckSettlements, markSettlementFailed, resetSettlementSyncAttempts, discardPendingSettlement, getPendingSettlements, getTableChanges, dropTableChange, setSending } from './POSOfflineDB';
+import { checkBackendReachable } from '@/lib/networkStatus';
+import { SAVE_TIMEOUT_MS, isConnectionProblem, withTimeout } from '@/lib/tillOffline';
+import { sendSettlement } from '@/lib/settleTable';
+import { onTillTables, refreshTillTables } from '@/lib/tillTables';
+import { OPEN_TABLE_STATUSES, RELEASING_TABLE_STATUSES, canClearTable, isOpenTableOrder } from '@/lib/pos-table-logic';
 import { WifiOff, RefreshCw, AlertTriangle, X } from 'lucide-react';
 import { toast } from 'sonner';
 import POSConfirmDialog from './POSConfirmDialog';
 import { useMoney } from '@/lib/MoneyContext';
 import { updateRecord } from '@/lib/restaurantData';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 // Shared sync state so header indicator and banner stay in sync
 const listeners = new Set();
@@ -85,6 +89,64 @@ function backoffDelayMs(failures) {
     return Math.min(3000 * Math.pow(2, Math.max(0, failures - 1)), 60000);
 }
 
+/** What is still on this till: shown in the top bar, and what makes it sync. */
+export async function refreshPending(restaurantId) {
+    const mine = (rows) => (restaurantId ? rows.filter(o => o.restaurant_id === restaurantId) : rows).length;
+    const work = mine(await getAllPendingUnsynced()) + (await getAllPendingStatusUpdates()).length + mine(await getAllPendingTableOrders());
+    const stuck = [...(await getStuckOrders(restaurantId)), ...(await getStuckTableOrders(restaurantId)), ...(await getStuckSettlements(restaurantId))];
+    // Seated or cleaned tables are counted only when nothing else is waiting:
+    // "6 to sync" should be the six orders staff remember taking.
+    const pendingCount = work || (restaurantId ? Object.keys(await getTableChanges(restaurantId)).length : 0);
+    updateShared({ pendingCount, stuckCount: stuck.length });
+}
+
+/** A connection that is up but going nowhere must not hold the whole sync. Every call here is safe to repeat. */
+const send = (name, payload) => withTimeout(base44.functions.invoke(name, payload), SAVE_TIMEOUT_MS);
+
+/**
+ * Send a table order taken with no connection. One voided before it was ever sent
+ * is still created and then voided, so the owner's reports show it and who did it.
+ */
+async function sendTableOrder(record) {
+    // offline_id is forwarded as the idempotency key (see posCreateOrder), so a
+    // retry returns the existing order instead of creating a duplicate.
+    const { synced: _s, syncStatus: _ss, syncError: _se, syncAttempts: _sa, created_at, void: voided, ...orderData } = record;
+    const result = await send('posCreateOrder', { ...orderData, offline_created_at: created_at });
+    const order = result?.data?.order;
+    if (!order) throw new Error(result?.data?.error || 'Unknown error');
+    if (!voided) {
+        try {
+            await updateRecord('RestaurantTable', record.table_id, { status: 'occupied', current_order_id: order.id });
+        } catch (e) {
+            if (isConnectionProblem(e)) throw e;   // the next try finds the order and does this again
+            console.warn('[OFFLINE-SYNC] order sent, table not marked:', e?.message);
+        }
+        return;
+    }
+    if (order.status === 'cancelled') return;   // voided by an earlier try whose answer was lost
+    const res = await send('posVoidOrder', {
+        order_id: order.id, reason_code: voided.reason_code, reason_note: voided.reason_note || undefined,
+        staff_session: voided.staff_session, offline_staff_id: voided.staff_id || undefined, voided_at: voided.at,
+    });
+    if (!res?.data?.success && !res?.data?.already_voided) throw new Error(res?.data?.error || 'The void was not saved');
+}
+
+/** Send a table seated, cleaned or freed with no connection. False = not yet. */
+async function sendTableChange(restaurantId, tableId, { at, ...patch }) {
+    const [orders, payments] = await Promise.all([getAllPendingTableOrders(), getPendingSettlements(restaurantId)]);
+    if (orders.some(o => o.table_id === tableId) || payments.some(p => p.settlement.table_id === tableId)) return false;
+    // The order itself, once sent, says which order holds the table.
+    if (String(patch.current_order_id || '').startsWith('offline_')) delete patch.current_order_id;
+    if (RELEASING_TABLE_STATUSES.includes(patch.status)) {
+        const open = await base44.entities.Order.filter({ restaurant_id: restaurantId, table_id: tableId, order_type: 'dine_in', status: { $in: OPEN_TABLE_STATUSES } });
+        // Someone has put a new bill on it since: the table is theirs now.
+        if (!canClearTable((open || []).filter(isOpenTableOrder)).allowed) { await dropTableChange(restaurantId, tableId, at); return true; }
+    }
+    await updateRecord('RestaurantTable', tableId, patch);
+    await dropTableChange(restaurantId, tableId, at);
+    return true;
+}
+
 let syncPromise = null;
 
 export async function triggerSync(restaurantId, { manual = false } = {}) {
@@ -93,8 +155,13 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
     if (!manual && Date.now() < nextSyncAllowedAt) return null;
     syncPromise = (async () => {
         updateShared({ isSyncing: true });
+        setSending(true);
         let synced = 0;
         let failed = 0;
+        // The connection went again: stop and try later. Only an answer that says no
+        // counts against an order - five short drops used to park it for a manager.
+        let cut = false;
+        const refused = (error) => { if (isConnectionProblem(error)) { cut = true; return false; } failed++; return true; };
         try {
             // 1. Sync pending orders (only those still within their retry budget)
             const pending = await getRetryablePendingOrders();
@@ -103,6 +170,7 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
                 : pending;
 
             for (const order of forRestaurant) {
+                if (cut) break;
                 try {
                     // NOTE: offline_id MUST be forwarded to the server — it is the
                     // idempotency key that stops a retried sync from creating a
@@ -112,7 +180,7 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
                     const { synced: _s, syncStatus: _ss, syncError: _se, syncAttempts: _sa, ...orderData } = order;
                     const offline_id = order.offline_id;
                     // Route through syncOfflineOrder for re-validation
-                    const syncResult = await base44.functions.invoke('syncOfflineOrder', orderData);
+                    const syncResult = await send('syncOfflineOrder', orderData);
                     
                     // ✨ NEW: Handle explicit sync outcomes
                     if (syncResult.data?.order) {
@@ -129,28 +197,44 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
                         console.warn(`[OFFLINE-SYNC-BANNER] Order ${offline_id} sync rejected: ${rejectReason}`);
                     }
                 } catch (error) {
-                    // Network error or function failure
-                    await markOrderSyncFailed(order.offline_id, error.message);
                     console.error(`[OFFLINE-SYNC-BANNER] Sync error for order ${order.offline_id}:`, error.message);
-                    failed++;
+                    if (refused(error)) await markOrderSyncFailed(order.offline_id, staffErrorMessage(error, 'The sale could not be sent'));
                 }
             }
 
-            // 2. Sync pending status updates
+            // 2. Table orders, before the payments: a bill can only be paid once its
+            // orders are there.
+            const tableOrders = await getRetryableTableOrders();
+            const tableOrdersForRestaurant = restaurantId
+                ? tableOrders.filter(o => o.restaurant_id === restaurantId)
+                : tableOrders;
+            for (const tOrder of tableOrdersForRestaurant) {
+                if (cut) break;
+                try {
+                    await sendTableOrder(tOrder);
+                    await markTableOrderSynced(tOrder.offline_id);
+                    synced++;
+                } catch (error) {
+                    if (refused(error)) await markTableOrderSyncFailed(tOrder.offline_id, staffErrorMessage(error, 'The order could not be sent'));
+                }
+            }
+
+            // 3. Table payments, and status updates
+            const notSent = new Set((await getAllPendingTableOrders()).map(o => o.offline_id));
             const statusUpdates = await getAllPendingStatusUpdates();
             for (const update of statusUpdates) {
+                if (cut) break;
                 // A table bill paid while offline: send the whole payment.
                 if (update.settlement) {
                     if (restaurantId && update.restaurant_id !== restaurantId) continue;
                     if ((update.syncAttempts || 0) >= MAX_SYNC_ATTEMPTS) continue;   // waiting for a manager
+                    if (update.settlement.order_ids?.some(id => notSent.has(id))) continue;   // its order goes first
                     try {
                         await sendSettlement(update.settlement);
                         await markStatusUpdateSynced(update.offline_id);
                         synced++;
                     } catch (error) {
-                        // Only a refusal counts towards review; no connection just waits.
-                        if (!isNetworkError(error)) await markSettlementFailed(update.offline_id, error.message);
-                        failed++;
+                        if (refused(error)) await markSettlementFailed(update.offline_id, error.message);
                     }
                     continue;
                 }
@@ -158,39 +242,21 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
                     await updateRecord('Order', update.order_id, { status: update.status });
                     await markStatusUpdateSynced(update.offline_id);
                     synced++;
-                } catch {
-                    failed++;
+                } catch (error) {
+                    refused(error);
                 }
             }
 
-            // 3. Sync pending table orders via posCreateOrder
-            const tableOrders = await getRetryableTableOrders();
-            const tableOrdersForRestaurant = restaurantId
-                ? tableOrders.filter(o => o.restaurant_id === restaurantId)
-                : tableOrders;
-            for (const tOrder of tableOrdersForRestaurant) {
-                try {
-                    // offline_id is forwarded as the idempotency key (see posCreateOrder)
-                    // so a retry after a mid-flight network drop returns the existing
-                    // order instead of creating a duplicate.
-                    const { synced: _s, syncStatus: _ss, syncError: _se, syncAttempts: _sa, created_at, table_number: _tn, ...orderData } = tOrder;
-                    const { offline_id, table_id } = tOrder;
-                    const result = await base44.functions.invoke('posCreateOrder', { ...orderData, offline_created_at: created_at });
-                    if (result?.data?.order) {
-                        // Link the real order to the table
-                        await updateRecord('RestaurantTable', table_id, {
-                            status: 'occupied',
-                            current_order_id: result.data.order.id,
-                        });
-                        await markTableOrderSynced(offline_id);
-                        synced++;
-                    } else {
-                        await markTableOrderSyncFailed(offline_id, result?.data?.error || 'Unknown error');
-                        failed++;
+            // 4. Tables seated, cleaned or freed while offline
+            if (restaurantId) {
+                for (const [tableId, change] of Object.entries(await getTableChanges(restaurantId))) {
+                    if (cut) break;
+                    try {
+                        await sendTableChange(restaurantId, tableId, change);
+                    } catch (error) {
+                        // Refused (the table was deleted, say): staff can set it again on the floor.
+                        if (refused(error)) await dropTableChange(restaurantId, tableId, change.at);
                     }
-                } catch (error) {
-                    await markTableOrderSyncFailed(tOrder.offline_id, error.message);
-                    failed++;
                 }
             }
 
@@ -203,7 +269,7 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
             }
             // Track consecutive failure rounds for backoff. A round that synced
             // something is treated as progress and resets the delay.
-            if (synced > 0 || failed === 0) {
+            if (synced > 0 || (failed === 0 && !cut)) {
                 consecutiveSyncFailures = 0;
                 nextSyncAllowedAt = 0;
             } else {
@@ -215,26 +281,62 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
             nextSyncAllowedAt = Date.now() + backoffDelayMs(consecutiveSyncFailures);
             toast.error('Sync failed — will retry automatically');
         } finally {
-            const remaining = await getAllPendingUnsynced();
-            const statusRemaining = await getAllPendingStatusUpdates();
-            const tableRemaining = await getAllPendingTableOrders();
-            const orderCount = restaurantId
-                ? remaining.filter(o => o.restaurant_id === restaurantId).length
-                : remaining.length;
-            const tableOrderCount = restaurantId
-                ? tableRemaining.filter(o => o.restaurant_id === restaurantId).length
-                : tableRemaining.length;
-            const stuck = [...(await getStuckOrders(restaurantId)), ...(await getStuckTableOrders(restaurantId)), ...(await getStuckSettlements(restaurantId))];
-            await refreshQueuedTablePayments();
-            updateShared({
-                isSyncing: false,
-                pendingCount: orderCount + statusRemaining.length + tableOrderCount,
-                stuckCount: stuck.length,
-            });
+            setSending(false);
+            await refreshTillTables();
+            await refreshPending(restaurantId).catch(() => {});
+            updateShared({ isSyncing: false });
             syncPromise = null;
         }
     })();
     return syncPromise;
+}
+
+/**
+ * Watch the connection, and send what this till holds as soon as it is back.
+ * Used once, by the POS itself: this lived in the banner, which is only on the
+ * Sales screen, so a till left on Tables stayed "offline" and sent nothing.
+ */
+export function useTillSync(restaurantId) {
+    const { isOnline } = useOfflineSyncState();
+
+    useEffect(() => {
+        if (!restaurantId) return undefined;
+        // Browser events give us an instant signal; the heartbeat catches the
+        // "router up, internet down" case that those events never fire for.
+        const onOffline = () => updateShared({ isOnline: false });
+        const count = () => { refreshPending(restaurantId).catch(() => {}); };
+        window.addEventListener('online', runHeartbeat);
+        window.addEventListener('offline', onOffline);
+        const stopWatching = onTillTables(count);
+        startHeartbeat();
+        return () => {
+            window.removeEventListener('online', runHeartbeat);
+            window.removeEventListener('offline', onOffline);
+            stopWatching();
+            stopHeartbeat();
+        };
+    }, [restaurantId]);
+
+    useEffect(() => {
+        if (!restaurantId) return undefined;
+        // Asked again every few seconds while something is waiting: one try that
+        // failed used to be the last until staff noticed. triggerSync spaces them out.
+        const check = async () => {
+            await refreshPending(restaurantId).catch(() => {});
+            if (sharedState.isOnline && sharedState.pendingCount > sharedState.stuckCount) triggerSync(restaurantId);
+        };
+        let first;
+        if (isOnline) {
+            // Just back: start afresh, a moment later so the network is stable.
+            consecutiveSyncFailures = 0;
+            nextSyncAllowedAt = 0;
+            first = setTimeout(check, 1500);
+        } else {
+            check();
+        }
+        const interval = setInterval(check, 8000);
+        return () => { clearTimeout(first); clearInterval(interval); };
+    }, [restaurantId, isOnline]);
 }
 
 export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
@@ -244,25 +346,9 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
     const [showStuck, setShowStuck] = useState(false);
     const [stuckOrders, setStuckOrders] = useState([]);
     const [pendingDiscard, setPendingDiscard] = useState(null);
-    const autoSyncRef = useRef(false);
     const lastCached = getLastCachedAt(restaurantId, 'menu_items');
 
-    const refreshCount = useCallback(async () => {
-        const pending = await getAllPendingUnsynced();
-        const statusUpdates = await getAllPendingStatusUpdates();
-        const tableOrders = await getAllPendingTableOrders();
-        const orderCount = restaurantId
-            ? pending.filter(o => o.restaurant_id === restaurantId).length
-            : pending.length;
-        const tableOrderCount = restaurantId
-            ? tableOrders.filter(o => o.restaurant_id === restaurantId).length
-            : tableOrders.length;
-        const stuck = [...(await getStuckOrders(restaurantId)), ...(await getStuckTableOrders(restaurantId)), ...(await getStuckSettlements(restaurantId))];
-        updateShared({
-            pendingCount: orderCount + statusUpdates.length + tableOrderCount,
-            stuckCount: stuck.length,
-        });
-    }, [restaurantId]);
+    const refreshCount = useCallback(() => refreshPending(restaurantId), [restaurantId]);
 
     const openStuckReview = useCallback(async () => {
         const orders = await getStuckOrders(restaurantId);
@@ -276,33 +362,7 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
         setShowStuck(true);
     }, [restaurantId]);
 
-    useEffect(() => {
-        // Browser events give us an instant signal; the heartbeat catches the
-        // "router up, internet down" case that those events never fire for.
-        const onOnline = () => { runHeartbeat(); setDismissed(false); };
-        const onOffline = () => updateShared({ isOnline: false });
-        window.addEventListener('online', onOnline);
-        window.addEventListener('offline', onOffline);
-        startHeartbeat();
-        refreshCount();
-        const interval = setInterval(refreshCount, 8000);
-        return () => {
-            window.removeEventListener('online', onOnline);
-            window.removeEventListener('offline', onOffline);
-            clearInterval(interval);
-            stopHeartbeat();
-        };
-    }, [refreshCount]);
-
-    // Auto-sync when back online
-    useEffect(() => {
-        if (isOnline && pendingCount > 0 && !isSyncing && !autoSyncRef.current) {
-            autoSyncRef.current = true;
-            setTimeout(() => {
-                Promise.resolve(triggerSync(restaurantId)).finally(() => { autoSyncRef.current = false; });
-            }, 1500); // slight delay so network is stable
-        }
-    }, [isOnline, pendingCount, isSyncing, restaurantId]);
+    useEffect(() => { if (!isOnline) setDismissed(false); }, [isOnline]);
 
     // Format last cached time
     const formatCachedAt = (iso) => {
@@ -411,9 +471,10 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
             onConfirm={async () => {
                 const o = pendingDiscard;
                 setPendingDiscard(null);
-                if (o._kind === 'payment') { await discardPendingSettlement(o.offline_id); await refreshQueuedTablePayments(); }
+                if (o._kind === 'payment') { await discardPendingSettlement(o.offline_id); }
                 else if (o._kind === 'table') await discardPendingTableOrder(o.offline_id);
                 else await discardPendingOrder(o.offline_id);
+                await refreshTillTables();
                 await refreshCount();
                 await openStuckReview();
                 toast.success(o._kind === 'payment' ? 'Payment discarded' : 'Order discarded');

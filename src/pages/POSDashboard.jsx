@@ -5,7 +5,7 @@ import { LogOut, ShoppingCart, UtensilsCrossed, DollarSign, Monitor, Users, BarC
 import { publishCustomerDisplay } from '@/components/pos/CustomerDisplay';
 import { createPageUrl } from '@/utils';
 import POSOrderEntry from '@/components/pos/POSOrderEntry.jsx';
-import { useOfflineSyncState, formatCachedAt } from '@/components/pos/POSOfflineSyncBanner';
+import { useOfflineSyncState, useTillSync, formatCachedAt } from '@/components/pos/POSOfflineSyncBanner';
 import { getLastCachedAt } from '@/components/pos/POSOfflineDB';
 import { paletteStyle, DEFAULT_PALETTE, readCachedPalette, writeCachedPalette, applyPaletteToDocument } from '@/lib/posThemes';
 import { POS_RADIUS, POS_TEXT, POS_FOCUS, POS_TRANSITION } from '@/lib/posDesign';
@@ -52,6 +52,7 @@ import { PosStaffProvider } from '@/lib/PosStaffContext';
 import { allowedTabs, landingTab, canUse } from '@/lib/pos-tab-access';
 import { PERMISSIONS } from '@/lib/posPermissions';
 import { clearStaffSession } from '@/lib/posStaffSession';
+import useRecheckPin from '@/lib/useRecheckPin';
 import useStaffClock from '@/lib/useStaffClock';
 import { clockLabel } from '@/lib/staffClock';
 import POSStaffSheet from '@/components/pos/POSStaffSheet';
@@ -119,6 +120,7 @@ export default function POSDashboard() {
     const [openedOffline, setOpenedOffline] = useState(false);
     const [cannotStart, setCannotStart] = useState(false);
     const { isOnline, pendingCount, isSyncing } = useOfflineSyncState();
+    useTillSync(restaurant?.id);
     const [posTheme, setPosTheme] = useState(() => localStorage.getItem('pos_theme') || 'dark');
     // New POS design, per till (src/lib/posDesignV2.js). Off = the classic POS, untouched.
     const [newDesign, setNewDesign] = useState(() => readNewDesign());
@@ -432,11 +434,17 @@ export default function POSDashboard() {
     const goToTab = (tab) => { if (tabAccess.has(tab)) setActiveTab(tab); };
     const clock = useStaffClock(restaurant?.id, activeStaffMember);
     const switchStaff = () => setAsking('staff');
+    // Someone who signed in with no connection: checked with the server once it is back.
+    const recheckPin = useRecheckPin({
+        restaurantId: restaurant?.id, staff: activeStaffMember, isOnline,
+        onChecked: (member) => { if (restaurant?.pos_auto_clock_in !== false) clock.signIn(member, { hasPin: true }); },
+    });
     // Hand the till over: the previous person's signed session goes with them,
     // so nothing the next person does (even signing in offline, which issues
     // no new session) is recorded under their name.
     const handOver = () => {
         setAsking(null);
+        recheckPin.forget();
         if (restaurant?.id) clearStaffSession(restaurant.id);
         setActiveStaffMember(null);
         setShowStaffLogin(true);
@@ -535,10 +543,13 @@ export default function POSDashboard() {
                 staffList={staffList}
                 restaurant={restaurant}
                 isDark={isDark}
-                onLogin={(staffMember) => {
+                onLogin={(staffMember, { offlinePin } = {}) => {
                     setActiveStaffMember(staffMember);
                     setShowStaffLogin(false);
-                    if (restaurant.pos_auto_clock_in !== false) {
+                    if (offlinePin) {
+                        recheckPin.remember(staffMember, offlinePin);
+                        if (restaurant.pos_auto_clock_in !== false) toast.info(`${staffMember.full_name.split(' ')[0]} will be clocked in when the internet is back.`, { duration: 6000 });
+                    } else if (restaurant.pos_auto_clock_in !== false) {
                         clock.signIn(staffMember, { hasPin: staffList.find(s => s.id === staffMember.id)?.has_pin !== false });
                     }
                 }}
@@ -834,7 +845,8 @@ export default function POSDashboard() {
                 {activeTab === 'payment' && (
                     <POSPayment cart={cart} cartTotal={cartTotal} onPaymentComplete={clearCart}
                         restaurantId={restaurant.id} restaurantName={restaurant.name} orderType={orderType} posTheme={posTheme}
-                        discount={discount} restaurant={restaurant} terminal={posNumber} />
+                        discount={discount} restaurant={restaurant} terminal={posNumber}
+                        onOpenTables={orderType === 'dine_in' ? () => setActiveTab('tables') : null} />
                 )}
                 {activeTab === 'kitchen' && <KitchenDisplaySystem restaurant={restaurant} />}
                 {activeTab === 'history' && <POSOrderHistory restaurantId={restaurant.id} posTheme={posTheme} restaurant={restaurant} />}

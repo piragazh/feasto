@@ -10,16 +10,16 @@
  * NO CONNECTION: the payment is kept on this till and sent when the connection
  * returns (POSOfflineSyncBanner). It carries the same settlement_id every time,
  * so a payment that did reach the server is recognised, never recorded twice.
- * Until it has synced, its orders are hidden from the till's tables, so nobody
- * charges the guests a second time.
+ * Until it has synced, its orders are hidden from the till's tables (tillTables.js),
+ * so nobody charges the guests a second time.
  */
-import { useEffect, useMemo, useState } from 'react';
 import { base44 } from '@/api/base44Client';
 import { isNetworkError } from '@/lib/networkStatus';
 import { SAVE_TIMEOUT_MS, withTimeout } from '@/lib/tillOffline';
 import { staffErrorMessage } from '@/lib/function-errors';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
-import { savePendingSettlement, getPendingSettlements } from '@/components/pos/POSOfflineDB';
+import { refreshTillTables } from '@/lib/tillTables';
+import { savePendingSettlement, getAllPendingTableOrders } from '@/components/pos/POSOfflineDB';
 
 const codeOf = (e) => e?.data?.code || e?.originalError?.response?.data?.code || e?.response?.data?.code || null;
 
@@ -59,9 +59,12 @@ export async function settleTableBill({ restaurantId, table, terminal, payment, 
         // When it was paid, and who by, are fixed now: it may sync tomorrow, after
         // the staff session has run out.
         await savePendingSettlement({ ...payload, paid_at: new Date().toISOString(), offline_staff_id: staffId || undefined }, { total, tableNumber: table?.table_number });
-        await refreshQueuedTablePayments();
+        await refreshTillTables();
     };
-    if (!navigator.onLine) {
+    // An order on this bill that has not been sent yet has to get there first, even
+    // if the internet is already back: the sync sends orders, then payments.
+    const waiting = (await getAllPendingTableOrders().catch(() => [])).some((o) => payload.order_ids?.includes(o.offline_id));
+    if (!navigator.onLine || waiting) {
         await keep();
         return { offline: true };
     }
@@ -74,27 +77,4 @@ export async function settleTableBill({ restaurantId, table, terminal, payment, 
         await keep();
         return { offline: true, degraded: true };
     }
-}
-
-// ── Orders whose payment is waiting on this till ─────────────────────────────
-let queuedIds = new Set();
-const watchers = new Set();
-
-export async function refreshQueuedTablePayments() {
-    try {
-        const rows = await getPendingSettlements();
-        queuedIds = new Set(rows.flatMap((r) => r.settlement?.order_ids || []));
-    } catch { /* no local storage on this device: nothing can be queued either */ }
-    watchers.forEach((fn) => fn(queuedIds));
-}
-
-/** Table orders with any already paid on this till (waiting to sync) left out. */
-export function useWithoutQueuedPayments(orders) {
-    const [ids, setIds] = useState(queuedIds);
-    useEffect(() => {
-        watchers.add(setIds);
-        refreshQueuedTablePayments();
-        return () => { watchers.delete(setIds); };
-    }, []);
-    return useMemo(() => (ids.size ? orders.filter((o) => !ids.has(o.id)) : orders), [orders, ids]);
 }

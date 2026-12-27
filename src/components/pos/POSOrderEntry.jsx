@@ -32,7 +32,7 @@ import POSTablesGrid from './POSTablesGrid';
 import HeldOrdersDrawer from './HeldOrdersDrawer';
 import PhoneOrderDialog from './PhoneOrderDialog';
 import QuickItemLookupDialog from './QuickItemLookupDialog';
-import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestaurant, cacheTables, getCachedTables, setCacheMeta, savePendingTableOrder, newOfflineId, cacheOpenTableOrders, getCachedOpenTableOrders } from './POSOfflineDB';
+import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestaurant, keepTableChange, setCacheMeta, savePendingTableOrder, newOfflineId, cacheOpenTableOrders, getCachedOpenTableOrders } from './POSOfflineDB';
 import { printKitchenTicket } from '@/lib/printUtils';
 import { isConnectionProblem } from '@/lib/tillOffline';
 import { isNetworkError } from '@/lib/networkStatus';
@@ -46,7 +46,8 @@ import { getRestaurantTimeZone } from '@/lib/region';
 import { useMoney } from '@/lib/MoneyContext';
 import { menuThumb, precacheMenuImages } from '@/lib/menuImages';
 import { updateRecord } from '@/lib/restaurantData';
-import { settleTableBill, useWithoutQueuedPayments } from '@/lib/settleTable';
+import { settleTableBill } from '@/lib/settleTable';
+import { loadTables, refreshTillTables, releasePaidTable, useTableBills } from '@/lib/tillTables';
 import { itemColor } from '@/lib/posTileColors';
 import { useTillOption } from '@/lib/tillOptions';
 
@@ -292,10 +293,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     const { data: tables = [], refetch: refetchTables } = useQuery({
         queryKey: ['pos-tables', restaurantId],
         networkMode: 'always',
-        queryFn: async () => {
-            try { const result = await base44.entities.RestaurantTable.filter({ restaurant_id: restaurantId, is_active: true }); if (result?.length) cacheTables(restaurantId, result); return result; }
-            catch { return getCachedTables(restaurantId); }
-        },
+        queryFn: () => loadTables(restaurantId),
         enabled: !!restaurantId,
     });
 
@@ -333,7 +331,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         gcTime: 30000,
     });
     // A bill paid here while offline is not owed again before it syncs.
-    const tableOrders = useWithoutQueuedPayments(openOrders);
+    const tableOrders = useTableBills(restaurantId, openOrders, () => Promise.all([refetchTableOrders(), refetchTables()]));
 
     // ── Menu helpers ───────────────────────────────────────────────────────────
     const getOrderedCategories = () => {
@@ -567,21 +565,19 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                     toast.error(`The kitchen ticket for ${table.table_number} did not print${printed.length ? ' on every printer' : ''}: ${failed[0].error}. Tell the kitchen.`, { duration: 10000 });
                 }
             };
-            const keepOnTill = () => savePendingTableOrder({
-                ...orderData, staff_session: getStaffSessionToken(restaurantId), offline_staff_id: activeStaffMember?.id,
-            }, table.id, table.table_number);
+            const keepOnTill = async () => {
+                await savePendingTableOrder({
+                    ...orderData, staff_session: getStaffSessionToken(restaurantId), offline_staff_id: activeStaffMember?.id,
+                }, table.id, table.table_number);
+                // On the table straight away, where its bill can be opened and paid.
+                await keepTableChange(restaurantId, table.id, { status: 'occupied', current_order_id: orderData.offline_id });
+                await refreshTillTables();
+            };
 
             if (!navigator.onLine) {
-                // Offline: queue table order for sync, update local table cache optimistically
+                // Offline: kept on this till for the sync
                 await keepOnTill();
                 sendToKitchenPrinter();
-                const cachedTables = await getCachedTables(restaurantId);
-                if (cachedTables) {
-                    const updated = cachedTables.map(t =>
-                        t.id === table.id ? { ...t, status: 'occupied', current_order_id: 'offline_pending' } : t
-                    );
-                    await cacheTables(restaurantId, updated);
-                }
                 toast.success(`Order saved offline for ${table.table_number} — will sync when connected`);
                 onClearCart();
                 setSelectedTable(null);
@@ -608,13 +604,6 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                     console.warn('[POS-TABLE] Backend unreachable — queueing table order offline:', err?.message || err);
                     await keepOnTill();
                     sendToKitchenPrinter();
-                    const cachedTables = await getCachedTables(restaurantId);
-                    if (cachedTables) {
-                        const updated = cachedTables.map(t =>
-                            t.id === table.id ? { ...t, status: 'occupied', current_order_id: 'offline_pending' } : t
-                        );
-                        await cacheTables(restaurantId, updated);
-                    }
                     toast.success(`Connection lost — order saved offline for ${table.table_number}, will sync automatically`);
                     onClearCart();
                     setSelectedTable(null);
@@ -640,10 +629,15 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     // A table's bill. The payment screen saves it, with how it was paid, through
     // settleTableBill (kept on this till if the connection is down).
     const settleBill = (payment) => settleTableBill({ restaurantId, table: viewingTable, terminal, payment, staffId: activeStaffMember?.id });
-    const handlePaymentComplete = () => {
+    const handlePaymentComplete = async () => {
+        const tableId = viewingTable?.id;
         toast.success('Payment completed!');
         setShowPayment(false); setViewingTable(null); setViewMode('tables');
+        // Only the Tables screen used to free the table: one paid from here stayed
+        // "occupied" with nothing on it.
+        if (tableId) { try { await releasePaidTable(restaurantId, tableId); } catch { /* can be freed from the floor plan */ } }
         refetchTableOrders();
+        refetchTables();
     };
 
     // ── Hold / Recall ──────────────────────────────────────────────────────────

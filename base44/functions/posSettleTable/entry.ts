@@ -216,10 +216,17 @@ Deno.serve(async (req) => {
 
         const db = base44.asServiceRole.entities;
         const isAdmin = user.role === 'admin';
+        // A bill paid with no connection names orders taken in the same outage by the
+        // id the till gave them; they were sent just before this (src/lib/tillTables.js).
+        const offlineIds = orderIds.filter((id) => id.startsWith('offline_'));
+        const knownIds = orderIds.filter((id) => !id.startsWith('offline_'));
         const [managers, restaurant, found] = await Promise.all([
             isAdmin ? Promise.resolve([]) : db.RestaurantManager.filter({ user_email: user.email, is_active: true }),
             restaurantForRegion(base44, restaurant_id),
-            db.Order.filter({ restaurant_id, id: { $in: orderIds } }),
+            Promise.all([
+                knownIds.length ? db.Order.filter({ restaurant_id, id: { $in: knownIds } }) : [],
+                offlineIds.length ? db.Order.filter({ restaurant_id, offline_id: { $in: offlineIds } }) : [],
+            ]).then((rows) => rows.flat()),
         ]);
 
         // ── Tenant check ─────────────────────────────────────────────────────
@@ -232,9 +239,11 @@ Deno.serve(async (req) => {
         const text = (p) => `${lim.prefix}${fromPence(p).toFixed(2)}`;
 
         // ── The bill, in the order the till sent it ──────────────────────────
-        const byId = new Map((found || []).map((o) => [o.id, o]));
-        const orders = orderIds.map((id) => byId.get(id)).filter(Boolean);
-        if (orders.length !== orderIds.length) {
+        const byId = new Map((found || []).flatMap((o) => [[o.id, o], ...(o.offline_id ? [[o.offline_id, o]] : [])]));
+        const named = orderIds.map((id) => byId.get(id));
+        // By id, not by object: an order named both ways is read twice.
+        const orders = named.filter((o, i) => o && named.findIndex((x) => x?.id === o.id) === i);
+        if (named.some((o) => !o)) {
             return refuse(409, "This table's bill has changed. Go back to the table and take payment again.", 'BILL_CHANGED');
         }
         const lines = orders.map((order) => ({ order, done: settledEntry(order, settlement_id) }));

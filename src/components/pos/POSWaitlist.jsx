@@ -7,6 +7,7 @@ import { usePosV2 } from '@/lib/PosDesignContext';
 import { PosScreenHeader, PosCard, PosButton, PosBadge, PosEmpty, PosSectionLabel } from './POSUIKit';
 import { tablesForParty, seatPatch, SEATING_RESET, OPEN_TABLE_STATUSES, isOpenTableOrder } from '@/lib/pos-table-logic';
 import { updateRecord } from '@/lib/restaurantData';
+import { loadTables } from '@/lib/tillTables';
 
 const QUOTES = [5, 10, 15, 20, 30, 45];
 const waitedMinutes = (iso, now) => Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000) || 0);
@@ -52,7 +53,8 @@ export default function POSWaitlist({ posTheme = 'dark', restaurantId = null, re
     });
     const { data: tables = [], refetch: refetchTables } = useQuery({
         queryKey: ['pos-tables', restaurantId],
-        queryFn: () => base44.entities.RestaurantTable.filter({ restaurant_id: restaurantId, is_active: true }),
+        networkMode: 'always',
+        queryFn: () => loadTables(restaurantId),
         enabled: !!restaurantId,
         refetchInterval: 10000,
     });

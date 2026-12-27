@@ -17,6 +17,11 @@ import {
     Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { useMoney } from '@/lib/MoneyContext';
+import { staffErrorMessage } from '@/lib/function-errors';
+import { withUsableOptions } from '@/lib/option-groups';
+import { changePendingTableOrder, getCachedMenuItems } from './POSOfflineDB';
+import POSItemCustomization from './POSItemCustomization';
+import POSItemOptionsPanel from './POSItemOptionsPanel';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { PosButton, PosSectionLabel } from './POSUIKit';
 import { Search } from 'lucide-react';
@@ -31,6 +36,8 @@ const DISCOUNT_REASON_CODES = [
     { value: 'other', label: 'Other' },
 ];
 
+const withOptions = (items) => (items || []).map(withUsableOptions);
+
 export default function OrderEditDialog({ order, open, onClose, onUpdate, restaurantId }) {
     const { money, symbol } = useMoney();
     const [items, setItems] = useState(order?.items || []);
@@ -41,6 +48,9 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
     const [saving, setSaving] = useState(false);
     const v2 = usePosV2();
     const [addSearch, setAddSearch] = useState('');
+    const [choosing, setChoosing] = useState(null);   // an item whose size or options are being picked
+    // Taken with no connection and not sent yet: it is changed here, on the till.
+    const kept = !!order?.kept_on_till;
 
     // Reset state when a different order is opened
     useEffect(() => {
@@ -51,12 +61,18 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
             setConfirmSave(false);
             setPendingRemoveIdx(null);
             setSaving(false);
+            setChoosing(null);
         }
     }, [open, order?.id]);
 
     const { data: menuItems = [] } = useQuery({
         queryKey: ['menu-items', restaurantId],
-        queryFn: () => base44.entities.MenuItem.filter({ restaurant_id: restaurantId, is_available: true }),
+        networkMode: 'always',   // offline: the menu kept on this till
+        queryFn: async () => {
+            try { return await base44.entities.MenuItem.filter({ restaurant_id: restaurantId, is_available: true }); }
+            catch { return getCachedMenuItems(restaurantId); }
+        },
+        select: withOptions,
         enabled: !!restaurantId,
     });
 
@@ -80,7 +96,13 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
     };
 
     const addItem = (menuItem) => {
-        const existing = items.find(i => i.menu_item_id === menuItem.id);
+        // A size or a choice of drink: ask, like the sales screen. It used to go on
+        // at the lowest price with nothing to say which one.
+        if (menuItem.customization_options?.length > 0) {
+            setChoosing(menuItem.pos_price != null ? { ...menuItem, price: menuItem.pos_price } : menuItem);
+            return;
+        }
+        const existing = items.find(i => i.menu_item_id === menuItem.id && !Object.keys(i.customizations || {}).length && !i.specialInstructions);
         if (existing) {
             updateQuantity(items.indexOf(existing), existing.quantity + 1);
         } else {
@@ -94,22 +116,38 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
         toast.success(`${menuItem.name} added`);
     };
 
+    const addChosen = (item) => {
+        setItems([...items, {
+            menu_item_id: item.menu_item_id || item.id, name: item.name, price: item.price, quantity: 1,
+            customizations: item.customizations || {}, ...(item.specialInstructions ? { specialInstructions: item.specialInstructions } : {}),
+        }]);
+        setChoosing(null);
+        toast.success(`${item.name} added`);
+    };
+
     const subtotal = items.reduce((sum, item) => sum + (item.price * item.quantity), 0);
     const total = Math.max(0, subtotal - discount);
 
     // Discount changed from the original value → reason code required
     const discountChanged = Math.abs((discount || 0) - (order?.discount || 0)) > 0.001;
-    const canSave = !saving && (!discountChanged || !!discountReasonCode);
+    const canSave = !saving && (!discountChanged || !!discountReasonCode) && (!kept || items.length > 0);
 
     const handleSaveConfirmed = async () => {
         setConfirmSave(false);
         setSaving(true);
         try {
-            const updates = {
-                items,
-                discount: parseFloat(discount) || 0,
-            };
+            if (kept) {
+                await changePendingTableOrder(order.offline_id, { items });
+                toast.success('Order changed. It will sync when the connection returns.');
+                onUpdate();
+                onClose();
+                return;
+            }
+            // The discount only when it was changed: any discount sent needs a reason,
+            // so sending the old one made the server refuse every edit (error 400).
+            const updates = { items };
             if (discountChanged) {
+                updates.discount = parseFloat(discount) || 0;
                 updates.discount_reason_code = discountReasonCode;
             }
 
@@ -129,13 +167,13 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
             onUpdate();
             onClose();
         } catch (error) {
-            toast.error(error?.message || 'Failed to update order');
+            toast.error(staffErrorMessage(error, 'The order could not be changed. Check the connection and try again.'));
         } finally {
             setSaving(false);
         }
     };
 
-    const orderLabel = order?.order_number || order?.id?.slice(0, 8);
+    const orderLabel = order?.order_number || (kept ? 'new order' : order?.id?.slice(0, 8));
     const q = addSearch.trim().toLowerCase();
     const addable = q ? menuItems.filter(m => String(m.name || '').toLowerCase().includes(q)) : menuItems;
 
@@ -145,9 +183,14 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                 {v2 ? (
                 <DialogContent className="pos-sheet bg-pos-surface border-pos-line text-pos-text max-w-3xl p-0 gap-0 max-h-[92dvh] flex flex-col overflow-hidden">
                     <DialogHeader className="px-6 pt-6 pb-4 border-b border-pos-line">
-                        <DialogTitle className="text-2xl font-extrabold">Edit order #{orderLabel}</DialogTitle>
-                        <p className="text-sm font-semibold text-pos-muted">Changes update the live order and the kitchen copy.</p>
+                        <DialogTitle className="text-2xl font-extrabold">Edit {kept ? '' : 'order #'}{orderLabel}</DialogTitle>
+                        <p className="text-sm font-semibold text-pos-muted">{kept ? 'Not sent yet: this changes the order on this till.' : 'Changes update the live order and the kitchen copy.'}</p>
                     </DialogHeader>
+                    {choosing ? (
+                        <div className="flex-1 min-h-0 h-[60dvh] p-4">
+                            <POSItemOptionsPanel key={choosing.id} item={choosing} color="green" onClose={() => setChoosing(null)} onConfirm={addChosen} />
+                        </div>
+                    ) : (<>
                     <div className="flex-1 min-h-0 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                         <section className="min-h-0 flex flex-col border-r border-pos-line">
                             <div className="px-6 pt-4"><PosSectionLabel>On the ticket</PosSectionLabel></div>
@@ -174,10 +217,12 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                             <div className="px-6 py-4 border-t border-pos-line space-y-3">
                                 <div className="flex items-end gap-3">
                                     <div className="flex-1">
+                                        {kept ? <p className="text-sm font-semibold text-pos-muted">Discounts need the internet.</p> : (<>
                                         <Label className="text-sm font-bold text-pos-muted">Discount ({symbol})</Label>
                                         <Input type="number" inputMode="decimal" value={discount} min="0" step="0.01"
                                             onChange={(e) => setDiscount(parseFloat(e.target.value) || 0)}
                                             className="mt-1 bg-pos-ground border-pos-line text-pos-text tabular-nums" />
+                                        </>)}
                                     </div>
                                     <div className="text-right">
                                         <p className="text-sm font-semibold text-pos-muted tabular-nums">Subtotal {money(subtotal)}</p>
@@ -223,11 +268,12 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                             {saving ? <Loader2 className="h-5 w-5 animate-spin" /> : 'Save changes'}
                         </PosButton>
                     </div>
+                    </>)}
                 </DialogContent>
                 ) : (
                 <DialogContent className="bg-gray-800 border-gray-700 max-w-2xl max-h-screen overflow-y-auto">
                     <DialogHeader>
-                        <DialogTitle className="text-white text-lg">Edit Order #{order?.id.slice(0, 8)}</DialogTitle>
+                        <DialogTitle className="text-white text-lg">Edit {kept ? '' : 'Order #'}{orderLabel}</DialogTitle>
                     </DialogHeader>
 
                     <div className="grid grid-cols-2 gap-4">
@@ -290,8 +336,8 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                             </div>
                         </div>
 
-                        {/* Discount */}
-                        <div>
+                        {/* Discount: on a bill not sent yet, given at payment instead */}
+                        {kept ? <p className="text-gray-400 text-xs self-end">Discounts need the internet.</p> : <div>
                             <Label className="text-white text-sm">Discount ({symbol})</Label>
                             <Input
                                 type="number"
@@ -316,7 +362,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                                     </Select>
                                 </div>
                             )}
-                        </div>
+                        </div>}
 
                         {/* Totals */}
                         <div className="space-y-2">
@@ -341,6 +387,10 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                 )}
             </Dialog>
 
+            {choosing && !v2 && (
+                <POSItemCustomization item={choosing} open onClose={() => setChoosing(null)} onConfirm={addChosen} />
+            )}
+
             {/* Confirm save changes */}
             <AlertDialog open={confirmSave} onOpenChange={setConfirmSave}>
                 <AlertDialogContent>
@@ -349,7 +399,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                             <AlertTriangle className="h-5 w-5 text-accent-400" /> Save Order Changes?
                         </AlertDialogTitle>
                         <AlertDialogDescription>
-                            This will update the live order. New total: {money(total)}. Are you sure?
+                            {kept ? 'This changes the order on this till.' : 'This will update the live order.'} New total: {money(total)}. Are you sure?
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>

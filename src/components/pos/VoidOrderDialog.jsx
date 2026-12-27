@@ -12,6 +12,9 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { usePosStaff } from '@/lib/PosStaffContext';
+import { staffErrorMessage } from '@/lib/function-errors';
+import { changePendingTableOrder } from './POSOfflineDB';
 
 const REASON_CODES = [
     { value: 'customer_changed_mind', label: 'Customer changed mind' },
@@ -27,6 +30,7 @@ const REASON_CODES = [
 export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark = true, overrideToken }) {
     const { money } = useMoney();
     const v2 = usePosV2();
+    const { activeStaffMember } = usePosStaff();
     const [reasonCode, setReasonCode] = useState('');
     const [reasonNote, setReasonNote] = useState('');
     const [isVoiding, setIsVoiding] = useState(false);
@@ -38,6 +42,16 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
         }
         setIsVoiding(true);
         try {
+            if (order.kept_on_till) {
+                // Not sent yet. The void goes with it, so the reports still show it and who did it.
+                await changePendingTableOrder(order.offline_id, { void: { reason_code: reasonCode, reason_note: reasonNote || undefined, at: new Date().toISOString(), staff_id: activeStaffMember?.id, staff_session: getStaffSessionToken(order.restaurant_id) } });
+                toast.success('Order voided. It will show in the reports once the till has synced.');
+                setReasonCode('');
+                setReasonNote('');
+                onUpdate?.();
+                onClose();
+                return;
+            }
             // Send the staff session so the server can establish who is voiding,
             // and the override token if a manager authorised it. The server makes
             // the decision - the UI gate is only a convenience.
@@ -62,7 +76,7 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
                 toast.error(result?.data?.error || 'Failed to void order');
             }
         } catch (e) {
-            toast.error('Failed to void order: ' + (e?.message || 'Unknown error'));
+            toast.error(staffErrorMessage(e, 'The order could not be voided. Check the connection and try again.'));
         } finally {
             setIsVoiding(false);
         }
@@ -82,7 +96,7 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
                         Void Order
                     </AlertDialogTitle>
                     <AlertDialogDescription>
-                        Voiding order <strong>#{order?.order_number || order?.id?.slice(0, 8)}</strong> ({money((order?.total || 0))}).
+                        Voiding {order?.kept_on_till ? <strong>an order not sent yet</strong> : <>order <strong>#{order?.order_number || order?.id?.slice(0, 8)}</strong></>} ({money((order?.total || 0))}).
                         {order?.payment_method === 'card' && (
                             <span className="block mt-2 text-accent-400 font-medium">
                                 Card payment detected — refund will be flagged for admin review.

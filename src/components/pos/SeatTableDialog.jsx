@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { PosButton, PosSectionLabel } from './POSUIKit';
 import { seatPatch, SEATING_RESET, minutesSeated, formatSeated } from '@/lib/pos-table-logic';
-import { updateRecord } from '@/lib/restaurantData';
+import { saveTable } from '@/lib/tillTables';
 
 /**
  * Tap an empty table: seat a party on it, and optionally start their order.
@@ -27,7 +27,7 @@ export default function SeatTableDialog({ open, onClose, table, onSeated, onStar
         setBusy(true);
         try {
             const patch = seatPatch({ partySize: size, guestName: name });
-            await updateRecord('RestaurantTable', table.id, patch);
+            await saveTable(table.restaurant_id, table.id, patch);
             toast.success(`${size} seated at ${table.table_number}`);
             onSeated?.();
             onClose();
@@ -42,7 +42,7 @@ export default function SeatTableDialog({ open, onClose, table, onSeated, onStar
     const unseat = async () => {
         setBusy(true);
         try {
-            await updateRecord('RestaurantTable', table.id, { status: 'available', current_order_id: null, ...SEATING_RESET });
+            await saveTable(table.restaurant_id, table.id, { status: 'available', current_order_id: null, ...SEATING_RESET });
             toast.success(`${table.table_number} is free`);
             onSeated?.();
             onClose();

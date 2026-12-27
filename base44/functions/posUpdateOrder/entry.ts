@@ -208,6 +208,12 @@ Deno.serve(async (req) => {
         }
 
         const hasItemsUpdate = Array.isArray(safeUpdates.items);
+        // The Edit window sent the discount with every change, 0 included, and any
+        // discount needs a reason: adding an item was refused with a 400. One that
+        // has not changed is not an update.
+        const sameDiscount = 'discount' in safeUpdates
+            && Math.abs((Number(safeUpdates.discount) || 0) - (Number(existingOrder.discount) || 0)) < 0.005;
+        if (sameDiscount) { delete safeUpdates.discount; delete safeUpdates.discount_reason_code; }
         const hasDiscountUpdate = 'discount' in safeUpdates;
 
         if (hasDiscountUpdate) {

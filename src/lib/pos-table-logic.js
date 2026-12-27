@@ -37,6 +37,24 @@ export function isOpenTableOrder(order) {
     return isUnpaid(order) && !CLOSED_STATUSES.includes(order.status);
 }
 
+/** An order taken with no connection, as the tables and the payment screen read an order. */
+export function keptTableOrder(record) {
+    const total = Math.round((record.items || []).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.quantity) || 1), 0) * 100) / 100;
+    return { ...record, id: record.offline_id, kept_on_till: true, payment_status: 'pending_payment', subtotal: total, total, created_date: record.created_at };
+}
+
+/**
+ * Everything on the tables: the orders the server knows, plus those kept on
+ * this till until they sync, less any bill already paid here. An order has two
+ * names while it syncs - its id and the offline_id it was taken under.
+ */
+export function tableBills(openOrders, keptRecords, paidIds) {
+    if (!keptRecords.length && !paidIds.size) return openOrders;
+    const known = new Set(openOrders.map(o => o.offline_id).filter(Boolean));
+    return [...openOrders, ...keptRecords.filter(r => !r.void && !known.has(r.offline_id)).map(keptTableOrder)]
+        .filter(o => !paidIds.has(o.id) && !paidIds.has(o.offline_id));
+}
+
 /** The amount still owed on a table (paid orders on it are not charged again). */
 export function tableAmountDue(orders) {
     const due = (orders || []).filter(isUnpaid).reduce((s, o) => s + (Number(o.total) || 0), 0);

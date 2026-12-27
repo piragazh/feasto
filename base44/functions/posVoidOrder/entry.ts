@@ -149,7 +149,7 @@ Deno.serve(async (req) => {
             return Response.json({ error: 'Unauthorized' }, { status: 401 });
         }
 
-        const { order_id, reason_code, reason_note, staff_session, override } = await req.json();
+        const { order_id, reason_code, reason_note, staff_session, override, offline_staff_id, voided_at } = await req.json();
 
         if (!order_id) {
             return Response.json({ error: 'order_id required' }, { status: 400 });
@@ -265,6 +265,20 @@ Deno.serve(async (req) => {
             }
         }
 
+        // ── Voided on a till with no internet ────────────────────────────────────
+        // The order was taken and voided before it was ever sent; the till sends both
+        // when it is back (POSOfflineSyncBanner). A PIN checked on the till has no
+        // signed session, so the staff member is looked up by id - at this restaurant,
+        // and for an offline order only. It names them; it grants nothing.
+        const said = new Date(voided_at).getTime();
+        const offlineVoid = order.offline_created === true && Number.isFinite(said)
+            ? new Date(Math.min(Date.now(), Math.max(said, new Date(order.offline_created_at || 0).getTime()))) : null;
+        let actor = session;
+        if (!actor && offlineVoid && typeof offline_staff_id === 'string' && offline_staff_id) {
+            const m = (await base44.asServiceRole.entities.StaffMember.filter({ id: offline_staff_id, restaurant_id: order.restaurant_id }).catch(() => []))?.[0];
+            if (m) actor = { staff_id: m.id, staff_name: m.full_name, role: m.role };
+        }
+
         // ── Status guard ──────────────────────────────────────────────────────────
         if (!VOIDABLE_STATUSES.includes(order.status)) {
             return Response.json({
@@ -282,7 +296,7 @@ Deno.serve(async (req) => {
                 ...(order.status_history || []),
                 {
                     status: 'cancelled',
-                    timestamp: new Date().toISOString(),
+                    timestamp: (offlineVoid || new Date()).toISOString(),
                     note: `Voided by ${user.email} — reason: ${reason_code}${reason_note ? ` (${reason_note})` : ''}`,
                 },
             ],
@@ -354,9 +368,9 @@ Deno.serve(async (req) => {
                 restaurant_id: order.restaurant_id,
                 action: 'order.void',
                 outcome: ovrPayload ? 'overridden' : 'allowed',
-                staff_id: session?.staff_id,
-                staff_name: session?.staff_name,
-                staff_role: session?.role,
+                staff_id: actor?.staff_id,
+                staff_name: actor?.staff_name,
+                staff_role: actor?.role,
                 authorised_by_staff_id: ovrPayload?.approver_id,
                 authorised_by_name: ovrPayload?.approver_name,
                 order_id,
@@ -366,7 +380,8 @@ Deno.serve(async (req) => {
                     reason_note ? `Note: ${reason_note}` : null,
                     `Previous status: ${previousStatus}`,
                     cardPaid ? 'Card-paid - flagged for refund review' : null,
-                    !session ? 'No staff session - unattributed' : null,
+                    offlineVoid ? `Voided on the till with no internet, before the order was sent (${offlineVoid.toISOString()})` : null,
+                    !actor ? 'No staff session - unattributed' : null,
                 ].filter(Boolean).join(' · '),
             });
         } catch (auditErr) {

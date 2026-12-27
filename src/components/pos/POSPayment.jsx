@@ -89,7 +89,7 @@ const ORDER_TYPE_LABEL = {
     phone_collection: 'Phone · collection', phone_delivery: 'Phone · delivery',
 };
 
-export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, onPaymentComplete, onBackToCart, restaurantId, restaurantName, orderType, posTheme = 'dark', discount: initialDiscount, onApplyDiscount, onRemoveDiscount, restaurant, skipOrderCreation = false, existingOrderIds: existingOrderIdsProp = null, onSettleBill = null, phoneDetails = {}, quickSale = false, terminal = null, ticketTitle = null, ticketActions = null }) {
+export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, onPaymentComplete, onBackToCart, restaurantId, restaurantName, orderType, posTheme = 'dark', discount: initialDiscount, onApplyDiscount, onRemoveDiscount, restaurant, skipOrderCreation = false, existingOrderIds: existingOrderIdsProp = null, onSettleBill = null, phoneDetails = {}, quickSale = false, terminal = null, ticketTitle = null, ticketActions = null, onOpenTables = null }) {
     const { money, prefix, country } = useMoney();
     const { wholeMoney, quickCashSteps } = getRegion(country);
     const toRaw = (amount) => keypadRaw(amount, wholeMoney);
@@ -808,6 +808,10 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             <div className={`flex flex-col items-center justify-center h-64 ${t.panel} rounded-2xl border`}>
                 {v2 && <Banknote className="h-10 w-10 text-pos-muted mb-3" aria-hidden="true" />}
                 <p className={`${t.subtext} text-lg ${v2 ? 'font-bold' : ''}`}>No items to pay for</p>
+                {onOpenTables && (<>
+                    <p className={`${t.subtext} mt-1 mb-4`}>To pay a table&apos;s bill, open the table.</p>
+                    <button type="button" onClick={onOpenTables} className="h-12 px-5 rounded-xl bg-accent-700 hover:bg-accent-800 text-white text-base font-bold">Open tables</button>
+                </>)}
             </div>
         );
     }
@@ -1139,8 +1143,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                 </div>
 
                 <div className="space-y-1 flex-1 min-h-0 overflow-y-auto mb-3">
-                    {cart.map(item => (
-                        <div key={item.id} className={`flex justify-between ${t.subtext} text-sm`}>
+                    {cart.map((item, i) => (
+                        <div key={item.id || i} className={`flex justify-between ${t.subtext} text-sm`}>
                             <span>{item.quantity}x {item.name}</span>
                             <span>{money(((item.pos_price != null ? item.pos_price : item.price) * item.quantity))}</span>
                         </div>

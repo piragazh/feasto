@@ -184,6 +184,14 @@ ck('the signed-in cashier is on the payment', get('a').payment_confirmed_by === 
 reset(); await call(lk({ staff_session: await token({ staff_id: 's1', staff_name: 'Rishan', role: 'manager', restaurant_id: 'uk' }), staff_name: 'Forged' }));
 ck("another restaurant's staff session, or a typed name, is ignored", get('a').payment_confirmed_by === 'till@x');
 
+// A bill paid on a till with no connection names an order by the id it was taken under.
+reset(); get('b').offline_id = 'offline_b'; r = await call(lk({ order_ids: ['a', 'offline_b'] }));
+ck('an order taken offline is found by its offline id, and both are paid', r.success && get('a').status === 'delivered' && get('b').status === 'delivered' && get('b').cash_amount === 330, JSON.stringify(r));
+r = await call(lk({ order_ids: ['a', 'offline_b'] })); ck('... and is not paid twice', r.code === 'ALREADY_PAID');
+reset(); r = await call(lk({ order_ids: ['a', 'offline_nowhere'] })); ck('an offline id the server does not have refuses the bill', r.status === 409 && r.code === 'BILL_CHANGED' && get('a').status === 'preparing');
+reset(); get('b').offline_id = 'offline_b'; r = await call(lk({ order_ids: ['b', 'offline_b'], bill_total: 330 })); ck('the same order under both names is charged once', r.success && r.bill_total === 330, JSON.stringify(r));
+reset(); get('other').offline_id = 'offline_o'; r = await call(lk({ order_ids: ['offline_o'], bill_total: 5 })); ck("another restaurant's offline id is not found", r.status === 409 && get('other').status === 'preparing');
+
 console.error = quiet; console.warn = quietW;
 const good = results.filter(Boolean).length;
 console.log(`\n  table payments: ${good}/${results.length} correct`);

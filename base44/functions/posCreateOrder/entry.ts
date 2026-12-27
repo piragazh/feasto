@@ -460,6 +460,10 @@ Deno.serve(async (req) => {
         const now = takenAt || new Date();
         const menuById = new Map((menuItems || []).map(m => [m.id, m]));
 
+        // An offline table order has been served, and often paid for, by the time it
+        // gets here: refusing it would strand the bill. It is kept as charged and
+        // flagged for a manager, as syncOfflineOrder does for counter sales.
+        const offlineFlags = [];
         const verifiedItems = [];
         for (const item of orderData.items) {
             const qty = Number(item.quantity || 1);
@@ -481,6 +485,11 @@ Deno.serve(async (req) => {
             }
 
             const menuItem = menuById.get(id);
+            if (!menuItem && takenAt) {
+                offlineFlags.push(`${item.name || 'Unknown item'}: no longer on the menu`);
+                verifiedItems.push({ ...item, price: claimed, quantity: qty });
+                continue;
+            }
             if (!menuItem) {
                 // Deleted since the till loaded, or a forged id. Either way we
                 // cannot price it, so refuse rather than guess.
@@ -489,7 +498,7 @@ Deno.serve(async (req) => {
                     stale_menu: true,
                 }, { status: 409 });
             }
-            if (menuItem.is_available === false || !isItemAvailableNow(menuItem, now, posTz)) {
+            if (!takenAt && (menuItem.is_available === false || !isItemAvailableNow(menuItem, now, posTz))) {
                 return Response.json({
                     error: `"${menuItem.name}" isn't available at this time.`,
                     unavailable: true,
@@ -500,7 +509,10 @@ Deno.serve(async (req) => {
             const floor = scheduledPrice(base, menuItem, now, posTz);
 
             // Penny tolerance for floating-point noise, never more.
-            if (claimed + 0.005 < floor) {
+            if (claimed + 0.005 < floor && takenAt) {
+                const p = regionLimits(restaurants[0]).prefix;
+                offlineFlags.push(`Price below menu: ${menuItem.name}: charged ${p}${claimed.toFixed(2)}, menu minimum ${p}${floor.toFixed(2)}`);
+            } else if (claimed + 0.005 < floor) {
                 console.warn(`[POS-PRICE] rejected underpriced line: ${menuItem.name} claimed=${claimed} floor=${floor} restaurant=${orderData.restaurant_id} user=${user.email}`);
                 return Response.json({
                     error: `The price for "${menuItem.name}" has changed. Refresh the till and try again.`,
@@ -844,6 +856,7 @@ Deno.serve(async (req) => {
                 offline_created_by: staffSession?.staff_id || user.email,
                 offline_created_by_name: staffSession?.staff_name || undefined,
                 offline_created_by_role: staffSession?.role || undefined,
+                ...(offlineFlags.length ? { needs_review: true, sync_validation_notes: offlineFlags.join('; ') } : {}),
             } : {}),
             marketing_opt_in: marketingOptIn,
             // Stamp the channel server-side. The Order entity defaults

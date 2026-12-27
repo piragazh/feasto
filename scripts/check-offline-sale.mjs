@@ -124,6 +124,17 @@ ck('breakfast ordered in time is accepted when it syncs later', r.order?.offline
 r = await run('posCreateOrder', { ...tableOrder, offline_id: undefined, items: [line('p', 'Pizza', 12.99)], offline_created_at: ago(50) });
 ck('a live order cannot claim an earlier time', r.order && !r.order.offline_created && !r.order.offline_created_at);
 
+// The food has been served, and often paid for, by the time these arrive.
+r = await run('posCreateOrder', { ...tableOrder, offline_id: 'offline_t2', items: [line('b', 'Breakfast', 4), line('zz', 'Old Special', 7)], offline_created_at: at1115.toISOString() });
+ck('a price changed or an item deleted since does not strand an offline table order: kept as charged, for review', r.order?.total === 11 && r.order.needs_review === true && /Breakfast.*Old Special/.test(r.order.sync_validation_notes), JSON.stringify(r));
+db.MenuItem.find((m) => m.id === 'p').is_available = false;
+r = await run('posCreateOrder', { ...tableOrder, offline_id: 'offline_t3', items: [line('p', 'Pizza', 12.99)], offline_created_at: ago(1) });
+ck('nor does an item sold out since', r.order?.total === 12.99 && !r.order.needs_review, JSON.stringify(r));
+r = await run('posCreateOrder', { ...tableOrder, offline_id: 'offline_t4', items: [line('p', 'Pizza', 12.99)] });
+ck('a live order for a sold-out item is still refused', r.http === 409 && !r.order);
+r = await run('posCreateOrder', { ...tableOrder, offline_id: 'offline_t5', items: [line('b', 'Breakfast', 4)] });
+ck('a live order below the menu price is still refused', r.http === 409 && !r.order);
+
 // ── 20% ──────────────────────────────────────────────────────────────────────
 reset();
 const counter = (over) => ({ restaurant_id: 'uk', items: [line('p', 'Pizza', 12.99)], discount: 2.6, discount_reason_code: 'staff_meal', payment_method: 'cash', card_amount: 0, order_type: 'takeaway', ...over });

@@ -49,7 +49,7 @@ export default function POSHeaderV2({
     return (
         <header className="h-16 flex-shrink-0 flex items-center gap-3 px-3 lg:px-4 bg-pos-surface border-b border-pos-line text-pos-text">
             {/* Brand + till status */}
-            <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-3 min-w-0 overflow-hidden">
                 {restaurant?.logo_url ? (
                     <img src={restaurant.logo_url} alt="" className="w-10 h-10 rounded-xl object-cover flex-shrink-0" />
                 ) : (
@@ -63,8 +63,8 @@ export default function POSHeaderV2({
                         {status.tone === 'sync'
                             ? <RefreshCw className="h-3 w-3 animate-spin" aria-hidden="true" />
                             : <span className={`w-2 h-2 rounded-full ${status.tone === 'offline' ? 'bg-red-500' : 'bg-green-600'}`} aria-hidden="true" />}
-                        <span>{status.text}</span>
-                        {menuAge && <span className="text-pos-muted font-medium" title="When the menu was last saved on this till">· menu {menuAge}</span>}
+                        <span className="whitespace-nowrap">{status.text}</span>
+                        {menuAge && <span className="text-pos-muted font-medium truncate" title="When the menu was last saved on this till">· menu {menuAge}</span>}
                     </div>
                 </div>
             </div>

@@ -17,6 +17,7 @@ import { usePosStaff } from '@/lib/PosStaffContext';
 import usePermissionGate from '@/lib/usePermissionGate';
 import { PERMISSIONS } from '@/lib/posPermissions';
 import { updateRecord } from '@/lib/restaurantData';
+import { saveTable } from '@/lib/tillTables';
 
 export default function TableActionsDialog({ open, onClose, table, tables, onRefresh, tableOrders: passedOrders }) {
     const v2 = usePosV2();
@@ -76,7 +77,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
         try {
             // Freeing a table ends the party sat at it (stops the table timer).
             const patch = newStatus === 'available' ? { status: newStatus, ...SEATING_RESET } : { status: newStatus };
-            await updateRecord('RestaurantTable', table.id, patch);
+            await saveTable(table.restaurant_id, table.id, patch);
             toast.success(`Table status updated to ${newStatus}!`);
             onRefresh();
         } catch (error) {

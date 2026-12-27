@@ -446,6 +446,45 @@ export async function getAllPendingTableOrders() {
     return all.filter(o => !o.synced).sort(oldestFirst);
 }
 
+let sending = false;
+/** Set while a sync is running: an order on its way must not be changed here as well. */
+export const setSending = (on) => { sending = on; };
+
+/** Change an order before it has been sent: its items, its table, or that it was voided. */
+export async function changePendingTableOrder(offline_id, change) {
+    const gone = 'This order is being sent now. Try again in a moment.';
+    if (sending) throw new Error(gone);
+    const db = await openDB();
+    const store = txStore(db, STORES.PENDING_TABLE_ORDERS, 'readwrite');
+    const record = await promisify(store.get(offline_id));
+    if (!record || record.synced) throw new Error(gone);
+    await promisify(store.put({ ...record, ...change }));
+}
+
+// ─── Tables changed with no connection ───────────────────────────────────────
+// Seated, to clean, free: { [table id]: { the fields, at } }, newest wins. Read
+// over the server's list until it has been sent.
+
+const tableNote = (restaurantId) => `table_changes:${restaurantId}`;
+let tableQueue = Promise.resolve();   // one at a time: each reads the note, then writes it
+const editTableChanges = (restaurantId, edit) => {
+    const run = tableQueue.then(async () => {
+        const changes = { ...(await readDeviceNote(tableNote(restaurantId))) };
+        edit(changes);
+        if (Object.keys(changes).length) await saveDeviceNote(tableNote(restaurantId), changes);
+        else await deleteDeviceNote(tableNote(restaurantId));
+    });
+    tableQueue = run.catch(() => {});
+    return run;
+};
+
+export const getTableChanges = async (restaurantId) => (await readDeviceNote(tableNote(restaurantId))) || {};
+export const keepTableChange = (restaurantId, tableId, patch) =>
+    editTableChanges(restaurantId, (all) => { all[tableId] = { ...all[tableId], ...patch, at: `${Date.now()}-${Math.random()}` }; });
+/** Sent, or overtaken. `at`: only if it has not changed again since it was read. */
+export const dropTableChange = (restaurantId, tableId, at) =>
+    editTableChanges(restaurantId, (all) => { if (!at || all[tableId]?.at === at) delete all[tableId]; });
+
 export async function markTableOrderSynced(offline_id) {
     const db = await openDB();
     const store = txStore(db, STORES.PENDING_TABLE_ORDERS, 'readwrite');
