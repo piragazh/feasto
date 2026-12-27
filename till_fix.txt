@@ -1,0 +1,176 @@
+diff --git a/scripts/pos-smoke/till-improvements.smoke.jsx b/scripts/pos-smoke/till-improvements.smoke.jsx
+index 5353dea..504d9fb 100644
+--- a/scripts/pos-smoke/till-improvements.smoke.jsx
++++ b/scripts/pos-smoke/till-improvements.smoke.jsx
+@@ -62,6 +62,15 @@ for (const v2 of [true, false]) describe(`${v2 ? 'new' : 'classic'} design`, ()
+     await tap(/^Stay signed in$/); expect(fx.calls.some(c => c[0] === 'logout')).toBe(false);
+   }, 40000);
+ 
++  it('a new order and a customer message get their own rows, between the menu and the screen, over neither', async () => {
++    setCase('banners'); setup(); fx.data.RestaurantMessage = []; fx.data.Order[2] = { ...fx.data.Order[2], created_date: new Date(Date.now() - 60000).toISOString() };
++    fx.data.Message = [{ id: 'msg1', order_id: 'o3', restaurant_id: 'r1', sender_type: 'customer', message: 'No onions please', is_read: false, created_date: new Date().toISOString() }];
++    await openTill(v2); fireEvent(window, new Event('focus')); await flush(120, 3);
++    const banners = [...document.querySelectorAll('[role="alert"]')]; expect(banners.some(b => /New online order/.test(b.textContent)), shown().slice(0, 300)).toBe(true); expect(banners.some(b => /Customer message/.test(b.textContent))).toBe(true);
++    const menu = v2 ? document.querySelector('header') : [...document.querySelectorAll('button.border-b-2')].pop(), screen = [...document.querySelectorAll('main')].pop(); const after = Node.DOCUMENT_POSITION_FOLLOWING;
++    for (const b of banners) { expect(b.className).not.toMatch(/\b(fixed|absolute)\b/); expect(menu.compareDocumentPosition(b) & after).toBeTruthy(); expect(b.compareDocumentPosition(screen) & after).toBeTruthy(); }
++  }, 40000);
++
+   // ── 2. The change to give back ──────────────────────────────────────────────
+   const payTen = async (opts) => {
+     const restaurant = setup(opts); const done = vi.fn();
+diff --git a/src/components/pos/POSCartLineV2.jsx b/src/components/pos/POSCartLineV2.jsx
+index 5dc4a4f..b0c6507 100644
+--- a/src/components/pos/POSCartLineV2.jsx
++++ b/src/components/pos/POSCartLineV2.jsx
+@@ -26,13 +26,16 @@ export default function POSCartLineV2({ item, color, onEdit, onDecrease, onIncre
+                 </div>
+                 <span className="text-base font-extrabold tabular-nums">{money(unit * item.quantity)}</span>
+             </div>
+-            <div className="flex items-center gap-1 mt-2 pl-[22px]">
++            {/* Wraps: on a small till the column is too narrow for both halves, and
++                Remove was pushed out of it. */}
++            <div className="flex flex-wrap items-center gap-1 mt-2">
+                 <button type="button" onClick={onDecrease} aria-label={`Decrease quantity of ${item.name}`} className={STEP}><Minus className="h-5 w-5" /></button>
+                 <span className="w-8 text-center text-lg font-extrabold tabular-nums">{item.quantity}</span>
+                 <button type="button" onClick={onIncrease} aria-label={`Increase quantity of ${item.name}`} className={STEP}><Plus className="h-5 w-5" /></button>
+-                <span className="flex-1" />
+-                {onEdit && <button type="button" onClick={onEdit} aria-label={`Change options for ${item.name}`} className={`${POS_FOCUS} h-11 px-2 rounded-xl text-sm font-bold text-accent-400 hover:bg-pos-ground`}>Change</button>}
+-                <button type="button" onClick={onRemove} aria-label={`Remove ${item.name}`} className={`${POS_FOCUS} w-11 h-11 flex-shrink-0 rounded-xl text-pos-muted hover:bg-pos-ground flex items-center justify-center`}><X className="h-5 w-5" /></button>
++                <span className="ml-auto flex items-center gap-1">
++                    {onEdit && <button type="button" onClick={onEdit} aria-label={`Change options for ${item.name}`} className={`${POS_FOCUS} h-11 px-2 rounded-xl text-sm font-bold text-accent-400 hover:bg-pos-ground`}>Change</button>}
++                    <button type="button" onClick={onRemove} aria-label={`Remove ${item.name}`} className={`${POS_FOCUS} w-11 h-11 flex-shrink-0 rounded-xl text-pos-muted hover:bg-pos-ground flex items-center justify-center`}><X className="h-5 w-5" /></button>
++                </span>
+             </div>
+         </li>
+     );
+diff --git a/src/components/pos/POSCartV2.jsx b/src/components/pos/POSCartV2.jsx
+index e9db84e..50835a1 100644
+--- a/src/components/pos/POSCartV2.jsx
++++ b/src/components/pos/POSCartV2.jsx
+@@ -31,7 +31,7 @@ export default function POSCartV2({ t, isDark, optimisticCart, orderType, select
+                 <span className="text-sm font-semibold text-pos-muted">{units} {units === 1 ? 'item' : 'items'}</span>
+             </div>
+             <div className={`flex-1 min-h-0 flex flex-col ${locked ? 'pointer-events-none' : ''}`} inert={locked ? '' : undefined}>
+-                <ul className="flex-1 min-h-0 overflow-y-auto px-4">
++                <ul className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pos-scroll px-4">
+                     {empty && <li className="py-16 text-center text-base font-semibold text-pos-muted">Tap an item to start the order</li>}
+                     {optimisticCart.map(item => (
+                         <POSCartLineV2 key={item.id} item={item} color={colorOf(item)} onEdit={canEdit(item) ? () => onEditItem(item) : null}
+diff --git a/src/components/pos/POSMessageAlert.jsx b/src/components/pos/POSMessageAlert.jsx
+index aac2a69..39b3e61 100644
+--- a/src/components/pos/POSMessageAlert.jsx
++++ b/src/components/pos/POSMessageAlert.jsx
+@@ -7,11 +7,11 @@ const REPEAT_MS = 20000;
+ 
+ /**
+  * Rings and shows a banner when a customer sends a message, whichever screen the till is
+- * on. Blue, below the red new-order banner, with its own chime, so staff can tell the two
++ * on. Blue, in the row below the red new-order banner, with its own chime, so staff can tell the two
+  * apart by ear. It rings until someone opens the message (on any till, tablet or
+  * dashboard) or closes the banner; the Messages badge stays until it is read.
+  */
+-export default function POSMessageAlert({ unread, onOpen, belowTabs = false }) {
++export default function POSMessageAlert({ unread, onOpen }) {
+     const [dismissed, setDismissed] = useState(() => new Set());
+     const waiting = toAlert(unread, dismissed);
+     const newest = waiting[0];
+@@ -27,8 +27,8 @@ export default function POSMessageAlert({ unread, onOpen, belowTabs = false }) {
+     const more = waiting.length - 1;
+ 
+     return (
+-        <div role="alert" className={`fixed inset-x-0 ${belowTabs ? 'top-32' : 'top-20'} z-[290] flex justify-center px-4 pointer-events-none`}>
+-            <div className="pointer-events-auto w-full max-w-2xl rounded-2xl border-2 border-blue-400 bg-blue-700 text-white shadow-2xl flex items-center gap-3 px-4 py-3">
++        <div role="alert" className="flex-shrink-0 px-4 pt-3">
++            <div className="rounded-2xl border-2 border-blue-400 bg-blue-700 text-white flex items-center gap-3 px-4 py-1.5">
+                 <MessageSquare className="h-6 w-6 shrink-0" aria-hidden="true" />
+                 <div className="flex-1 min-w-0">
+                     <p className="font-bold text-base leading-tight">
+diff --git a/src/components/pos/POSNewOrderAlert.jsx b/src/components/pos/POSNewOrderAlert.jsx
+index 13421a7..41e8d3f 100644
+--- a/src/components/pos/POSNewOrderAlert.jsx
++++ b/src/components/pos/POSNewOrderAlert.jsx
+@@ -22,6 +22,9 @@ import { useMoney } from '@/lib/MoneyContext';
+  *  - The tone repeats on an interval rather than playing once, because a single
+  *    beep is easily missed in a busy kitchen. It stops as soon as the order is
+  *    acknowledged or leaves pending (i.e. someone accepted it anywhere).
++ *  - It takes a row of its own under the menu. It used to float over the top of
++ *    the screen, where it hid Sales, Orders and the order type until someone
++ *    closed it - and could be tapped over a payment that was still saving.
+  *  - An order nobody accepted on an earlier day is shown quietly, without the
+  *    bell and not as "new" (src/lib/old-orders.js). It used to ring every time a
+  *    till opened, for as long as it was left.
+@@ -166,10 +169,10 @@ export default function POSNewOrderAlert({ restaurantId, onGoToQueue, onCountCha
+             <div
+                 role="status"
+                 data-old-orders
+-                className="fixed inset-x-0 top-0 z-[300] flex justify-center px-4 pt-3 pointer-events-none"
++                className="flex-shrink-0 px-4 pt-3"
+             >
+-                <div className="pointer-events-auto w-full max-w-2xl rounded-2xl border-2 border-amber-400 bg-amber-50 text-amber-950 shadow-lg">
+-                    <div className="flex items-center gap-3 px-4 py-3">
++                <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 text-amber-950">
++                    <div className="flex items-center gap-3 px-4 py-1.5">
+                         <Clock className="h-6 w-6 shrink-0 text-amber-700" />
+                         <div className="flex-1 min-w-0">
+                             <p className="font-bold text-base leading-tight">{old.length === 1 ? `Old ${what}` : `${old.length} old ${what}`}</p>
+@@ -220,10 +223,10 @@ export default function POSNewOrderAlert({ restaurantId, onGoToQueue, onCountCha
+     return (
+         <div
+             role="alert"
+-            className="fixed inset-x-0 top-0 z-[300] flex justify-center px-4 pt-3 pointer-events-none"
++            className="flex-shrink-0 px-4 pt-3"
+         >
+-            <div className="pointer-events-auto w-full max-w-2xl rounded-2xl border-2 border-red-500 bg-red-600 shadow-2xl animate-pulse-alert">
+-                <div className="flex items-center gap-3 px-4 py-3">
++            <div className="rounded-2xl border-2 border-red-500 bg-red-600 animate-pulse-alert">
++                <div className="flex items-center gap-3 px-4 py-1.5">
+                     <Bell className="h-6 w-6 text-white shrink-0" />
+                     <div className="flex-1 min-w-0 text-white">
+                         <p className="font-bold text-base leading-tight">
+diff --git a/src/pages/POSDashboard.jsx b/src/pages/POSDashboard.jsx
+index 55af63c..eff98a9 100644
+--- a/src/pages/POSDashboard.jsx
++++ b/src/pages/POSDashboard.jsx
+@@ -574,20 +574,6 @@ export default function POSDashboard() {
+                     onConfirm={signOutNow} onCancel={() => setAsking(null)}
+                 />
+             )}
+-            {/* Mounted at the POS root so an incoming order is caught whichever
+-                tab the cashier is on, not only when Queue is already open. */}
+-            <POSNewOrderAlert
+-                restaurantId={restaurant.id}
+-                onGoToQueue={() => setActiveTab('queue')}
+-                onCountChange={setPendingOnlineCount}
+-            />
+-            {mayMessage && (
+-                <POSMessageAlert
+-                    belowTabs={!newDesign}
+-                    unread={activeTab === 'messages' ? unreadMessages.filter(m => m.order_id !== openMessageOrder) : unreadMessages}
+-                    onOpen={(orderId) => { setOpenMessageOrder(orderId); setActiveTab('messages'); }}
+-                />
+-            )}
+             {newDesign ? (
+                 <POSHeaderV2
+                     restaurant={restaurant}
+@@ -802,6 +788,21 @@ export default function POSDashboard() {
+ 
+             </>)}
+ 
++            {/* Mounted at the POS root so an incoming order is caught whichever
++                tab the cashier is on, not only when Queue is already open. Between the
++                menu and the screen, so they never cover a button of either. */}
++            <POSNewOrderAlert
++                restaurantId={restaurant.id}
++                onGoToQueue={() => setActiveTab('queue')}
++                onCountChange={setPendingOnlineCount}
++            />
++            {mayMessage && (
++                <POSMessageAlert
++                    unread={activeTab === 'messages' ? unreadMessages.filter(m => m.order_id !== openMessageOrder) : unreadMessages}
++                    onOpen={(orderId) => { setOpenMessageOrder(orderId); setActiveTab('messages'); }}
++                />
++            )}
++
+             {/* ── Content ── */}
+             <main className={`flex-1 min-h-0 p-4 overflow-hidden ${newDesign ? 'bg-pos-ground' : t.bg}`}>
+                 {activeTab === 'order-entry' && (
