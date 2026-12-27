@@ -1,0 +1,865 @@
++                    ? <><span className="text-sm font-bold pos-tile-ink">{orderCount} {orderCount === 1 ? 'order' : 'orders'}</span><span className="text-2xl font-extrabold tabular-nums">{money(total)}</span></>
++                    : <span className="text-base font-bold pos-tile-ink capitalize">{(table.status || 'available').replace('_', ' ')}</span>}
++            </button>
++            <button type="button" onClick={onActions} aria-label={`Actions for ${table.table_number}`}
++                className={`${POS_FOCUS} absolute top-2 right-2 w-11 h-11 rounded-xl bg-pos-surface text-pos-muted hover:text-pos-text flex items-center justify-center`}><Settings className="h-5 w-5" aria-hidden="true" /></button>
++        </div>
++    );
++}
+diff --git a/src/components/pos/POSTablesGrid.jsx b/src/components/pos/POSTablesGrid.jsx
+index dd5e6a9..acb9922 100644
+--- a/src/components/pos/POSTablesGrid.jsx
++++ b/src/components/pos/POSTablesGrid.jsx
+@@ -1,7 +1,10 @@
+ import React from 'react';
+-import { Settings, Users } from 'lucide-react';
++import { ArrowLeft, Settings, Users } from 'lucide-react';
+ import TableActionsDialog from './TableActionsDialog';
++import POSTableTileV2 from './POSTableTileV2';
++import { PosButton } from './POSUIKit';
+ import { useMoney } from '@/lib/MoneyContext';
++import { usePosV2 } from '@/lib/PosDesignContext';
+ import { tableAmountDue } from '@/lib/pos-table-logic';
+ 
+ export default function POSTablesGrid({
+@@ -12,6 +15,8 @@ export default function POSTablesGrid({
+     selectedTableForActions, setSelectedTableForActions,
+ }) {
+     const { money } = useMoney();
++    const v2 = usePosV2();
++    const openActions = (table) => { setSelectedTableForActions(table); setTableActionsOpen(true); };
+     const getTableOrders = (tableId) => tableOrders.filter(o => o.table_id === tableId);
+     const getTableTotal = (tableId) => tableAmountDue(getTableOrders(tableId));
+ 
+@@ -29,7 +34,15 @@ export default function POSTablesGrid({
+ 
+     return (
+         <div className="flex flex-col h-full w-full">
+-            <div className="flex items-center justify-between mb-4">
++            {v2 ? (
++                <div className="flex items-center gap-4 mb-4">
++                    <PosButton size="xl" icon={ArrowLeft} onClick={onBack}>Order</PosButton>
++                    <div>
++                        <h2 className="text-2xl font-extrabold text-pos-text leading-tight">Tables</h2>
++                        <p className="text-sm font-semibold text-pos-muted">Tap a table with a bill to take payment</p>
++                    </div>
++                </div>
++            ) : <div className="flex items-center justify-between mb-4">
+                 <h2 className={`${t.text} font-bold text-xl`}>Tables</h2>
+                 <button
+                     onClick={onBack}
+@@ -37,9 +50,16 @@ export default function POSTablesGrid({
+                 >
+                     ← Back to Order
+                 </button>
+-            </div>
++            </div>}
+ 
+-            <div className={`flex-1 min-h-0 ${t.tableContainer} rounded-2xl border p-4 overflow-y-auto`}>
++            {v2 ? (
++                <div className="flex-1 min-h-0 overflow-y-auto p-0.5 grid content-start grid-cols-[repeat(auto-fill,minmax(170px,1fr))] auto-rows-[170px] gap-3">
++                    {tables.map(table => (
++                        <POSTableTileV2 key={table.id} table={table} orderCount={getTableOrders(table.id).length} total={getTableTotal(table.id)}
++                            onPay={() => onTablePay(table)} onActions={() => openActions(table)} />
++                    ))}
++                </div>
++            ) : <div className={`flex-1 min-h-0 ${t.tableContainer} rounded-2xl border p-4 overflow-y-auto`}>
+                 <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+                     {tables.map(table => {
+                         const orders = getTableOrders(table.id);
+@@ -54,7 +74,7 @@ export default function POSTablesGrid({
+                             >
+                                 <div className={`absolute top-2.5 right-2.5 w-2 h-2 rounded-full ${s.dot}`} />
+                                 <button
+-                                    onClick={(e) => { e.stopPropagation(); setSelectedTableForActions(table); setTableActionsOpen(true); }}
++                                    onClick={(e) => { e.stopPropagation(); openActions(table); }}
+                                     className="absolute top-2 left-2 w-6 h-6 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-center text-gray-500 hover:text-white transition-colors"
+                                 >
+                                     <Settings className="h-3 w-3" />
+@@ -84,7 +104,7 @@ export default function POSTablesGrid({
+                         );
+                     })}
+                 </div>
+-            </div>
++            </div>}
+ 
+             {tableActionsOpen && selectedTableForActions && (
+                 <TableActionsDialog
+diff --git a/src/components/pos/POSTablesView.jsx b/src/components/pos/POSTablesView.jsx
+index 228a596..1e2e973 100644
+--- a/src/components/pos/POSTablesView.jsx
++++ b/src/components/pos/POSTablesView.jsx
+@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
+ import { Button } from "@/components/ui/button";
+ import { Users, Settings, Grid3x3, LayoutGrid, ArrowLeft, UtensilsCrossed, ArrowRightLeft, Ban, Edit2, CreditCard, Move, Check } from 'lucide-react';
+ import { usePosV2 } from '@/lib/PosDesignContext';
++import { tableTint } from '@/lib/posTileColors';
+ import { PosScreenHeader, PosSegmented, PosButton, PosBadge } from './POSUIKit';
+ import { toast } from 'sonner';
+ import TableActionsDialog from './TableActionsDialog';
+@@ -248,9 +249,6 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+ 
+     // New design: a table takes its status colour the way a menu tile takes its
+     // category's (pos-tint-*). Free green, in use orange, booked blue, to clean amber.
+-    const TABLE_TINT = { available: 'green', occupied: 'orange', reserved: 'blue', needs_cleaning: 'amber' };
+-    const tableTint = (status, hasOrders) => `pos-tint-${hasOrders ? 'orange' : TABLE_TINT[status] || 'grey'} pos-tile-tint border-transparent`;
+-
+     const statusColor = (status) => v2 ? tableTint(status, status === 'occupied') : ({
+         available: t.tableIdle,
+         occupied: 'bg-accent-500/20 border-accent-500',
+diff --git a/src/components/pos/POSTimeClock.jsx b/src/components/pos/POSTimeClock.jsx
+index e84eadf..1fb9351 100644
+--- a/src/components/pos/POSTimeClock.jsx
++++ b/src/components/pos/POSTimeClock.jsx
+@@ -1,10 +1,7 @@
+ import React, { useState, useEffect } from 'react';
+-import { useQuery, useQueryClient } from '@tanstack/react-query';
+-import { base44 } from '@/api/base44Client';
+-import { toast } from 'sonner';
+ import { Clock, Coffee, LogIn, LogOut, Loader2 } from 'lucide-react';
+-import { getStaffSessionToken } from '@/lib/posStaffSession';
+ import { usePosV2 } from '@/lib/PosDesignContext';
++import { clockLabel } from '@/lib/staffClock';
+ 
+ /**
+  * Time clock for the staff member currently signed in to the till.
+@@ -13,7 +10,7 @@ import { usePosV2 } from '@/lib/PosDesignContext';
+  * the point: to clock someone in, they sign in with their own PIN, which is what
+  * stops a colleague clocking in a friend who is still on their way.
+  */
+-export default function POSTimeClock({ restaurantId, activeStaffMember, posTheme = 'dark' }) {
++export default function POSTimeClock({ clock, activeStaffMember, posTheme = 'dark' }) {
+     const isDark = posTheme === 'dark';
+     const v2 = usePosV2();
+     const tClassic = {
+@@ -23,7 +20,6 @@ export default function POSTimeClock({ restaurantId, activeStaffMember, posTheme
+         btn:   isDark ? 'bg-white/5 hover:bg-white/10 text-gray-200 border border-white/10' : 'bg-gray-100 hover:bg-gray-200 text-gray-800 border border-gray-200',
+     };
+     const t = v2 ? { ...tClassic, panel: 'bg-pos-surface border-pos-line', text: 'text-pos-text', sub: 'text-pos-muted', btn: 'bg-pos-raised hover:bg-pos-line text-pos-text border border-pos-line font-bold' } : tClassic;
+-    const qc = useQueryClient();
+     const [busy, setBusy] = useState(false);
+     const [, forceTick] = useState(0);
+ 
+@@ -33,22 +29,7 @@ export default function POSTimeClock({ restaurantId, activeStaffMember, posTheme
+         return () => clearInterval(id);
+     }, []);
+ 
+-    const call = async (action) => {
+-        const res = await base44.functions.invoke('posTimeClock', {
+-            action, restaurant_id: restaurantId, staff_session: getStaffSessionToken(restaurantId),
+-        });
+-        const data = res?.data ?? res;
+-        if (data?.error) throw new Error(data.error);
+-        return data;
+-    };
+-
+-    const key = ['time-clock', restaurantId, activeStaffMember?.id];
+-    const { data, isLoading } = useQuery({
+-        queryKey: key,
+-        queryFn: () => call('status'),
+-        enabled: !!restaurantId && !!activeStaffMember,
+-    });
+-    const entry = data?.entry || null;
++    const { entry, isLoading } = clock;
+ 
+     if (!activeStaffMember) {
+         return (
+@@ -59,22 +40,10 @@ export default function POSTimeClock({ restaurantId, activeStaffMember, posTheme
+         );
+     }
+ 
+-    const act = async (action, msg) => {
++    const act = async (action) => {
+         setBusy(true);
+-        try {
+-            await call(action);
+-            await qc.invalidateQueries({ queryKey: key });
+-            toast.success(msg);
+-        } catch (e) {
+-            toast.error(e?.message || 'Could not update your timesheet');
+-        } finally {
+-            setBusy(false);
+-        }
+-    };
+-
+-    const since = (iso) => {
+-        const mins = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+-        return `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m`;
++        await clock.act(action);
++        setBusy(false);
+     };
+ 
+     return (
+@@ -85,10 +54,7 @@ export default function POSTimeClock({ restaurantId, activeStaffMember, posTheme
+                     <div className="min-w-0">
+                         <p className={`${t.text} font-bold truncate`}>{activeStaffMember.full_name}</p>
+                         <p className={`${t.sub} text-xs`}>
+-                            {isLoading ? 'Checking…'
+-                                : !entry ? 'Not clocked in'
+-                                : entry.on_break_since ? `On break · ${since(entry.on_break_since)}`
+-                                : `Clocked in · ${since(entry.clock_in)}`}
++                            {isLoading ? 'Checking…' : clockLabel(entry).text}
+                         </p>
+                     </div>
+                 </div>
+@@ -96,7 +62,7 @@ export default function POSTimeClock({ restaurantId, activeStaffMember, posTheme
+             </div>
+ 
+             {!isLoading && !entry && (
+-                <button disabled={busy} onClick={() => act('clock_in', 'Clocked in')}
++                <button disabled={busy} onClick={() => act('clock_in')}
+                     className="h-14 w-full rounded-xl bg-accent-500 hover:bg-accent-600 text-white font-bold flex items-center justify-center gap-2 disabled:opacity-40">
+                     <LogIn className="h-5 w-5" /> Clock in
+                 </button>
+@@ -105,17 +71,17 @@ export default function POSTimeClock({ restaurantId, activeStaffMember, posTheme
+             {!isLoading && entry && (
+                 <div className="grid grid-cols-2 gap-2">
+                     {entry.on_break_since ? (
+-                        <button disabled={busy} onClick={() => act('break_end', 'Break ended')}
++                        <button disabled={busy} onClick={() => act('break_end')}
+                             className={`h-14 rounded-xl font-semibold flex items-center justify-center gap-2 disabled:opacity-40 ${t.btn}`}>
+                             <Coffee className="h-5 w-5" /> End break
+                         </button>
+                     ) : (
+-                        <button disabled={busy} onClick={() => act('break_start', 'Break started')}
++                        <button disabled={busy} onClick={() => act('break_start')}
+                             className={`h-14 rounded-xl font-semibold flex items-center justify-center gap-2 disabled:opacity-40 ${t.btn}`}>
+                             <Coffee className="h-5 w-5" /> Start break
+                         </button>
+                     )}
+-                    <button disabled={busy} onClick={() => act('clock_out', 'Clocked out')}
++                    <button disabled={busy} onClick={() => act('clock_out')}
+                         className="h-14 rounded-xl bg-accent-500 hover:bg-accent-600 text-white font-bold flex items-center justify-center gap-2 disabled:opacity-40">
+                         <LogOut className="h-5 w-5" /> Clock out
+                     </button>
+diff --git a/src/components/pos/POSTimeClockSettings.jsx b/src/components/pos/POSTimeClockSettings.jsx
+new file mode 100644
+index 0000000..72ad9dc
+--- /dev/null
++++ b/src/components/pos/POSTimeClockSettings.jsx
+@@ -0,0 +1,43 @@
++import React, { useState } from 'react';
++import { Clock } from 'lucide-react';
++import { toast } from 'sonner';
++import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
++import { saveRestaurantSettings } from '@/lib/restaurantSettings';
++import POSSettingSwitch from './POSSettingSwitch';
++
++/** Whether signing in to a till also starts the person's shift. Not set = yes. */
++export default function POSTimeClockSettings({ restaurantId, restaurant, onSaved }) {
++    const [on, setOn] = useState(restaurant?.pos_auto_clock_in !== false);
++    const [saving, setSaving] = useState(false);
++
++    const change = async (next) => {
++        setOn(next); setSaving(true);
++        try {
++            await saveRestaurantSettings(restaurantId, { pos_auto_clock_in: next });
++            onSaved?.({ pos_auto_clock_in: next });
++            toast.success(next ? 'Staff are now clocked in when they sign in' : 'Staff now clock in themselves');
++        } catch (e) {
++            setOn(!next);
++            toast.error(`Could not save: ${e?.message || 'try again'}`);
++        } finally {
++            setSaving(false);
++        }
++    };
++
++    return (
++        <Card>
++            <CardHeader>
++                <CardTitle className="flex items-center gap-2"><Clock className="h-5 w-5" />Time Clock</CardTitle>
++                <CardDescription>For every till in this restaurant</CardDescription>
++            </CardHeader>
++            <CardContent className="space-y-3">
++                <POSSettingSwitch id="pos-auto-clock-in" checked={on} onChange={change} disabled={saving} title="Clock staff in when they sign in"
++                    hint="The first PIN sign-in of a shift starts it. Switching between staff during the shift changes nothing." />
++                <p className="text-sm text-gray-600 max-w-xl">
++                    To finish, staff tap their name in the top bar and choose <strong>Clock out</strong>. Signing back in within 30 minutes of
++                    clocking out does not start another shift, and staff with no PIN are asked first.
++                </p>
++            </CardContent>
++        </Card>
++    );
++}
+diff --git a/src/components/pos/TableSelectionDialog.jsx b/src/components/pos/TableSelectionDialog.jsx
+index e03945d..e99dfad 100644
+--- a/src/components/pos/TableSelectionDialog.jsx
++++ b/src/components/pos/TableSelectionDialog.jsx
+@@ -1,21 +1,26 @@
+-import React from 'react';
++import React, { useState } from 'react';
+ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+ import { Button } from "@/components/ui/button";
+ import { Input } from "@/components/ui/input";
+-import { useState } from 'react';
++import { usePosV2 } from '@/lib/PosDesignContext';
++import { POS_FOCUS } from '@/lib/posDesign';
++import { tableTint } from '@/lib/posTileColors';
+ 
+ export default function TableSelectionDialog({ open, onClose, tables, onSelectTable, selectedTable }) {
++    const v2 = usePosV2();
+     const [searchQuery, setSearchQuery] = useState('');
+ 
+     const filteredTables = tables.filter(table =>
+         table.table_number.toLowerCase().includes(searchQuery.toLowerCase())
+     );
++    const pick = (table) => { onSelectTable(table); onClose(); };
+ 
+     return (
+         <Dialog open={open} onOpenChange={onClose}>
+-            <DialogContent className="bg-gray-800 border-gray-700 text-white max-w-2xl">
++            {/* New design: not straight into the search box, which opens the tablet's keyboard over the tables. */}
++            <DialogContent onOpenAutoFocus={v2 ? (e) => e.preventDefault() : undefined} className={v2 ? 'pos-sheet border max-w-3xl p-6' : 'bg-gray-800 border-gray-700 text-white max-w-2xl'}>
+                 <DialogHeader>
+-                    <DialogTitle className="text-white">Select a Table</DialogTitle>
++                    <DialogTitle className={v2 ? 'text-pos-text' : 'text-white'}>Select a Table</DialogTitle>
+                     <DialogDescription>Choose a table to add items to</DialogDescription>
+                 </DialogHeader>
+ 
+@@ -24,35 +29,36 @@ export default function TableSelectionDialog({ open, onClose, tables, onSelectTa
+                         placeholder="Search tables..."
+                         value={searchQuery}
+                         onChange={(e) => setSearchQuery(e.target.value)}
+-                        className="bg-gray-700 border-gray-600 text-white placeholder-gray-400"
++                        className={v2 ? 'h-12 rounded-xl bg-pos-surface border-pos-line text-pos-text' : 'bg-gray-700 border-gray-600 text-white placeholder-gray-400'}
+                     />
+ 
+-                    <div className="grid grid-cols-4 gap-3 max-h-96 overflow-y-auto">
++                    <div className={v2 ? 'grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] auto-rows-[104px] gap-3 max-h-[60dvh] overflow-y-auto p-0.5' : 'grid grid-cols-4 gap-3 max-h-96 overflow-y-auto'}>
+                         {filteredTables.length === 0 ? (
+-                            <div className="col-span-4 text-center text-gray-400 py-8">
++                            <div className={`col-span-full text-center py-8 ${v2 ? 'text-pos-muted text-base font-semibold' : 'text-gray-400'}`}>
+                                 No tables found
+                             </div>
++                        ) : filteredTables.map(table => (v2 ? (
++                            <button key={table.id} type="button" onClick={() => pick(table)} aria-pressed={selectedTable?.id === table.id}
++                                className={`${tableTint(table.status)} ${selectedTable?.id === table.id ? 'pos-tile-selected' : ''} ${POS_FOCUS} rounded-2xl p-3 flex flex-col items-center justify-center gap-1 text-center text-pos-text transition-transform active:scale-[0.97]`}>
++                                <span className="text-xl font-extrabold leading-tight line-clamp-2">{table.table_number}</span>
++                                <span className="text-sm font-bold pos-tile-ink capitalize">{(table.status || 'available').replace('_', ' ')}</span>
++                            </button>
+                         ) : (
+-                            filteredTables.map(table => (
+-                                <Button
+-                                    key={table.id}
+-                                    onClick={() => {
+-                                        onSelectTable(table);
+-                                        onClose();
+-                                    }}
+-                                    className={`h-20 text-base font-bold transition-all ${
+-                                        selectedTable?.id === table.id
+-                                            ? 'bg-accent-500 hover:bg-accent-600 text-white'
+-                                            : 'bg-gray-700 hover:bg-gray-600 text-white border border-gray-600'
+-                                    }`}
+-                                >
+-                                    {table.table_number}
+-                                </Button>
+-                            ))
+-                        )}
++                            <Button
++                                key={table.id}
++                                onClick={() => pick(table)}
++                                className={`h-20 text-base font-bold transition-all ${
++                                    selectedTable?.id === table.id
++                                        ? 'bg-accent-500 hover:bg-accent-600 text-white'
++                                        : 'bg-gray-700 hover:bg-gray-600 text-white border border-gray-600'
++                                }`}
++                            >
++                                {table.table_number}
++                            </Button>
++                        )))}
+                     </div>
+                 </div>
+             </DialogContent>
+         </Dialog>
+     );
+-}
+\ No newline at end of file
++}
+diff --git a/src/index.css b/src/index.css
+index 87e3e07..8f37218 100644
+--- a/src/index.css
++++ b/src/index.css
+@@ -651,20 +651,21 @@ html[data-dash] {
+ }
+ /* The app-wide 44px minimum is meant for buttons. It also stretched tick boxes
+    into 44px squares and switches into circles. Here they are drawn at their
+-   proper size; the tappable area around them stays finger-sized. */
++   proper size; the tappable area around them stays finger-sized. The switches
++   on the till's Settings screen (html.pos-active) are drawn the same way. */
+ html[data-dash] :is(input[type="checkbox"], input[type="radio"], [role="checkbox"]) {
+     min-width: 0; min-height: 0; width: 20px; height: 20px; flex-shrink: 0;
+     accent-color: rgb(var(--pos-accent-700, 194 65 12));
+ }
+-html[data-dash] :is([role="checkbox"], [role="switch"]) { position: relative; }
++html[data-dash] [role="checkbox"], :is(html[data-dash], html.pos-active) [role="switch"] { position: relative; }
+ html[data-dash] [role="checkbox"]::after { content: ''; position: absolute; inset: -12px; }
+ html[data-dash] [role="checkbox"][data-state="checked"] { background-color: rgb(var(--pos-accent-700, 194 65 12)); border-color: rgb(var(--pos-accent-700, 194 65 12)); }
+-html[data-dash] [role="switch"] { min-width: 0; min-height: 0; width: 44px; height: 24px; box-shadow: none; }
+-html[data-dash] [role="switch"]::after { content: ''; position: absolute; inset: -12px -4px; }
+-html[data-dash] [role="switch"] > span { width: 20px; height: 20px; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); }
+-html[data-dash] [role="switch"][data-state="unchecked"] { background-color: #c9c5bd; }
+-html[data-dash] [role="switch"][data-state="checked"] { background-color: #15803d; }
+-html[data-dash] [role="switch"][data-state="checked"] > span { --tw-translate-x: 20px; }
++:is(html[data-dash], html.pos-active) [role="switch"] { min-width: 0; min-height: 0; width: 44px; height: 24px; box-shadow: none; }
++:is(html[data-dash], html.pos-active) [role="switch"]::after { content: ''; position: absolute; inset: -12px -4px; }
++:is(html[data-dash], html.pos-active) [role="switch"] > span { width: 20px; height: 20px; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); }
++:is(html[data-dash], html.pos-active) [role="switch"][data-state="unchecked"] { background-color: #c9c5bd; }
++:is(html[data-dash], html.pos-active) [role="switch"][data-state="checked"] { background-color: #15803d; }
++:is(html[data-dash], html.pos-active) [role="switch"][data-state="checked"] > span { --tw-translate-x: 20px; }
+ /* White on the 500 orange is 2.8:1. Buttons take the darker shade, as the new
+    POS does. Colour swatches (role="radio") keep their real colour. */
+ html[data-dash] button.bg-orange-500:not([role="radio"]) { background-color: rgb(var(--pos-accent-700, 194 65 12)); }
+diff --git a/src/lib/__tests__/till-options.test.js b/src/lib/__tests__/till-options.test.js
+new file mode 100644
+index 0000000..0e2efa8
+--- /dev/null
++++ b/src/lib/__tests__/till-options.test.js
+@@ -0,0 +1,74 @@
++import { describe, it, expect } from 'vitest';
++import { readTillOption, writeTillOption, TILL_OPTION_EVENT } from '../tillOptions.js';
++import { shouldPublish } from '../customerDisplayState.js';
++import { signInNotice, clockLabel } from '../staffClock.js';
++
++function memoryStorage(init = {}) {
++    const m = new Map(Object.entries(init));
++    return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) };
++}
++
++describe('options for this till only', () => {
++    it('are off until someone turns them on, each on its own', () => {
++        const st = memoryStorage();
++        expect(readTillOption('flipLayout', st)).toBe(false);
++        writeTillOption('flipLayout', true, st, null);
++        expect(readTillOption('flipLayout', st)).toBe(true);
++        expect(readTillOption('backToCategories', st)).toBe(false);
++        writeTillOption('flipLayout', false, st, null);
++        expect(readTillOption('flipLayout', st)).toBe(false);
++    });
++    it('tell the open sales screen straight away', () => {
++        const events = [];
++        writeTillOption('backToCategories', true, memoryStorage(), { dispatchEvent: e => events.push(e.type) });
++        expect(events).toEqual([TILL_OPTION_EVENT]);
++    });
++    it('blocked storage means off, never a crash', () => {
++        const broken = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('full'); }, removeItem: () => {} };
++        expect(readTillOption('flipLayout', broken)).toBe(false);
++        expect(writeTillOption('flipLayout', true, broken, null)).toBe(false);
++    });
++});
++
++describe('the customer screen keeps the change up', () => {
++    const paid = { status: 'paid', change: 3.5, ts: 1000 };
++    it('clearing the till for the next sale does not wipe it for five seconds', () => {
++        expect(shouldPublish({ status: 'idle' }, paid, 1000 + 4900)).toBe(false);
++        expect(shouldPublish({ status: 'idle' }, paid, 1000 + 5000)).toBe(true);
++    });
++    it('the next order shows at once', () => {
++        expect(shouldPublish({ status: 'order' }, paid, 1100)).toBe(true);
++    });
++    it('anything else on the screen can be cleared', () => {
++        expect(shouldPublish({ status: 'idle' }, { status: 'order', ts: 1000 }, 1001)).toBe(true);
++        expect(shouldPublish({ status: 'idle' }, null, 1001)).toBe(true);
++    });
++});
++
++describe('what the till says after signing in', () => {
++    const at = (h, m = 0) => new Date(2026, 11, 27, h, m).toISOString();
++    it('a new shift: says so, with the time', () => {
++        expect(signInNotice({ entry: { clock_in: at(17, 2) } }, 'Kabil Kumar')).toMatchObject({ tone: 'success', text: 'Kabil clocked in at 17:02' });
++    });
++    it('the same shift: says nothing', () => {
++        expect(signInNotice({ entry: { clock_in: at(17, 2) }, already: true }, 'Kabil')).toBe(null);
++    });
++    it('just finished: offers a new shift instead of starting one', () => {
++        const n = signInNotice({ entry: null, clocked_out_at: at(22, 4) }, 'Kabil');
++        expect(n.text).toContain('clocked out at 22:04'); expect(n.offerClockIn).toBe(true);
++    });
++    it('a shift nobody finished: named, so a manager can fix it', () => {
++        const n = signInNotice({ entry: { clock_in: at(17, 2) }, forgotten: { clock_in: new Date(2026, 11, 26, 16, 58).toISOString() } }, 'Kabil');
++        expect(n.tone).toBe('warning'); expect(n.text).toContain('Sat 26 Dec'); expect(n.text).toContain('manager');
++    });
++});
++
++describe('the clock in words', () => {
++    const now = new Date('2026-12-27T20:12:00Z');
++    it('says where someone stands', () => {
++        expect(clockLabel(undefined, now)).toEqual({ state: 'unknown', text: 'Clock not checked' });
++        expect(clockLabel(null, now)).toEqual({ state: 'out', text: 'Not clocked in' });
++        expect(clockLabel({ clock_in: '2026-12-27T17:02:00Z' }, now)).toEqual({ state: 'in', text: 'Clocked in · 3h 10m' });
++        expect(clockLabel({ clock_in: '2026-12-27T17:02:00Z', on_break_since: '2026-12-27T20:00:00Z' }, now)).toEqual({ state: 'break', text: 'On break · 0h 12m' });
++    });
++});
+diff --git a/src/lib/customerDisplayState.js b/src/lib/customerDisplayState.js
+new file mode 100644
+index 0000000..fb4571d
+--- /dev/null
++++ b/src/lib/customerDisplayState.js
+@@ -0,0 +1,12 @@
++/** How long "Thank you, your change is..." stays up for the customer. */
++export const PAID_SCREEN_MS = 5000;
++
++/**
++ * May this state replace what is on the customer screen? Starting the next sale
++ * clears the screen, and used to wipe the customer's change the moment the
++ * cashier moved on. A new order still shows at once.
++ */
++export function shouldPublish(next, current, now = Date.now()) {
++    if (next?.status !== 'idle' || current?.status !== 'paid') return true;
++    return now - Number(current.ts || 0) >= PAID_SCREEN_MS;
++}
+diff --git a/src/lib/pos-labour-logic.js b/src/lib/pos-labour-logic.js
+index 7630061..add195d 100644
+--- a/src/lib/pos-labour-logic.js
++++ b/src/lib/pos-labour-logic.js
+@@ -19,8 +19,8 @@
+  * practice that turns up in an HMRC or tribunal claim. Minutes are exact; only
+  * the final money figure is rounded, to the penny.
+  *
+- * SYNC RULE: any change here MUST be applied to functions/posTimeClock →
+- *   workedMinutes, isForgottenClockOut
++ * SYNC RULE: FORGOTTEN_CLOCK_OUT_HOURS is copied in functions/posTimeClock
++ *   (scripts/check-time-clock.mjs fails if they differ).
+  */
+ 
+ /** A shift longer than this is almost certainly a forgotten clock-out. */
+diff --git a/src/lib/posTileColors.js b/src/lib/posTileColors.js
+index e5a7b99..11b9fbc 100644
+--- a/src/lib/posTileColors.js
++++ b/src/lib/posTileColors.js
+@@ -38,6 +38,11 @@ export function itemColor(item, options) {
+     return TILE_COLORS.includes(item?.pos_tile_color) ? item.pos_tile_color : categoryColor(item?.category, options);
+ }
+ 
++/** A table's tile, by state: free green, in use orange, booked blue, to clean amber. */
++const TABLE_TINT = { available: 'green', occupied: 'orange', reserved: 'blue', needs_cleaning: 'amber' };
++export const tableTint = (status, hasOrders = status === 'occupied') =>
++    `pos-tint-${hasOrders ? 'orange' : TABLE_TINT[status] || 'grey'} pos-tile-tint border-transparent`;
++
+ /** Category colours after an edit: follows a rename; '' goes back to automatic. */
+ export function withCategoryColor(categoryColors, oldName, newName, color) {
+     const next = { ...(categoryColors || {}) };
+diff --git a/src/lib/settleTable.js b/src/lib/settleTable.js
+index b868ccc..669f767 100644
+--- a/src/lib/settleTable.js
++++ b/src/lib/settleTable.js
+@@ -16,6 +16,7 @@
+ import { useEffect, useMemo, useState } from 'react';
+ import { base44 } from '@/api/base44Client';
+ import { isNetworkError } from '@/lib/networkStatus';
++import { SAVE_TIMEOUT_MS, withTimeout } from '@/lib/tillOffline';
+ import { staffErrorMessage } from '@/lib/function-errors';
+ import { getStaffSessionToken } from '@/lib/posStaffSession';
+ import { savePendingSettlement, getPendingSettlements } from '@/components/pos/POSOfflineDB';
+@@ -26,7 +27,7 @@ const codeOf = (e) => e?.data?.code || e?.originalError?.response?.data?.code ||
+ export async function sendSettlement(payload) {
+     for (let attempt = 0; ; attempt++) {
+         try {
+-            const res = await base44.functions.invoke('posSettleTable', payload);
++            const res = await withTimeout(base44.functions.invoke('posSettleTable', payload), SAVE_TIMEOUT_MS);
+             const data = res?.data ?? res;
+             if (data?.error) throw Object.assign(new Error(data.error), { data });
+             if (!data?.success) throw new Error('The payment was not saved. Please try again.');
+diff --git a/src/lib/staffClock.js b/src/lib/staffClock.js
+new file mode 100644
+index 0000000..9b62102
+--- /dev/null
++++ b/src/lib/staffClock.js
+@@ -0,0 +1,41 @@
++/**
++ * What the till says about someone's shift. Pure, so the words are unit tested;
++ * the calls are in useStaffClock.js and the rules in functions/posTimeClock.
++ */
++const firstName = (name) => String(name || '').trim().split(/\s+/)[0] || 'You';
++export const clockTime = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
++const clockDay = (iso) => new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
++
++function since(iso, now) {
++    const mins = Math.max(0, Math.floor((now.getTime() - new Date(iso).getTime()) / 60000));
++    return `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m`;
++}
++
++/** entry: the open shift, null when there is none, undefined when not known (loading, offline). */
++export function clockLabel(entry, now = new Date()) {
++    if (entry === undefined) return { state: 'unknown', text: 'Clock not checked' };
++    if (!entry) return { state: 'out', text: 'Not clocked in' };
++    if (entry.on_break_since) return { state: 'break', text: `On break · ${since(entry.on_break_since, now)}` };
++    return { state: 'in', text: `Clocked in · ${since(entry.clock_in, now)}` };
++}
++
++/** The message after signing in, from posTimeClock's answer. null = nothing worth saying. */
++export function signInNotice(result, fullName) {
++    const name = firstName(fullName);
++    if (result?.forgotten) {
++        return { tone: 'warning', text: `${name}, your shift on ${clockDay(result.forgotten.clock_in)} was never clocked out. Ask a manager to add the finish time in Reports.` };
++    }
++    if (result?.clocked_out_at) {
++        return { tone: 'info', offerClockIn: true, text: `${name}, you clocked out at ${clockTime(result.clocked_out_at)}. Starting another shift?` };
++    }
++    if (result?.already || !result?.entry) return null;
++    return { tone: 'success', text: `${name} clocked in at ${clockTime(result.entry.clock_in)}` };
++}
++export const clockedOutText = (entry, fullName) => `${firstName(fullName)} clocked out at ${clockTime(entry?.clock_out || new Date())}`;
++export const clockedInText = (entry, fullName) => signInNotice({ entry }, fullName).text;
++/** Why signing in did not start the shift by itself. */
++export function notClockedInText(reason, fullName) {
++    const name = firstName(fullName);
++    if (reason === 'no_pin') return `${name} is not clocked in. With no PIN set, the till asks first.`;
++    return `${name} is not clocked in: the time clock could not be reached. Tap your name to try again.`;
++}
+diff --git a/src/lib/tillOffline.js b/src/lib/tillOffline.js
+index cf59b0b..30e146b 100644
+--- a/src/lib/tillOffline.js
++++ b/src/lib/tillOffline.js
+@@ -22,6 +22,12 @@ const NOTE = 'till_start';
+ export const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+ /** How long to wait for the server when there is a copy to open from. */
+ export const START_TIMEOUT_MS = 12000;
++/**
++ * How long a paid sale may take to save. A connection that is up but going
++ * nowhere held the till for minutes; after this the sale is kept on the till and
++ * synced under the same key, so one that did get through is not counted twice.
++ */
++export const SAVE_TIMEOUT_MS = 20000;
+ 
+ /** After a good start: what the till needs to open next time without the server. */
+ export async function rememberTill({ user, restaurant, staff }) {
+diff --git a/src/lib/tillOptions.js b/src/lib/tillOptions.js
+new file mode 100644
+index 0000000..819d822
+--- /dev/null
++++ b/src/lib/tillOptions.js
+@@ -0,0 +1,40 @@
++import { useEffect, useState } from 'react';
++
++/**
++ * How the sales screen behaves on THIS till. Kept on the device, like light /
++ * dark and tile size: where the screen stands and who works at it differ from
++ * till to till in the same shop. Off until someone turns one on.
++ */
++const KEYS = {
++    /** Order panel on the left, categories on the right (and the payment screen to match). */
++    flipLayout: 'mealdrop.pos.flipLayout',
++    /** Category Focused layout: return to the categories after each item. */
++    backToCategories: 'mealdrop.pos.backToCategories',
++};
++export const TILL_OPTION_EVENT = 'mealdrop:till-option-changed';
++
++export function readTillOption(name, storage = globalThis.localStorage) {
++    try { return storage?.getItem(KEYS[name]) === '1'; } catch { return false; }
++}
++
++/** Returns what was actually kept, so a switch never shows a setting that did not save. */
++export function writeTillOption(name, on, storage = globalThis.localStorage, target = globalThis.window) {
++    try {
++        if (on) storage?.setItem(KEYS[name], '1');
++        else storage?.removeItem(KEYS[name]);
++    } catch { /* storage blocked or full: stays as it was */ }
++    try { target?.dispatchEvent?.(new CustomEvent(TILL_OPTION_EVENT)); } catch { /* no DOM */ }
++    return readTillOption(name, storage);
++}
++
++/** [on, setOn], kept in step across every open part of the POS. */
++export function useTillOption(name) {
++    const [on, setOn] = useState(() => readTillOption(name));
++    useEffect(() => {
++        const sync = () => setOn(readTillOption(name));
++        window.addEventListener(TILL_OPTION_EVENT, sync);
++        window.addEventListener('storage', sync);
++        return () => { window.removeEventListener(TILL_OPTION_EVENT, sync); window.removeEventListener('storage', sync); };
++    }, [name]);
++    return [on, (next) => setOn(writeTillOption(name, next))];
++}
+diff --git a/src/lib/useStaffClock.js b/src/lib/useStaffClock.js
+new file mode 100644
+index 0000000..3596a0f
+--- /dev/null
++++ b/src/lib/useStaffClock.js
+@@ -0,0 +1,75 @@
++import { useQuery, useQueryClient } from '@tanstack/react-query';
++import { toast } from 'sonner';
++import { base44 } from '@/api/base44Client';
++import { readStaffSession } from '@/lib/posStaffSession';
++import { staffErrorMessage } from '@/lib/function-errors';
++import { withTimeout } from '@/lib/tillOffline';
++import { clockedInText, clockedOutText, notClockedInText, signInNotice } from '@/lib/staffClock';
++
++const keyOf = (restaurantId, staffId) => ['time-clock', restaurantId, staffId];
++const DONE = { break_start: 'Break started', break_end: 'Break ended' };
++
++/**
++ * The signed-in person's shift and what they can do with it. One copy for the top
++ * bar, the staff sheet and the Staff screen: they share the query.
++ *
++ * The server acts on whoever the signed PIN session names, so a session left by
++ * someone else (signing in offline issues none) is never used here.
++ */
++export default function useStaffClock(restaurantId, staff) {
++    const qc = useQueryClient();
++    const key = keyOf(restaurantId, staff?.id);
++
++    const call = async (action, member, extra = {}) => {
++        const session = readStaffSession(restaurantId);
++        if (!session || session.staff_id !== member?.id) throw new Error('Sign in again with your PIN when the connection is back, then clock in.');
++        const res = await withTimeout(base44.functions.invoke('posTimeClock', { action, restaurant_id: restaurantId, staff_session: session.session, ...extra }), 15000);
++        const data = res?.data ?? res;
++        if (data?.error) throw new Error(data.error);
++        return data;
++    };
++    // A status request already on its way must not overwrite the newer answer.
++    const keep = async (member, entry) => {
++        const memberKey = keyOf(restaurantId, member.id);
++        await qc.cancelQueries({ queryKey: memberKey });
++        qc.setQueryData(memberKey, { entry: entry || null });
++    };
++
++    const { data, isLoading } = useQuery({
++        queryKey: key,
++        queryFn: () => call('status', staff),
++        enabled: !!restaurantId && !!staff,
++        staleTime: 60000,
++    });
++
++    /** Clock in / out or a break, for whoever is signed in. Returns whether it worked. */
++    const act = async (action, member = staff) => {
++        try {
++            const { entry } = await call(action, member);
++            await keep(member, action === 'clock_out' ? null : entry);
++            toast.success(action === 'clock_in' ? clockedInText(entry, member.full_name)
++                : action === 'clock_out' ? clockedOutText(entry, member.full_name) : DONE[action]);
++            return true;
++        } catch (e) {
++            toast.error(staffErrorMessage(e, 'The time clock could not be reached. Try again.'));
++            return false;
++        }
++    };
++
++    /** Signing in to the till starts the shift. It never holds up or blocks the sign-in. */
++    const signIn = async (member, { hasPin }) => {
++        const offer = { action: { label: 'Clock in', onClick: () => act('clock_in', member) }, duration: 12000 };
++        // Without a PIN anyone can tap the name, so it is asked rather than assumed.
++        if (!hasPin) { toast.info(notClockedInText('no_pin', member.full_name), offer); return; }
++        try {
++            const result = await call('clock_in', member, { auto: true });
++            await keep(member, result.entry);
++            const notice = signInNotice(result, member.full_name);
++            if (notice) toast[notice.tone](notice.text, notice.offerClockIn ? offer : { duration: notice.tone === 'warning' ? 12000 : 4000 });
++        } catch {
++            toast.warning(notClockedInText('unreachable', member.full_name), { duration: 8000 });
++        }
++    };
++
++    return { entry: data?.entry, isLoading, act, signIn };
++}
+diff --git a/src/pages/POSDashboard.jsx b/src/pages/POSDashboard.jsx
+index a785ad8..55af63c 100644
+--- a/src/pages/POSDashboard.jsx
++++ b/src/pages/POSDashboard.jsx
+@@ -52,6 +52,12 @@ import { PosStaffProvider } from '@/lib/PosStaffContext';
+ import { allowedTabs, landingTab, canUse } from '@/lib/pos-tab-access';
+ import { PERMISSIONS } from '@/lib/posPermissions';
+ import { clearStaffSession } from '@/lib/posStaffSession';
++import useStaffClock from '@/lib/useStaffClock';
++import { clockLabel } from '@/lib/staffClock';
++import POSStaffSheet from '@/components/pos/POSStaffSheet';
++import POSConfirmDialog from '@/components/pos/POSConfirmDialog';
++import POSSalesScreenSettings from '@/components/pos/POSSalesScreenSettings';
++import POSTimeClockSettings from '@/components/pos/POSTimeClockSettings';
+ import { formatMoney } from '@/lib/money';
+ import { listStaff } from '@/lib/restaurantData';
+ import { syncMyAccessOnce } from '@/lib/staffAccess';
+@@ -207,7 +213,11 @@ export default function POSDashboard() {
+         return () => { stopped = true; clearInterval(timer); window.removeEventListener('online', refresh); };
+     }, [openedOffline, restaurant?.id]);
+ 
+-    const signOut = async () => { await forgetTill(); base44.auth.logout(); };
++    // Leaving the till is always asked first: the name and Sign out sit in the top
++    // bar, one stray tap from the order being rung up.
++    const [asking, setAsking] = useState(null); // 'staff' | 'sign-out' | null
++    const signOut = () => setAsking('sign-out');
++    const signOutNow = async () => { await forgetTill(); base44.auth.logout(); };
+ 
+     const loadUserAndRestaurant = async () => {
+         const urlParams = new URLSearchParams(window.location.search);
+@@ -420,10 +430,13 @@ export default function POSDashboard() {
+         if (!tabAccess.has(activeTab)) setActiveTab(landingTab(tabAccess));
+     }, [tabAccess, activeTab]);
+     const goToTab = (tab) => { if (tabAccess.has(tab)) setActiveTab(tab); };
++    const clock = useStaffClock(restaurant?.id, activeStaffMember);
++    const switchStaff = () => setAsking('staff');
+     // Hand the till over: the previous person's signed session goes with them,
+     // so nothing the next person does (even signing in offline, which issues
+     // no new session) is recorded under their name.
+-    const switchStaff = () => {
++    const handOver = () => {
++        setAsking(null);
+         if (restaurant?.id) clearStaffSession(restaurant.id);
+         setActiveStaffMember(null);
+         setShowStaffLogin(true);
+@@ -459,7 +472,7 @@ export default function POSDashboard() {
+                 </div>
+                 <h2 className={`${t.text} text-2xl font-bold mb-2`}>POS Access Not Enabled</h2>
+                 <p className={`${t.textMuted} mb-8 max-w-sm`}>The POS module has not been enabled for your restaurant.</p>
+-                <Button onClick={signOut} className={isDark ? 'bg-gray-800 hover:bg-gray-700 text-white border border-gray-700' : 'bg-white hover:bg-gray-50 text-gray-900 border border-gray-200'}>
++                <Button onClick={signOutNow} className={isDark ? 'bg-gray-800 hover:bg-gray-700 text-white border border-gray-700' : 'bg-white hover:bg-gray-50 text-gray-900 border border-gray-200'}>
+                     Sign Out
+                 </Button>
+             </div>
+@@ -525,6 +538,9 @@ export default function POSDashboard() {
+                 onLogin={(staffMember) => {
+                     setActiveStaffMember(staffMember);
+                     setShowStaffLogin(false);
++                    if (restaurant.pos_auto_clock_in !== false) {
++                        clock.signIn(staffMember, { hasPin: staffList.find(s => s.id === staffMember.id)?.has_pin !== false });
++                    }
+                 }}
+             />
+             </PosDesignProvider>
+@@ -545,6 +561,19 @@ export default function POSDashboard() {
+             // fontFamily would override it, so the classic font is set only for classic.
+             style={{ ...(newDesign ? {} : { fontFamily: "'Inter', sans-serif" }), ...paletteStyle(posPalette) }}
+         >
++            {asking === 'staff' && activeStaffMember && (
++                <POSStaffSheet staff={activeStaffMember} clock={clock} isDark={isDark} hasOrder={cart.length > 0}
++                    onSwitch={handOver} onClose={() => setAsking(null)} />
++            )}
++            {asking === 'sign-out' && (
++                <POSConfirmDialog
++                    isDark={isDark}
++                    title="Sign the restaurant out of this till?"
++                    message={`The till stops until someone signs in with the restaurant account's email and password.${pendingCount > 0 ? ` ${pendingCount} sale${pendingCount === 1 ? ' is' : 's are'} still waiting to sync and will stay on this device.` : ''}${activeStaffMember ? ' To change who is serving, tap the name in the top bar instead.' : ''}`}
++                    confirmLabel="Sign out" cancelLabel="Stay signed in"
++                    onConfirm={signOutNow} onCancel={() => setAsking(null)}
++                />
++            )}
+             {/* Mounted at the POS root so an incoming order is caught whichever
+                 tab the cashier is on, not only when Queue is already open. */}
+             <POSNewOrderAlert
+@@ -587,6 +616,7 @@ export default function POSDashboard() {
+                     }}
+                     onKiosk={() => window.open(createPageUrl('KioskDashboard') + `?restaurant_id=${restaurant.id}`, '_blank')}
+                     staff={activeStaffMember}
++                    staffClock={clockLabel(clock.entry).state}
+                     onSwitchStaff={switchStaff}
+                     onSignOut={signOut}
+                     onClassicDesign={() => writeNewDesign(false)}
+@@ -840,7 +870,7 @@ export default function POSDashboard() {
+                 {activeTab === 'staff' && (
+                     <div className="h-full min-h-0 overflow-y-auto space-y-4 pb-4">
+                         {newDesign && <PosScreenHeader icon={UserCog} title="Staff" subtitle="Clock in and out, manage the team and see who is working" />}
+-                        <POSTimeClock restaurantId={restaurant.id} activeStaffMember={activeStaffMember} posTheme={posTheme} />
++                        <POSTimeClock clock={clock} activeStaffMember={activeStaffMember} posTheme={posTheme} />
+                         {can(PERMISSIONS.STAFF_MANAGE) && (
+                             <POSStaffManager restaurantId={restaurant.id} posTheme={posTheme} currentUser={user} canManage />
+                         )}
+@@ -861,9 +891,11 @@ export default function POSDashboard() {
+                                 onPaletteChange={setPosPalette}
+                             />
+                             <POSNewDesignSetting />
++                            <POSSalesScreenSettings restaurantId={restaurant.id} />
+                             <POSSoundSettings />
+                             <POSQuickSaleSettings restaurantId={restaurant.id} restaurant={restaurant} />
+                             <POSPermissionSettings restaurantId={restaurant.id} restaurant={restaurant} />
++                            <POSTimeClockSettings restaurantId={restaurant.id} restaurant={restaurant} onSaved={(patch) => setRestaurant(r => ({ ...r, ...patch }))} />
+                             <POSStaffMaintenance restaurantId={restaurant.id} />
+                             <POSPrinterSettings restaurantId={restaurant.id} />
+                             <POSKitchenStationSettings restaurantId={restaurant.id} restaurant={restaurant} />
