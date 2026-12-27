@@ -62,6 +62,15 @@ for (const v2 of [true, false]) describe(`${v2 ? 'new' : 'classic'} design`, () 
     await tap(/^Stay signed in$/); expect(fx.calls.some(c => c[0] === 'logout')).toBe(false);
   }, 40000);
 
+  it('a new order and a customer message get their own rows, between the menu and the screen, over neither', async () => {
+    setCase('banners'); setup(); fx.data.RestaurantMessage = []; fx.data.Order[2] = { ...fx.data.Order[2], created_date: new Date(Date.now() - 60000).toISOString() };
+    fx.data.Message = [{ id: 'msg1', order_id: 'o3', restaurant_id: 'r1', sender_type: 'customer', message: 'No onions please', is_read: false, created_date: new Date().toISOString() }];
+    await openTill(v2); fireEvent(window, new Event('focus')); await flush(120, 3);
+    const banners = [...document.querySelectorAll('[role="alert"]')]; expect(banners.some(b => /New online order/.test(b.textContent)), shown().slice(0, 300)).toBe(true); expect(banners.some(b => /Customer message/.test(b.textContent))).toBe(true);
+    const menu = v2 ? document.querySelector('header') : [...document.querySelectorAll('button.border-b-2')].pop(), screen = [...document.querySelectorAll('main')].pop(); const after = Node.DOCUMENT_POSITION_FOLLOWING;
+    for (const b of banners) { expect(b.className).not.toMatch(/\b(fixed|absolute)\b/); expect(menu.compareDocumentPosition(b) & after).toBeTruthy(); expect(b.compareDocumentPosition(screen) & after).toBeTruthy(); }
+  }, 40000);
+
   // ── 2. The change to give back ──────────────────────────────────────────────
   const payTen = async (opts) => {
     const restaurant = setup(opts); const done = vi.fn();

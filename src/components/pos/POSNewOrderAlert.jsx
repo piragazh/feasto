@@ -22,6 +22,9 @@ import { useMoney } from '@/lib/MoneyContext';
  *  - The tone repeats on an interval rather than playing once, because a single
  *    beep is easily missed in a busy kitchen. It stops as soon as the order is
  *    acknowledged or leaves pending (i.e. someone accepted it anywhere).
+ *  - It takes a row of its own under the menu. It used to float over the top of
+ *    the screen, where it hid Sales, Orders and the order type until someone
+ *    closed it - and could be tapped over a payment that was still saving.
  *  - An order nobody accepted on an earlier day is shown quietly, without the
  *    bell and not as "new" (src/lib/old-orders.js). It used to ring every time a
  *    till opened, for as long as it was left.
@@ -166,10 +169,10 @@ export default function POSNewOrderAlert({ restaurantId, onGoToQueue, onCountCha
             <div
                 role="status"
                 data-old-orders
-                className="fixed inset-x-0 top-0 z-[300] flex justify-center px-4 pt-3 pointer-events-none"
+                className="flex-shrink-0 px-4 pt-3"
             >
-                <div className="pointer-events-auto w-full max-w-2xl rounded-2xl border-2 border-amber-400 bg-amber-50 text-amber-950 shadow-lg">
-                    <div className="flex items-center gap-3 px-4 py-3">
+                <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 text-amber-950">
+                    <div className="flex items-center gap-3 px-4 py-1.5">
                         <Clock className="h-6 w-6 shrink-0 text-amber-700" />
                         <div className="flex-1 min-w-0">
                             <p className="font-bold text-base leading-tight">{old.length === 1 ? `Old ${what}` : `${old.length} old ${what}`}</p>
@@ -220,10 +223,10 @@ export default function POSNewOrderAlert({ restaurantId, onGoToQueue, onCountCha
     return (
         <div
             role="alert"
-            className="fixed inset-x-0 top-0 z-[300] flex justify-center px-4 pt-3 pointer-events-none"
+            className="flex-shrink-0 px-4 pt-3"
         >
-            <div className="pointer-events-auto w-full max-w-2xl rounded-2xl border-2 border-red-500 bg-red-600 shadow-2xl animate-pulse-alert">
-                <div className="flex items-center gap-3 px-4 py-3">
+            <div className="rounded-2xl border-2 border-red-500 bg-red-600 animate-pulse-alert">
+                <div className="flex items-center gap-3 px-4 py-1.5">
                     <Bell className="h-6 w-6 text-white shrink-0" />
                     <div className="flex-1 min-w-0 text-white">
                         <p className="font-bold text-base leading-tight">

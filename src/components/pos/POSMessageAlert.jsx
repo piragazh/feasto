@@ -7,11 +7,11 @@ const REPEAT_MS = 20000;
 
 /**
  * Rings and shows a banner when a customer sends a message, whichever screen the till is
- * on. Blue, below the red new-order banner, with its own chime, so staff can tell the two
+ * on. Blue, in the row below the red new-order banner, with its own chime, so staff can tell the two
  * apart by ear. It rings until someone opens the message (on any till, tablet or
  * dashboard) or closes the banner; the Messages badge stays until it is read.
  */
-export default function POSMessageAlert({ unread, onOpen, belowTabs = false }) {
+export default function POSMessageAlert({ unread, onOpen }) {
     const [dismissed, setDismissed] = useState(() => new Set());
     const waiting = toAlert(unread, dismissed);
     const newest = waiting[0];
@@ -27,8 +27,8 @@ export default function POSMessageAlert({ unread, onOpen, belowTabs = false }) {
     const more = waiting.length - 1;
 
     return (
-        <div role="alert" className={`fixed inset-x-0 ${belowTabs ? 'top-32' : 'top-20'} z-[290] flex justify-center px-4 pointer-events-none`}>
-            <div className="pointer-events-auto w-full max-w-2xl rounded-2xl border-2 border-blue-400 bg-blue-700 text-white shadow-2xl flex items-center gap-3 px-4 py-3">
+        <div role="alert" className="flex-shrink-0 px-4 pt-3">
+            <div className="rounded-2xl border-2 border-blue-400 bg-blue-700 text-white flex items-center gap-3 px-4 py-1.5">
                 <MessageSquare className="h-6 w-6 shrink-0" aria-hidden="true" />
                 <div className="flex-1 min-w-0">
                     <p className="font-bold text-base leading-tight">

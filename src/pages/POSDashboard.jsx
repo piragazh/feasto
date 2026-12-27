@@ -574,20 +574,6 @@ export default function POSDashboard() {
                     onConfirm={signOutNow} onCancel={() => setAsking(null)}
                 />
             )}
-            {/* Mounted at the POS root so an incoming order is caught whichever
-                tab the cashier is on, not only when Queue is already open. */}
-            <POSNewOrderAlert
-                restaurantId={restaurant.id}
-                onGoToQueue={() => setActiveTab('queue')}
-                onCountChange={setPendingOnlineCount}
-            />
-            {mayMessage && (
-                <POSMessageAlert
-                    belowTabs={!newDesign}
-                    unread={activeTab === 'messages' ? unreadMessages.filter(m => m.order_id !== openMessageOrder) : unreadMessages}
-                    onOpen={(orderId) => { setOpenMessageOrder(orderId); setActiveTab('messages'); }}
-                />
-            )}
             {newDesign ? (
                 <POSHeaderV2
                     restaurant={restaurant}
@@ -801,6 +787,21 @@ export default function POSDashboard() {
             </div>
 
             </>)}
+
+            {/* Mounted at the POS root so an incoming order is caught whichever
+                tab the cashier is on, not only when Queue is already open. Between the
+                menu and the screen, so they never cover a button of either. */}
+            <POSNewOrderAlert
+                restaurantId={restaurant.id}
+                onGoToQueue={() => setActiveTab('queue')}
+                onCountChange={setPendingOnlineCount}
+            />
+            {mayMessage && (
+                <POSMessageAlert
+                    unread={activeTab === 'messages' ? unreadMessages.filter(m => m.order_id !== openMessageOrder) : unreadMessages}
+                    onOpen={(orderId) => { setOpenMessageOrder(orderId); setActiveTab('messages'); }}
+                />
+            )}
 
             {/* ── Content ── */}
             <main className={`flex-1 min-h-0 p-4 overflow-hidden ${newDesign ? 'bg-pos-ground' : t.bg}`}>

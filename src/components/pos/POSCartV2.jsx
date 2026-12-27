@@ -31,7 +31,7 @@ export default function POSCartV2({ t, isDark, optimisticCart, orderType, select
                 <span className="text-sm font-semibold text-pos-muted">{units} {units === 1 ? 'item' : 'items'}</span>
             </div>
             <div className={`flex-1 min-h-0 flex flex-col ${locked ? 'pointer-events-none' : ''}`} inert={locked ? '' : undefined}>
-                <ul className="flex-1 min-h-0 overflow-y-auto px-4">
+                <ul className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pos-scroll px-4">
                     {empty && <li className="py-16 text-center text-base font-semibold text-pos-muted">Tap an item to start the order</li>}
                     {optimisticCart.map(item => (
                         <POSCartLineV2 key={item.id} item={item} color={colorOf(item)} onEdit={canEdit(item) ? () => onEditItem(item) : null}

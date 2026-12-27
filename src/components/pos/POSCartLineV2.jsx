@@ -26,13 +26,16 @@ export default function POSCartLineV2({ item, color, onEdit, onDecrease, onIncre
                 </div>
                 <span className="text-base font-extrabold tabular-nums">{money(unit * item.quantity)}</span>
             </div>
-            <div className="flex items-center gap-1 mt-2 pl-[22px]">
+            {/* Wraps: on a small till the column is too narrow for both halves, and
+                Remove was pushed out of it. */}
+            <div className="flex flex-wrap items-center gap-1 mt-2">
                 <button type="button" onClick={onDecrease} aria-label={`Decrease quantity of ${item.name}`} className={STEP}><Minus className="h-5 w-5" /></button>
                 <span className="w-8 text-center text-lg font-extrabold tabular-nums">{item.quantity}</span>
                 <button type="button" onClick={onIncrease} aria-label={`Increase quantity of ${item.name}`} className={STEP}><Plus className="h-5 w-5" /></button>
-                <span className="flex-1" />
-                {onEdit && <button type="button" onClick={onEdit} aria-label={`Change options for ${item.name}`} className={`${POS_FOCUS} h-11 px-2 rounded-xl text-sm font-bold text-accent-400 hover:bg-pos-ground`}>Change</button>}
-                <button type="button" onClick={onRemove} aria-label={`Remove ${item.name}`} className={`${POS_FOCUS} w-11 h-11 flex-shrink-0 rounded-xl text-pos-muted hover:bg-pos-ground flex items-center justify-center`}><X className="h-5 w-5" /></button>
+                <span className="ml-auto flex items-center gap-1">
+                    {onEdit && <button type="button" onClick={onEdit} aria-label={`Change options for ${item.name}`} className={`${POS_FOCUS} h-11 px-2 rounded-xl text-sm font-bold text-accent-400 hover:bg-pos-ground`}>Change</button>}
+                    <button type="button" onClick={onRemove} aria-label={`Remove ${item.name}`} className={`${POS_FOCUS} w-11 h-11 flex-shrink-0 rounded-xl text-pos-muted hover:bg-pos-ground flex items-center justify-center`}><X className="h-5 w-5" /></button>
+                </span>
             </div>
         </li>
     );
