@@ -173,6 +173,10 @@ export async function getCachedTables(restaurantId) {
     return promisify(index.getAll(restaurantId));
 }
 
+// Saved sales come back sorted by their random key. They are sent in the order
+// they were taken, so the kitchen and every list get them in that order.
+const oldestFirst = (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at);
+
 // ─── Pending Orders ──────────────────────────────────────────────────────────
 
 /** A fresh idempotency key for one sale (see POSPayment saleIdRef). */
@@ -238,7 +242,7 @@ export async function getAllPendingUnsynced() {
     const db = await openDB();
     const store = txStore(db, STORES.PENDING_ORDERS);
     const all = await promisify(store.getAll());
-    return all.filter(o => !o.synced);
+    return all.filter(o => !o.synced).sort(oldestFirst);
 }
 
 /**
@@ -439,7 +443,7 @@ export async function getAllPendingTableOrders() {
     const db = await openDB();
     const store = txStore(db, STORES.PENDING_TABLE_ORDERS);
     const all = await promisify(store.getAll());
-    return all.filter(o => !o.synced);
+    return all.filter(o => !o.synced).sort(oldestFirst);
 }
 
 export async function markTableOrderSynced(offline_id) {

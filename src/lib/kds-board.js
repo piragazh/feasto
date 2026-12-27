@@ -10,6 +10,7 @@
  */
 import { isAwaitingKioskPayment } from './kiosk-payment.js';
 import { courseOf } from './pos-course-logic.js';
+import { saleTime } from './saleTime.js';
 
 export const ACTIVE_STATUSES = ['pending', 'confirmed', 'preparing', 'ready_for_collection', 'out_for_delivery', 'new'];
 export const KIOSK_ACTIVE_STATUSES = ['new', 'confirmed', 'preparing', 'ready'];
@@ -41,7 +42,7 @@ export function isOnKitchenBoard(order) {
 // back the old state (an order the chef just started jumps back to New).
 
 /** Oldest first: cook in the order it was placed. */
-export const byPlacedTime = (a, b) => new Date(a.created_date) - new Date(b.created_date);
+export const byPlacedTime = (a, b) => new Date(saleTime(a)) - new Date(saleTime(b));
 
 /**
  * The board after a fetched snapshot, without undoing newer live events.
@@ -318,7 +319,7 @@ export function isScheduledLater(order, now = Date.now(), leadMins = 20) {
  * for 7pm placed at noon is not "7 hours late" at 7pm.
  */
 export function ticketStart(order, leadMins = 20) {
-    return Math.max(ms(order?.created_date), dueAt(order, leadMins), ms(kitchenCycle(order)));
+    return Math.max(ms(saleTime(order)), dueAt(order, leadMins), ms(kitchenCycle(order)));
 }
 
 // ── What is on the ticket ───────────────────────────────────────────────────

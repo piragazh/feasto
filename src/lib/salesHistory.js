@@ -9,14 +9,10 @@
  */
 import { base44 } from '@/api/base44Client';
 
+export { saleTime } from './saleTime.js';
+
 const PAGE = 1000;
 const MAX_PAGES = 60;
-
-/**
- * When a sale was made. An order kept on a till with no connection is created
- * on the server when it syncs, which can be the next day.
- */
-export const saleTime = (order) => (order?.offline_created && order.offline_created_at) || order?.created_date || null;
 
 /**
  * Every order made since `since` (Date), newest first; since = null reads them all.

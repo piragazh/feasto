@@ -20,12 +20,15 @@ import usePermissionGate from '@/lib/usePermissionGate';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import POSKioskPaymentLane, { isAwaitingKioskPayment } from './POSKioskPaymentLane';
 import UberPushWarning from './UberPushWarning';
-import { statusUpdateFor } from '@/lib/kds-board';
+import { statusUpdateFor, byPlacedTime } from '@/lib/kds-board';
+import { saleTime } from '@/lib/saleTime';
 import { PERMISSIONS } from '@/lib/posPermissions';
 import { formatMoney } from '@/lib/money';
 import { printOrderTicket } from '@/lib/printUtils';
 import { orderSourceKey, sourceCounts } from '@/lib/order-source';
 import { updateRecord } from '@/lib/restaurantData';
+
+const newestFirst = (orders) => [...(orders || [])].sort((a, b) => byPlacedTime(b, a));
 
 export default function POSOrderQueue({ restaurantId, posTheme = 'dark', restaurant, activeStaffMember, terminal = null }) {
     const isDark = posTheme === 'dark';
@@ -133,6 +136,8 @@ function SourceBadge({ order }) {
         queryFn: () => base44.entities.Order.filter({ restaurant_id: restaurantId, status: { $in: ['pending', 'confirmed', 'preparing', 'ready_for_collection', 'out_for_delivery'] } }, '-created_date', 100),
         enabled: !!restaurantId,
         refetchInterval: 5000,
+        // Newest first by when it was sold: offline sales sync later.
+        select: newestFirst,
     });
 
     // New POS design (per-till switch). Search filters as you type.
@@ -372,7 +377,7 @@ function SourceBadge({ order }) {
 
         const ticket = (order) => {
             const stage = stageOf(order);
-            const mins = Math.max(0, Math.floor((Date.now() - new Date(order.created_date).getTime()) / 60000));
+            const mins = Math.max(0, Math.floor((Date.now() - new Date(saleTime(order)).getTime()) / 60000));
             const waitTone = isFinished(order) ? 'neutral' : mins >= 25 ? 'danger' : mins >= 15 ? 'warning' : 'neutral';
             const who = order.guest_name || order.customer_name || (order.table_number ? `Table ${order.table_number}` : null);
             const action = !isFinished(order) && nextAction(order, stage);
@@ -638,7 +643,7 @@ function SourceBadge({ order }) {
                                                     </p>
                                                 </div>
                                                 <p className={`${t.textMuted} text-xs mt-0.5`}>
-                                                    {new Date(order.created_date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                    {new Date(saleTime(order)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                                     {order.table_number ? ` · Table ${order.table_number}` : ''}
                                                 </p>
                                             </div>

@@ -166,6 +166,9 @@ describe('opening the till', () => {
     setCase('sign out'); setup(); const r = await open(); const db = await import('@/components/pos/POSOfflineDB.jsx');
     expect(await db.readDeviceNote('till_start')).toBeTruthy();
     fireEvent.click(document.querySelector('[aria-label="Sign out"]')); await flush(80, 1);
+    // It asks first: until that is answered the till, and its copy, stay.
+    expect(await db.readDeviceNote('till_start')).toBeTruthy(); expect(fx.calls.some(c => c[0] === 'logout')).toBe(false);
+    fireEvent.click([...document.querySelectorAll('[role="dialog"] button, [role="alertdialog"] button')].find(b => b.textContent.trim() === 'Sign out')); await flush(80, 1);
     expect(await db.readDeviceNote('till_start')).toBeNull(); expect(fx.calls.some(c => c[0] === 'logout')).toBe(true); r.unmount();
     setup(); const again = await open(); expect(await db.readDeviceNote('till_start')).toBeTruthy(); again.unmount();
     const { base44 } = await import('./mockbase44.js'); const me = base44.auth.me; base44.auth.me = async () => { throw Object.assign(new Error('Unauthorized'), { status: 401 }); };
