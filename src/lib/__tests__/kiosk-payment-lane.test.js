@@ -67,7 +67,7 @@ describe('which orders alert the till', () => {
 
 import { findByOrderNumber, functionErrorMessage } from '../kiosk-payment.js';
 import { AxiosError } from 'axios';
-import { createAxiosClient } from '@base44/sdk/dist/utils/axios-client.js';
+import { createAxiosClient } from '@base44/sdk/dist/utils/axios-client';
 
 /**
  * Fail a request through the REAL SDK client, so the test sees exactly the

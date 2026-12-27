@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { AxiosError } from 'axios';
-import { createAxiosClient } from '@base44/sdk/dist/utils/axios-client.js';
+import { createAxiosClient } from '@base44/sdk/dist/utils/axios-client';
 import { staffErrorMessage, functionErrorMessage } from '../function-errors.js';
 
 /**
