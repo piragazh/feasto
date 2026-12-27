@@ -1,0 +1,784 @@
+diff --git a/base44/entities/Restaurant.jsonc b/base44/entities/Restaurant.jsonc
+index 048699b..c171641 100644
+--- a/base44/entities/Restaurant.jsonc
++++ b/base44/entities/Restaurant.jsonc
+@@ -655,6 +655,10 @@
+       "type": "boolean",
+       "description": "Whether the till also offers a tip on takeaway sales. Not set = no."
+     },
++    "pos_auto_clock_in": {
++      "type": "boolean",
++      "description": "Whether signing in to a till with a PIN also clocks the person in. Not set = yes."
++    },
+     "kds_stations": {
+       "type": "array",
+       "description": "Kitchen display stations (Kitchen, Parcel counter, Cocktail bar...). Each kitchen screen picks one. Lines are routed by menu category and optionally order type; lines no station claims go to the default station. See src/lib/kds-stations.js.",
+diff --git a/base44/functions/posTimeClock/entry.ts b/base44/functions/posTimeClock/entry.ts
+index a4da564..09dfaf9 100644
+--- a/base44/functions/posTimeClock/entry.ts
++++ b/base44/functions/posTimeClock/entry.ts
+@@ -17,11 +17,20 @@
+  *
+  * ACTIONS
+  *   status       → the caller's open shift, if any
+- *   clock_in     → start a shift
++ *   clock_in     → start a shift. With auto: true (sent when someone signs in to
++ *                  a till) it never complains: a shift already running is left
++ *                  alone, and signing back in just after clocking out does not
++ *                  start a new one.
+  *   break_start  → begin an unpaid break
+  *   break_end    → end it; its length is added to break_minutes
+  *   clock_out    → end the shift (ends any running break first)
+  *   correct      → manager edits an entry's times, with a reason
++ *
++ * A FORGOTTEN CLOCK-OUT
++ *   An open shift older than 16 hours is one somebody forgot to finish. It is
++ *   not "clocked in": treated as such, it would swallow the next day's shift.
++ *   It stays open, with no made-up finish time, until a manager corrects it, and
++ *   is returned as `forgotten` so the till can say so.
+  */
+ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
+ 
+@@ -62,6 +71,15 @@ const roleHas = (perms, role, p) => {
+     return Array.isArray(map[role]) && map[role].includes(p);
+ };
+ 
++// Mirrors FORGOTTEN_CLOCK_OUT_HOURS in src/lib/pos-labour-logic.js
++// (scripts/check-time-clock.mjs holds the two together).
++const FORGOTTEN_CLOCK_OUT_HOURS = 16;
++const isForgotten = (e) => (Date.now() - new Date(e.clock_in).getTime()) / 3600000 > FORGOTTEN_CLOCK_OUT_HOURS;
++
++// Signing in again this soon after clocking out is popping back to the till, not
++// a new shift. Staff can still press Clock in themselves.
++const BACK_AGAIN_MINUTES = 30;
++
+ const minutesBetween = (a, b) => Math.max(0, Math.floor((new Date(b).getTime() - new Date(a).getTime()) / 60000));
+ 
+ async function audit(base44, entry) {
+@@ -101,21 +119,35 @@ Deno.serve(async (req) => {
+         }
+ 
+         const now = new Date().toISOString();
+-        const openShift = async (staffId) => {
+-            const rows = await base44.asServiceRole.entities.TimeEntry.filter({
++        const openShifts = async (staffId) => {
++            const rows = (await base44.asServiceRole.entities.TimeEntry.filter({
+                 restaurant_id, staff_id: staffId, status: 'open',
+-            });
+-            return rows?.[0] || null;
++            }, '-clock_in', 20)) || [];
++            return {
++                entry: rows.find((e) => !isForgotten(e)) || null,
++                forgotten: rows.find(isForgotten) || null,
++            };
+         };
+ 
+         if (action === 'status') {
+-            return Response.json({ entry: await openShift(staff.staff_id) });
++            return Response.json(await openShifts(staff.staff_id));
+         }
+ 
+         if (action === 'clock_in') {
+-            if (await openShift(staff.staff_id)) {
++            const auto = body.auto === true;
++            const { entry: running, forgotten } = await openShifts(staff.staff_id);
++            if (running) {
++                if (auto) return Response.json({ entry: running, forgotten, already: true });
+                 return Response.json({ error: 'You are already clocked in.' }, { status: 409 });
+             }
++            if (auto) {
++                const [last] = (await base44.asServiceRole.entities.TimeEntry.filter({
++                    restaurant_id, staff_id: staff.staff_id, status: 'closed',
++                }, '-clock_out', 1)) || [];
++                if (last?.clock_out && minutesBetween(last.clock_out, now) < BACK_AGAIN_MINUTES) {
++                    return Response.json({ entry: null, forgotten, clocked_out_at: last.clock_out });
++                }
++            }
+             const entry = await base44.asServiceRole.entities.TimeEntry.create({
+                 restaurant_id, staff_id: staff.staff_id, staff_name: staff.staff_name, staff_role: staff.role,
+                 clock_in: now, break_minutes: 0, status: 'open',
+@@ -123,12 +155,13 @@ Deno.serve(async (req) => {
+             await audit(base44, {
+                 restaurant_id, action: 'clock.in', outcome: 'allowed',
+                 staff_id: staff.staff_id, staff_name: staff.staff_name, staff_role: staff.role,
++                ...(auto ? { detail: 'Clocked in by signing in to the till' } : {}),
+             });
+-            return Response.json({ entry });
++            return Response.json({ entry, forgotten });
+         }
+ 
+         if (action === 'break_start' || action === 'break_end' || action === 'clock_out') {
+-            const entry = await openShift(staff.staff_id);
++            const { entry } = await openShifts(staff.staff_id);
+             if (!entry) return Response.json({ error: 'You are not clocked in.' }, { status: 409 });
+ 
+             if (action === 'break_start') {
+diff --git a/base44/functions/updateRestaurantSettings/entry.ts b/base44/functions/updateRestaurantSettings/entry.ts
+index 0b7be25..7f0510d 100644
+--- a/base44/functions/updateRestaurantSettings/entry.ts
++++ b/base44/functions/updateRestaurantSettings/entry.ts
+@@ -112,6 +112,8 @@ const ALLOWED_FIELDS = new Set([
+     // When the till offers a tip
+     'tips_enabled',
+     'tips_on_takeaway',
++    // Signing in to a till starts the shift
++    'pos_auto_clock_in',
+ ]);
+ 
+ // ── Brand Studio validation ──────────────────────────────────────────────────
+@@ -453,7 +455,7 @@ Deno.serve(async (req) => {
+             }
+         }
+ 
+-        for (const flag of ['tips_enabled', 'tips_on_takeaway']) {
++        for (const flag of ['tips_enabled', 'tips_on_takeaway', 'pos_auto_clock_in']) {
+             if (flag in safeUpdates) safeUpdates[flag] = safeUpdates[flag] === true;
+         }
+ 
+diff --git a/package.json b/package.json
+index f98dd35..2aa0af9 100644
+--- a/package.json
++++ b/package.json
+@@ -11,7 +11,7 @@
+     "typecheck": "tsc -p ./jsconfig.json",
+     "test": "vitest run",
+     "test:watch": "vitest",
+-    "check:mirrors": "node scripts/check-mirrors.mjs && node scripts/check-schedule-parity.mjs && node scripts/check-cash-parity.mjs && node scripts/check-stock-parity.mjs && node scripts/check-checkout-pricing.mjs && node scripts/check-checkout-handler.mjs && node scripts/check-coupon-usage.mjs && TZ=UTC node scripts/check-promotion-dates.mjs && TZ=Europe/London node scripts/check-timestamps.mjs && TZ=UTC node scripts/check-coupon-dates.mjs && node scripts/check-allergen-ticket.mjs && node scripts/check-course-parity.mjs && node scripts/check-loyalty-identity.mjs && node scripts/check-loyalty-merge.mjs && node scripts/check-loyalty-race.mjs && node scripts/check-loyalty-backfill.mjs && node scripts/check-loyalty-reverse.mjs && node scripts/check-loyalty-reconcile.mjs && node scripts/check-uber-push.mjs && node scripts/check-uber-webhook.mjs && node scripts/check-uber-connect.mjs && node scripts/check-print-queue.mjs && node scripts/check-kiosk-payment.mjs && node scripts/check-kiosk-expiry.mjs && node scripts/check-kiosk-numbers.mjs && node scripts/check-kiosk-counter-cap.mjs && node scripts/check-kiosk-qr.mjs && node scripts/check-payment-audit.mjs && node scripts/check-order-route.mjs && node scripts/check-order-alerts.mjs && node scripts/check-missed-orders.mjs && node scripts/check-item-pricing.mjs && node scripts/check-workflow-payloads.mjs && node scripts/check-tailwind-accent.mjs && node scripts/check-item-availability.mjs && node scripts/check-pos-design.mjs && node scripts/check-ai-core-parity.mjs && node scripts/check-ai-core-scenarios.mjs && node scripts/check-ai-channels.mjs && node scripts/check-region.mjs && node scripts/check-table-settlement.mjs && node scripts/check-offline-sale.mjs && node scripts/check-till-offline.mjs && node scripts/check-ready-print.mjs && node scripts/check-pos-loyalty.mjs && node scripts/check-loyalty-stamps.mjs && node scripts/check-printer-text.mjs && node scripts/check-restaurant-data.mjs && node scripts/check-guest-orders.mjs && node scripts/check-order-read-rule.mjs && node scripts/check-internal-only.mjs && node scripts/check-sms-codes.mjs",
++    "check:mirrors": "node scripts/check-mirrors.mjs && node scripts/check-schedule-parity.mjs && node scripts/check-cash-parity.mjs && node scripts/check-time-clock.mjs && node scripts/check-stock-parity.mjs && node scripts/check-checkout-pricing.mjs && node scripts/check-checkout-handler.mjs && node scripts/check-coupon-usage.mjs && TZ=UTC node scripts/check-promotion-dates.mjs && TZ=Europe/London node scripts/check-timestamps.mjs && TZ=UTC node scripts/check-coupon-dates.mjs && node scripts/check-allergen-ticket.mjs && node scripts/check-course-parity.mjs && node scripts/check-loyalty-identity.mjs && node scripts/check-loyalty-merge.mjs && node scripts/check-loyalty-race.mjs && node scripts/check-loyalty-backfill.mjs && node scripts/check-loyalty-reverse.mjs && node scripts/check-loyalty-reconcile.mjs && node scripts/check-uber-push.mjs && node scripts/check-uber-webhook.mjs && node scripts/check-uber-connect.mjs && node scripts/check-print-queue.mjs && node scripts/check-kiosk-payment.mjs && node scripts/check-kiosk-expiry.mjs && node scripts/check-kiosk-numbers.mjs && node scripts/check-kiosk-counter-cap.mjs && node scripts/check-kiosk-qr.mjs && node scripts/check-payment-audit.mjs && node scripts/check-order-route.mjs && node scripts/check-order-alerts.mjs && node scripts/check-missed-orders.mjs && node scripts/check-item-pricing.mjs && node scripts/check-workflow-payloads.mjs && node scripts/check-tailwind-accent.mjs && node scripts/check-item-availability.mjs && node scripts/check-pos-design.mjs && node scripts/check-ai-core-parity.mjs && node scripts/check-ai-core-scenarios.mjs && node scripts/check-ai-channels.mjs && node scripts/check-region.mjs && node scripts/check-table-settlement.mjs && node scripts/check-offline-sale.mjs && node scripts/check-till-offline.mjs && node scripts/check-ready-print.mjs && node scripts/check-pos-loyalty.mjs && node scripts/check-loyalty-stamps.mjs && node scripts/check-printer-text.mjs && node scripts/check-restaurant-data.mjs && node scripts/check-guest-orders.mjs && node scripts/check-order-read-rule.mjs && node scripts/check-internal-only.mjs && node scripts/check-sms-codes.mjs",
+     "preflight": "npm run test && npm run check:mirrors && npm run build",
+     "preview": "vite preview"
+   },
+diff --git a/scripts/check-time-clock.mjs b/scripts/check-time-clock.mjs
+new file mode 100644
+index 0000000..5148722
+--- /dev/null
++++ b/scripts/check-time-clock.mjs
+@@ -0,0 +1,128 @@
++#!/usr/bin/env node
++/**
++ * check-time-clock.mjs - clocking in and out (posTimeClock).
++ *
++ * Runs the REAL function against an in-memory database. These are pay records,
++ * and signing in to a till now starts a shift by itself, so what must hold is:
++ * one sign-in never makes two shifts, a clock-out someone forgot never swallows
++ * the next day's shift, and popping back in after finishing is not a new shift.
++ */
++import { build } from 'esbuild';
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import { webcrypto, createHmac } from 'node:crypto';
++import { pathToFileURL, fileURLToPath } from 'node:url';
++import { FORGOTTEN_CLOCK_OUT_HOURS } from '../src/lib/pos-labour-logic.js';
++
++const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
++globalThis.crypto ||= webcrypto;
++const SECRET = 'test-secret';
++let handler;
++globalThis.Deno = { env: { get: (k) => (k === 'STAFF_SESSION_SECRET' ? SECRET : undefined) }, serve: (h) => { handler = h; } };
++const file = path.join(root, 'base44/functions/posTimeClock/entry.ts');
++const out = path.join(os.tmpdir(), `clock-${process.pid}.mjs`);
++await build({
++    entryPoints: [file], bundle: true, format: 'esm', platform: 'node', logLevel: 'error', outfile: out,
++    plugins: [{ name: 'fake', setup(b) {
++        b.onResolve({ filter: /^npm:@base44\/sdk/ }, () => ({ path: 'sdk', namespace: 'fake' }));
++        b.onLoad({ filter: /.*/, namespace: 'fake' }, () => ({ contents: 'export const createClientFromRequest = () => globalThis.__client;' }));
++    } }],
++});
++await import(pathToFileURL(out).href);
++fs.rmSync(out, { force: true });
++
++const results = [];
++const ck = (name, ok, extra = '') => { results.push(!!ok); if (!ok || process.argv.includes('-v')) console.log(`  ${ok ? '✓' : '✗ WRONG'}  ${name}${ok ? '' : `  ${JSON.stringify(extra)}`}`); };
++
++let db;
++const table = (name) => ({
++    filter: async (q = {}, sort, limit) => {
++        let rows = structuredClone((db[name] || []).filter((r) => Object.entries(q).every(([k, v]) => r[k] === v)));
++        if (sort) { const desc = sort.startsWith('-'), k = sort.replace(/^-/, ''); rows.sort((a, b) => (a[k] > b[k] ? 1 : a[k] < b[k] ? -1 : 0) * (desc ? -1 : 1)); }
++        return limit ? rows.slice(0, limit) : rows;
++    },
++    create: async (d) => { const r = { id: `n${db[name].length}`, ...d }; db[name].push(r); return r; },
++    update: async (id, d) => { const r = db[name].find((x) => x.id === id); Object.assign(r, structuredClone(d)); return structuredClone(r); },
++});
++globalThis.__client = {
++    auth: { me: async () => ({ email: 'o@x', role: 'admin' }) },
++    asServiceRole: { entities: new Proxy({}, { get: (_, n) => table(n) }) },
++};
++const token = (staff_id, role = 'cashier') => {
++    const body = Buffer.from(JSON.stringify({ staff_id, staff_name: staff_id, role, restaurant_id: 'r1', exp: new Date(Date.now() + 3600e3).toISOString() })).toString('base64');
++    return `${body}.${createHmac('sha256', SECRET).update(body).digest('hex')}`;
++};
++const call = async (action, extra = {}, who = 'sam') => {
++    const res = await handler(new Request('http://x', { method: 'POST', body: JSON.stringify({ action, restaurant_id: 'r1', staff_session: who && token(who, extra.role), ...extra }) }));
++    return { status: res.status, ...(await res.json()) };
++};
++const ago = (hours) => new Date(Date.now() - hours * 3600e3).toISOString();
++const shift = (over) => ({ restaurant_id: 'r1', staff_id: 'sam', staff_name: 'sam', break_minutes: 0, status: 'open', ...over });
++const reset = (entries = []) => { db = { TimeEntry: entries.map((e, i) => shift({ id: `e${i}`, ...e })), PosAuditLog: [], Restaurant: [{ id: 'r1' }], RestaurantManager: [] }; };
++const mine = () => db.TimeEntry.filter((e) => e.staff_id === 'sam');
++
++// ── Signing in ────────────────────────────────────────────────────────────────
++reset();
++let r = await call('clock_in', { auto: true });
++ck('signing in starts a shift', r.status === 200 && r.entry?.status === 'open' && mine().length === 1, r);
++r = await call('clock_in', { auto: true });
++ck('signing in again on the same shift changes nothing', r.status === 200 && r.already === true && r.entry?.id === mine()[0].id && mine().length === 1, r);
++r = await call('clock_in');
++ck('pressing Clock in twice still says so', r.status === 409 && mine().length === 1, r);
++
++// ── A clock-out somebody forgot ───────────────────────────────────────────────
++reset([{ clock_in: ago(26) }]);
++r = await call('clock_in', { auto: true });
++ck("yesterday's forgotten shift does not swallow today's", r.status === 200 && !r.already && mine().length === 2 && r.entry?.id !== 'e0', r);
++ck('and the till is told which shift was never finished', r.forgotten?.clock_in === db.TimeEntry[0].clock_in, r);
++ck('which stays open, with no made-up finish time', db.TimeEntry[0].status === 'open' && !db.TimeEntry[0].clock_out);
++r = await call('status');
++ck("the clock shows today's shift, not yesterday's", r.entry?.id === mine()[1]?.id, r);
++r = await call('clock_out');
++ck("clocking out closes today's shift only", r.entry?.id === mine()[1]?.id && mine()[1]?.status === 'closed' && db.TimeEntry[0].status === 'open', r);
++
++reset([{ clock_in: ago(26) }]);
++r = await call('status');
++ck('a forgotten shift alone is not "clocked in"', r.entry === null && r.forgotten?.id === 'e0', r);
++r = await call('clock_out');
++ck('and cannot be closed as a 26 hour shift', r.status === 409 && db.TimeEntry[0].status === 'open', r);
++reset([{ clock_in: ago(FORGOTTEN_CLOCK_OUT_HOURS - 0.1) }]);
++r = await call('clock_in', { auto: true });
++ck('a long shift under the limit is still the same shift', r.already === true && mine().length === 1, r);
++reset([{ clock_in: ago(FORGOTTEN_CLOCK_OUT_HOURS + 0.1) }]);
++r = await call('clock_in', { auto: true });
++ck('the limit is the one the labour report uses', !r.already && mine().length === 2, r);
++
++// ── Back in just after finishing ──────────────────────────────────────────────
++reset([{ clock_in: ago(8), clock_out: ago(0.1), status: 'closed' }]);
++r = await call('clock_in', { auto: true });
++ck('signing in minutes after clocking out is not a new shift', r.status === 200 && r.entry === null && r.clocked_out_at === db.TimeEntry[0].clock_out && mine().length === 1, r);
++r = await call('clock_in');
++ck('but they can start one themselves', r.status === 200 && r.entry?.status === 'open' && mine().length === 2, r);
++reset([{ clock_in: ago(8), clock_out: ago(3), status: 'closed' }]);
++r = await call('clock_in', { auto: true });
++ck('the evening half of a split shift starts by itself', r.entry?.status === 'open' && mine().length === 2, r);
++
++// ── Who ───────────────────────────────────────────────────────────────────────
++reset([{ staff_id: 'ana', clock_in: ago(1) }]);
++r = await call('clock_in', { auto: true });
++ck("someone else's shift is not theirs", !r.already && mine().length === 1, r);
++r = await call('clock_in', { auto: true }, null);
++ck('no signed session, no clock-in', r.status === 401, r);
++r = await call('clock_in', { auto: true, staff_id: 'ana' });
++ck('a name in the request is ignored', r.entry?.staff_id === 'sam', r);
++
++// ── Breaks, and a manager adding a forgotten finish time ──────────────────────
++reset([{ clock_in: ago(2) }]);
++await call('break_start'); db.TimeEntry[0].on_break_since = ago(0.5);
++r = await call('clock_out');
++ck('a running break is taken off when they clock out', r.entry?.break_minutes === 30 && !r.entry?.on_break_since, r);
++reset([{ clock_in: ago(26) }]);
++const finish = ago(18);
++r = await call('correct', { entry_id: 'e0', clock_out: finish, reason: 'Forgot', role: 'manager' }, 'mo');
++ck('a manager can add the finish time', r.status === 200 && db.TimeEntry[0].status === 'closed' && db.TimeEntry[0].clock_out === finish && db.TimeEntry[0].edited_by_name === 'mo', r);
++
++const bad = results.filter((x) => !x).length;
++console.log(`time clock: ${results.length} checks, ${bad} wrong`);
++process.exit(bad ? 1 : 0);
+diff --git a/scripts/pos-smoke/till-improvements.smoke.jsx b/scripts/pos-smoke/till-improvements.smoke.jsx
+new file mode 100644
+index 0000000..5353dea
+--- /dev/null
++++ b/scripts/pos-smoke/till-improvements.smoke.jsx
+@@ -0,0 +1,223 @@
++import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
++import React from 'react';
++import { fireEvent } from '@testing-library/react';
++import { fx } from './mockbase44.js';
++import { makeRestaurant, makeData, staff, restaurantData, verifyStaffPin } from './fixtures.js';
++import { problems, setCase, installConsole, mount, flush, act, cleanup } from './harness.jsx';
++vi.mock('@/api/base44Client', async () => {
++  const m = await import('./mockbase44.js');
++  const functions = { invoke: async (name, args) => { m.fx.calls.push(['invoke', name, args]); const h = m.fx.fn[name]; return { data: h ? await h(args) : { success: true } }; } };
++  const base44 = { ...m.base44, functions }; return { base44, default: base44 };
++});
++const toasts = []; vi.mock('sonner', () => { const t = (kind) => (text, opts) => { toasts.push({ kind, text: String(text), opts }); }; const toast = Object.assign(t('plain'), Object.fromEntries(['success', 'error', 'warning', 'info', 'message'].map(k => [k, t(k)]))); return { toast, Toaster: () => null }; });
++
++const shown = () => document.body.textContent.replace(/\s+/g, ' ');
++const button = (re) => [...document.querySelectorAll('button')].filter(b => re.test((b.getAttribute('aria-label') || b.textContent || '').replace(/\s+/g, ' ').trim()) && !b.disabled).pop();
++const tap = async (re, ms = 60) => { const b = button(re); expect(b, `button ${re} in: ${shown().slice(0, 400)}`).toBeTruthy(); fireEvent.click(b); await flush(ms, 2); };
++const invoked = (name) => fx.calls.filter(c => c[0] === 'invoke' && c[1] === name).map(c => c[2]);
++const display = () => JSON.parse(localStorage.getItem('pos_customer_display') || '{}');
++const printer = { centralized_printers: [{ name: 'A', enabled: true, role: 'receipt', connection_type: 'network', assigned_channels: ['pos_order'] }] };
++const drinks = ['Water 500ml', 'Mango Can'].map((name, i) => ({ id: `d${i}`, restaurant_id: 'r1', name, price: 1, pos_price: 1, category: 'Drinks', is_available: true, availability_channel: 'both', customization_options: [], allergens: [] }));
++let clockEntry;
++const setup = ({ restaurant = {}, fn = {}, withStaff = false } = {}) => {
++  fx.data = makeData(); fx.calls.length = 0; toasts.length = 0; clockEntry = null; fx.user = { id: 'u1', role: 'admin', email: 'o@x' };
++  const r = makeRestaurant(restaurant); fx.data.Restaurant = [r]; fx.data.MenuItem.push(...drinks); if (withStaff) fx.data.StaffMember = staff;
++  fx.fn = { restaurantData: restaurantData(fx), posVerifyStaffPin: verifyStaffPin, posCashSession: () => ({ session: null }), posCreateOrder: (a) => ({ order: { id: 'n1', ...a } }),
++    posTimeClock: (a) => {
++      if (a.action === 'status') return { entry: clockEntry, forgotten: null };
++      if (a.action === 'clock_in') { const already = !!clockEntry; clockEntry = clockEntry || { id: 'e1', clock_in: new Date().toISOString() }; return { entry: clockEntry, already, forgotten: null }; }
++      if (a.action === 'clock_out') { const e = { ...clockEntry, clock_out: new Date().toISOString() }; clockEntry = null; return { entry: e }; }
++      clockEntry = { ...clockEntry, on_break_since: a.action === 'break_start' ? new Date().toISOString() : null }; return { entry: clockEntry };
++    }, ...fn };
++  return r;
++};
++const openTill = async (v2) => {
++  localStorage.setItem('mealdrop.pos.newDesign', v2 ? '1' : '0');
++  const { default: POSDashboard } = await import('@/pages/POSDashboard.jsx');
++  mount(<POSDashboard />, { restaurant: fx.data.Restaurant[0] }); await flush(150, 3);
++};
++const signIn = async (num = '101') => { for (const d of num) await tap(new RegExp(`^${d}$`), 5); await tap(/^Next$/, 5); for (const d of '1111') await tap(/^1$/, 5); await flush(150, 3); };
++const onSignIn = () => /Staff number/.test(shown());
++
++beforeAll(() => installConsole());
++beforeEach(() => { problems.length = 0; });
++afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); document.documentElement.removeAttribute('data-pos-v2'); expect(problems.filter(p => p.kind !== 'console.error')).toEqual([]); });
++
++for (const v2 of [true, false]) describe(`${v2 ? 'new' : 'classic'} design`, () => {
++  // ── 1. The name in the top bar ──────────────────────────────────────────────
++  it('tapping the signed-in name asks first, and nothing is lost by saying no', async () => {
++    setCase('name'); setup({ withStaff: true }); await openTill(v2); await signIn();
++    await tap(/Currently: Alice Cashier/);
++    expect(onSignIn()).toBe(false); expect(document.querySelector('[role="dialog"]')).toBeTruthy();
++    await tap(/^Stay signed in$/);
++    expect(document.querySelector('[role="dialog"]')).toBeNull(); expect(onSignIn()).toBe(false);
++    await tap(/Currently: Alice Cashier/); await tap(/^Switch staff$/);
++    expect(onSignIn()).toBe(true);
++  }, 40000);
++  it('Sign out asks first too: it needs the account password to undo', async () => {
++    setCase('sign out'); setup(); await openTill(v2);
++    if (v2) { const more = button(/^More/); fireEvent.pointerDown(more, { button: 0, ctrlKey: false, pointerType: 'mouse' }); fireEvent.keyDown(more, { key: 'Enter' }); await flush(80, 2); fireEvent.click([...document.querySelectorAll('[role="menuitem"]')].find(m => /Sign out/.test(m.textContent))); await flush(80, 2); }
++    else await tap(/^Sign out$/);
++    expect(fx.calls.some(c => c[0] === 'logout')).toBe(false);
++    await tap(/^Stay signed in$/); expect(fx.calls.some(c => c[0] === 'logout')).toBe(false);
++  }, 40000);
++
++  // ── 2. The change to give back ──────────────────────────────────────────────
++  const payTen = async (opts) => {
++    const restaurant = setup(opts); const done = vi.fn();
++    const { default: POSPayment } = await import('@/components/pos/POSPayment.jsx');
++    mount(<POSPayment cart={[{ id: 'a', menu_item_id: 'm3', name: 'Pepsi Can', price: 6.5, quantity: 1 }]} cartTotal={6.5} onPaymentComplete={done} restaurantId="r1" restaurantName="Smoke" orderType="takeaway" posTheme="light" discount={null} restaurant={restaurant} terminal={1} {...(opts?.props || {})} />, { restaurant, v2 });
++    await flush(100, 2); await tap(/^£10$/); await tap(/^Process/, 100); return done;
++  };
++  const paid = () => document.querySelector('[data-paid]');
++  for (const [label, printer_config] of [['no receipt printer', { centralized_printers: [] }], ['a receipt printer', printer]]) {
++    it(`${label}: the change is on screen while the sale saves, and stays until New sale`, async () => {
++      setCase(label); let save; const done = await payTen({ restaurant: { printer_config }, fn: { posCreateOrder: (a) => new Promise(r => { save = () => r({ order: { id: 'n1', ...a } }); }) } });
++      expect(paid()?.textContent).toContain('£3.50'); expect(button(/^New sale$|^New Order$/i)).toBeFalsy();      // still saving
++      await act(async () => { save(); }); await flush(100, 2);
++      expect(paid()?.textContent).toContain('£3.50'); expect(done).not.toHaveBeenCalled();
++      expect(!!button(/^Reprint/)).toBe(printer_config === printer);
++      await tap(/^New sale$|^New Order$/i); expect(done).toHaveBeenCalledTimes(1);
++    }, 30000);
++  }
++  it('a refused sale takes the change off the screen again', async () => {
++    setCase('refused'); const done = await payTen({ fn: { posCreateOrder: () => { const e = new Error('Request failed with status code 400'); e.data = { error: 'Price changed' }; throw e; } } });
++    await flush(100, 2); expect(paid()).toBeNull(); expect(done).not.toHaveBeenCalled(); expect(toasts.some(t => /Sale NOT saved: Price changed/.test(t.text))).toBe(true);
++    expect(display().status).toBe('order');
++  }, 30000);
++  for (const table of [false, true]) it(`a connection that hangs (${table ? 'table bill' : 'counter sale'}): kept on the till after 20 seconds, once, and the cashier can carry on`, async () => {
++    setCase('hangs'); vi.useFakeTimers({ shouldAdvanceTime: true }); const never = () => new Promise(() => {});
++    try {
++      const { settleTableBill } = await import('@/lib/settleTable'); const db = await import('@/components/pos/POSOfflineDB');
++      const held = async () => (table ? await db.getPendingSettlements() : await db.getPendingOrders()).length; const before = await held();
++      const done = await payTen({ fn: { posCreateOrder: never, posSettleTable: never }, ...(table ? { props: { skipOrderCreation: true, existingOrderIds: ['hung1'], orderType: undefined, onSettleBill: (payment) => settleTableBill({ restaurantId: 'r1', table: { id: 't1', table_number: '1' }, terminal: 1, payment }) } } : {}) });
++      expect(paid()?.textContent).toContain('£3.50'); expect(await held()).toBe(before);
++      await act(async () => { await vi.advanceTimersByTimeAsync(20500); }); await flush(100, 2);
++      expect(await held()).toBe(before + 1); expect(invoked(table ? 'posSettleTable' : 'posCreateOrder').length).toBe(1);
++      expect(paid()?.textContent).toContain('£3.50'); await tap(/^New sale$|^New Order$/i); expect(done).toHaveBeenCalledTimes(1);
++    } finally { vi.useRealTimers(); }
++  }, 60000);
++  it("a table's bill shows the change as well", async () => {
++    setCase('table'); let settled; const done = await payTen({ props: { skipOrderCreation: true, existingOrderIds: ['o2'], orderType: undefined, onSettleBill: async (p) => { settled = p; return { offline: false }; } } });
++    expect(settled).toBeTruthy(); expect(paid()?.textContent).toContain('£3.50'); expect(done).not.toHaveBeenCalled();
++  }, 30000);
++  it('exact money and no printer: straight on to the next sale', async () => {
++    setCase('exact'); const restaurant = setup(); const done = vi.fn(); const { default: POSPayment } = await import('@/components/pos/POSPayment.jsx');
++    mount(<POSPayment cart={[{ id: 'a', menu_item_id: 'm3', name: 'Pepsi Can', price: 6.5, quantity: 1 }]} cartTotal={6.5} onPaymentComplete={done} restaurantId="r1" orderType="takeaway" posTheme="light" restaurant={restaurant} terminal={1} />, { restaurant, v2 });
++    await flush(100, 2); await tap(/^Exact/); await tap(/^Process/, 150); expect(done).toHaveBeenCalledTimes(1);
++  }, 30000);
++  it('the customer screen shows the change', async () => {
++    setCase('display'); await payTen({ restaurant: { printer_config: printer } });
++    expect(display()).toMatchObject({ status: 'paid', change: 3.5 });
++  }, 30000);
++
++  // ── 4 and 5. Flip, and back to categories ───────────────────────────────────
++  const till = async (restaurant) => {
++    const added = []; const { default: Entry } = await import('@/components/pos/POSOrderEntry.jsx');
++    const Till = () => { const [cart, setCart] = React.useState([]); return <Entry restaurantId="r1" restaurant={restaurant} cart={cart} cartTotal={0} orderType="takeaway" setOrderType={() => {}} posTheme="light" newDesign={v2} terminal={1}
++      onAddItem={(i) => { added.push(i); setCart(c => [...c, { ...i, id: `${i.id}_${c.length}`, menu_item_id: i.id }]); }} onReplaceItem={() => {}} onRemoveItem={() => {}} onUpdateQuantity={() => {}} onClearCart={() => setCart([])} discount={null} onApplyDiscount={() => {}} onRemoveDiscount={() => {}} />; };
++    mount(<Till />, { restaurant, v2, staff: staff[3] }); await flush(150, 3); return added;
++  };
++  const orderOf = (name) => document.querySelector(`[data-pos-area="${name}"]`)?.className.match(/md:order-(\d)/)?.[1];
++  it('flip: order on the left, categories on the right; off = as before', async () => {
++    setCase('flip'); Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
++    let r = setup(); await till(r); expect(orderOf('order')).toBeUndefined(); expect(orderOf('menu')).toBeUndefined(); cleanup();
++    localStorage.setItem('mealdrop.pos.flipLayout', '1'); r = setup(); await till(r);
++    expect([orderOf('order'), orderOf('menu'), orderOf('categories')]).toEqual(['1', '2', '3']);
++  }, 30000);
++  const inCategories = () => !!button(/^Box Meals/) && !!button(/^Seasonal Special/);
++  it('category layout: back to the categories after each item, only when switched on', async () => {
++    setCase('auto back'); let added = await till(setup({ restaurant: { pos_layout: 'category' } }));
++    await tap(/^Drinks/); await tap(/Mango Can/); expect(added.length).toBe(1); expect(inCategories()).toBe(false); cleanup();
++    localStorage.setItem('mealdrop.pos.backToCategories', '1'); added = await till(setup({ restaurant: { pos_layout: 'category' } }));
++    await tap(/^Drinks/); await tap(/Mango Can/); expect(added.length).toBe(1); expect(inCategories()).toBe(true);
++  }, 30000);
++  it('an item with options goes back once it is added, not when it is opened or cancelled', async () => {
++    setCase('auto back options'); localStorage.setItem('mealdrop.pos.backToCategories', '1');
++    const added = await till(setup({ restaurant: { pos_layout: 'category', pos_customization_layout: v2 ? 'classic' : 'grid' } }));
++    await tap(/^Box Meals/); await tap(/Smash Box Meal/, 100); await tap(/^Cancel$/); expect(inCategories()).toBe(false);
++    await tap(/Smash Box Meal/, 100); await tap(/^Pepsi Max/); await tap(/^Add to (order|Cart)/, 100); expect(added.length).toBe(1); expect(inCategories()).toBe(true);
++  }, 30000);
++  it('other layouts keep the chosen category', async () => {
++    setCase('auto back standard'); localStorage.setItem('mealdrop.pos.backToCategories', '1'); await till(setup());
++    await tap(/^Drinks/); await tap(/Mango Can/); expect(button(/Smash Box Meal/)).toBeFalsy();
++  }, 30000);
++
++  // ── 6. The time clock ───────────────────────────────────────────────────────
++  it('signing in with a PIN starts the shift; clocking out signs out', async () => {
++    setCase('clock'); setup({ withStaff: true }); await openTill(v2); await signIn();
++    expect(invoked('posTimeClock').filter(a => a.action === 'clock_in')).toEqual([expect.objectContaining({ auto: true, staff_session: 'tok-s1.sig' })]);
++    expect(toasts.some(t => /^Alice clocked in at \d\d:\d\d$/.test(t.text))).toBe(true);
++    await tap(/Currently: Alice Cashier/); expect(shown()).toMatch(/Clocked in · 0h 00m/);
++    await tap(/^Start break$/); expect(shown()).toMatch(/On break/); await tap(/^End break$/);
++    await tap(/^Clock out/, 150); expect(clockEntry).toBeNull(); expect(onSignIn()).toBe(true);
++    expect(toasts.some(t => /^Alice clocked out at/.test(t.text))).toBe(true);
++  }, 40000);
++  it('switched off: signing in leaves the clock alone', async () => {
++    setCase('clock off'); setup({ withStaff: true, restaurant: { pos_auto_clock_in: false } }); await openTill(v2); await signIn();
++    expect(invoked('posTimeClock').filter(a => a.action === 'clock_in')).toEqual([]);
++    await tap(/Currently: Alice Cashier/); expect(shown()).toMatch(/Not clocked in/); await tap(/^Clock in$/); expect(shown()).toMatch(/Clocked in ·/);
++  }, 40000);
++  it('someone with no PIN is asked, not clocked in: anyone can tap their name', async () => {
++    setCase('no pin'); setup({ withStaff: true }); await openTill(v2); await tap(/Pick from a list/); await tap(/^NN/, 150);
++    expect(onSignIn()).toBe(false); expect(invoked('posTimeClock').filter(a => a.action === 'clock_in')).toEqual([]);
++    const ask = toasts.find(t => /not clocked in/i.test(t.text)); expect(ask).toBeTruthy(); expect(ask.opts.action.label).toBe('Clock in');
++  }, 40000);
++  it('a clock that cannot be reached never keeps anyone off the till', async () => {
++    setCase('clock down'); setup({ withStaff: true, fn: { posTimeClock: () => { throw new Error('Network Error'); } } }); await openTill(v2); await signIn();
++    expect(onSignIn()).toBe(false); expect(toasts.some(t => /not clocked in/i.test(t.text))).toBe(true);
++  }, 40000);
++});
++
++// ── 3. The new style everywhere on the sales screen ───────────────────────────
++describe('new design: every option layout is in the till, not the old pop-up', () => {
++  for (const layout of ['classic', 'grid', 'stepped', 'fullscreen']) it(layout, async () => {
++    setCase(`options ${layout}`); const restaurant = setup({ restaurant: { pos_customization_layout: layout } }); const added = [];
++    const { default: Entry } = await import('@/components/pos/POSOrderEntry.jsx');
++    mount(<Entry restaurantId="r1" restaurant={restaurant} cart={[]} cartTotal={0} orderType="takeaway" setOrderType={() => {}} posTheme="light" newDesign terminal={1} onAddItem={(i) => added.push(i)} onRemoveItem={() => {}} onUpdateQuantity={() => {}} onClearCart={() => {}} />, { restaurant, v2: true, staff: staff[0] }); await flush(150, 3);
++    await tap(/^Naga spicy Wrap/, 100);
++    expect(document.querySelector('section[aria-label^="Options for Naga"]')).toBeTruthy(); expect(document.querySelector('[role="dialog"]')).toBeNull();
++    const oneAtATime = layout === 'stepped' || layout === 'fullscreen';
++    await tap(/^Meal/, 300); if (oneAtATime) expect(document.querySelectorAll('section [role="group"]').length).toBe(1);
++    expect(button(/^Add to order/)).toBeFalsy(); await tap(/^Water 500ml/, 300);          // the meal's drink is required
++    await tap(/^Add to order £6\.99/); expect(added[0]).toMatchObject({ price: 6.99, isMeal: true, mealCustomizations: { Drink: 'Water 500ml' } });
++  }, 30000);
++  it('Retail layout: Tables from a takeaway sale shows what each table owes, and takes payment', async () => {
++    setCase('retail tables'); const restaurant = setup({ restaurant: { pos_layout: 'retail' } }); fx.data.Order[1].payment_status = 'pending_payment'; const { default: Entry } = await import('@/components/pos/POSOrderEntry.jsx');
++    mount(<Entry restaurantId="r1" restaurant={restaurant} cart={[]} cartTotal={0} orderType="takeaway" setOrderType={() => {}} posTheme="light" newDesign terminal={1} onAddItem={() => {}} onRemoveItem={() => {}} onUpdateQuantity={() => {}} onClearCart={() => {}} />, { restaurant, v2: true, staff: staff[0] }); await flush(150, 3);
++    await tap(/^Tables$/, 200); expect(shown()).toContain('£2.40'); await tap(/^1.*£2\.40$/, 150); expect(shown()).toMatch(/Amount due£2\.40/);
++  }, 30000);
++  it('one at a time: a required question cannot be skipped, and Back returns to it', async () => {
++    setCase('stepped rules'); const restaurant = setup({ restaurant: { pos_customization_layout: 'stepped' } }); const { default: Entry } = await import('@/components/pos/POSOrderEntry.jsx');
++    mount(<Entry restaurantId="r1" restaurant={restaurant} cart={[]} cartTotal={0} orderType="takeaway" setOrderType={() => {}} posTheme="light" newDesign terminal={1} onAddItem={() => {}} onRemoveItem={() => {}} onUpdateQuantity={() => {}} onClearCart={() => {}} />, { restaurant, v2: true, staff: staff[0] }); await flush(150, 3);
++    await tap(/^Smash Box Meal/, 100); const heading = () => document.querySelector('section [role="group"] h3').textContent;
++    expect(heading()).toBe('Choose A Drink'); await tap(/^Choose A Drink$/); expect(heading()).toBe('Choose A Drink'); expect(toasts.some(t => /Choose A Drink/.test(t.text))).toBe(true);
++    await tap(/^7UP/, 300); expect(heading()).toBe('Options'); await tap(/^Back$/); expect(heading()).toBe('Choose A Drink');
++  }, 30000);
++});
++
++// ── A clock-out somebody forgot ───────────────────────────────────────────────
++describe('labour report: finishing a forgotten shift', () => {
++  const ago = (h) => new Date(Date.now() - h * 3600e3);
++  const local = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
++  const open = async (who, fn = {}) => {
++    setCase('forgotten'); const restaurant = setup({ withStaff: true, fn: { posTimeClock: () => ({ entry: { id: 'e1' } }), ...fn } });
++    localStorage.setItem('pos_staff_session:r1', JSON.stringify({ session: `tok-${who.id}.sig`, staff_id: who.id }));
++    fx.data.TimeEntry = [{ id: 'e1', restaurant_id: 'r1', staff_id: 's1', staff_name: 'Alice Cashier', clock_in: ago(30).toISOString(), break_minutes: 0, status: 'open' }];
++    const { default: Labour } = await import('@/components/pos/POSLabourReport.jsx');
++    mount(<Labour restaurantId="r1" restaurant={restaurant} activeStaffMember={who} posTheme="light" />, { restaurant, v2: true, staff: who }); await flush(150, 3);
++  };
++  const set = (label, value) => fireEvent.change(document.querySelector(`[aria-label="${label}"]`), { target: { value } });
++  it('a manager adds the finish time with a reason', async () => {
++    await open(staff[3]); await tap(/^Add finish time$/); await tap(/^Save$/); expect(invoked('posTimeClock')).toEqual([]);   // nothing entered yet
++    const finish = new Date(Math.floor(ago(22).getTime() / 60000) * 60000); set('Finished at', local(finish)); set('Reason', 'Forgot to clock out'); await tap(/^Save$/, 100);
++    expect(invoked('posTimeClock')).toEqual([{ action: 'correct', restaurant_id: 'r1', staff_session: 'tok-s4.sig', entry_id: 'e1', clock_out: finish.toISOString(), break_minutes: 0, reason: 'Forgot to clock out' }]);
++    expect(document.querySelector('[aria-label="Finished at"]')).toBeNull();
++  }, 30000);
++  it("the server's refusal is shown in its own words, and the form stays", async () => {
++    await open(staff[3], { posTimeClock: () => { const e = new Error('Request failed with status code 403'); e.data = { error: 'Another manager must correct your own timesheet.' }; throw e; } });
++    await tap(/^Add finish time$/); set('Finished at', local(ago(22))); set('Reason', 'x'); await tap(/^Save$/, 100);
++    expect(toasts.some(t => t.text === 'Another manager must correct your own timesheet.')).toBe(true); expect(document.querySelector('[aria-label="Finished at"]')).toBeTruthy();
++  }, 30000);
++  it('a cashier does not see the button', async () => { await open(staff[0]); expect(shown()).toContain('forgot to clock out'); expect(button(/^Add finish time$/)).toBeFalsy(); }, 30000);
++});
+diff --git a/src/components/pos/CustomerDisplay.jsx b/src/components/pos/CustomerDisplay.jsx
+index 87c4a70..0235571 100644
+--- a/src/components/pos/CustomerDisplay.jsx
++++ b/src/components/pos/CustomerDisplay.jsx
+@@ -2,11 +2,15 @@ import React, { useState, useEffect } from 'react';
+ import { CheckCircle2, CreditCard, Banknote, Clock, ShoppingBag } from 'lucide-react';
+ import { motion, AnimatePresence } from 'framer-motion';
+ import { formatMoney } from '@/lib/money';
++import { PAID_SCREEN_MS, shouldPublish } from '@/lib/customerDisplayState';
+ 
+ const STORAGE_KEY = 'pos_customer_display';
+ 
+ // ── Publisher: call this from POSPayment/POSCart to push state ──────────────
+ export function publishCustomerDisplay(state) {
++    let current = null;
++    try { current = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch { /* unreadable: replace it */ }
++    if (!shouldPublish(state, current)) return;
+     localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, ts: Date.now() }));
+ }
+ 
+@@ -192,7 +196,7 @@ function ThankYouScreen({ restaurantName, logoUrl, change, country }) {
+     useEffect(() => {
+         const t = setTimeout(() => {
+             publishCustomerDisplay({ status: 'idle', restaurantName, logoUrl, country });
+-        }, 5000);
++        }, PAID_SCREEN_MS);
+         return () => clearTimeout(t);
+     }, []);
+ 
+diff --git a/src/components/pos/POSCategoryGridV2.jsx b/src/components/pos/POSCategoryGridV2.jsx
+index 43bb71f..813052a 100644
+--- a/src/components/pos/POSCategoryGridV2.jsx
++++ b/src/components/pos/POSCategoryGridV2.jsx
+@@ -12,7 +12,7 @@ export default function POSCategoryGridV2({ categories, onSelectCategory, itemCo
+                     className={`pos-tint-${categoryColor(category, colors)} pos-tile-tint ${POS_FOCUS} rounded-2xl p-4 min-h-0 overflow-hidden flex flex-col items-center justify-center gap-3 text-center text-pos-text active:scale-[0.97] transition-transform duration-100`}>
+                     <POSCategoryIcon image={categoryImages[category]} className="w-16 h-16 flex-shrink-0" />
+                     <span className="text-base font-bold leading-tight line-clamp-2">{category}</span>
+-                    {itemCounts[category] > 0 && <span className="text-xs font-semibold pos-tile-ink">{itemCounts[category]} items</span>}
++                    {itemCounts[category] > 0 && <span className="text-xs font-semibold pos-tile-ink">{itemCounts[category]} {itemCounts[category] === 1 ? 'item' : 'items'}</span>}
+                 </button>
+             ))}
+         </div>
+diff --git a/src/components/pos/POSCategoryHeadV2.jsx b/src/components/pos/POSCategoryHeadV2.jsx
+new file mode 100644
+index 0000000..5cc7a0d
+--- /dev/null
++++ b/src/components/pos/POSCategoryHeadV2.jsx
+@@ -0,0 +1,19 @@
++import React from 'react';
++import { ArrowLeft } from 'lucide-react';
++import { categoryColor } from '@/lib/posTileColors';
++import { POS_FOCUS } from '@/lib/posDesign';
++import POSCategoryIcon from './POSCategoryIcon';
++
++/** Category layout, inside a category: where you are, and the way back to the tiles. */
++export default function POSCategoryHeadV2({ category, count = 0, image, colors, onBack }) {
++    return (
++        <div className={`pos-tint-${categoryColor(category, colors)} pos-tile-tint flex-shrink-0 rounded-2xl p-2 flex items-center gap-3 text-pos-text`}>
++            <button type="button" onClick={onBack} className={`${POS_FOCUS} h-14 px-5 flex-shrink-0 rounded-xl bg-pos-surface hover:bg-pos-ground text-base font-bold flex items-center gap-2`}>
++                <ArrowLeft className="h-5 w-5" aria-hidden="true" />Categories
++            </button>
++            <span className="w-12 h-12 flex-shrink-0 flex items-center justify-center"><POSCategoryIcon image={image} className="w-10 h-10" /></span>
++            <h2 className="text-xl font-extrabold leading-tight truncate">{category}</h2>
++            <span className="ml-auto pr-3 flex-shrink-0 text-sm font-semibold pos-tile-ink">{count} {count === 1 ? 'item' : 'items'}</span>
++        </div>
++    );
++}
+diff --git a/src/components/pos/POSForgottenShift.jsx b/src/components/pos/POSForgottenShift.jsx
+new file mode 100644
+index 0000000..985c142
+--- /dev/null
++++ b/src/components/pos/POSForgottenShift.jsx
+@@ -0,0 +1,57 @@
++import React, { useState } from 'react';
++import { toast } from 'sonner';
++import { base44 } from '@/api/base44Client';
++import { getStaffSessionToken } from '@/lib/posStaffSession';
++import { staffErrorMessage } from '@/lib/function-errors';
++
++/** A date in the shape a datetime-local input takes, in this device's time. */
++const forInput = (iso) => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
++
++/**
++ * A manager adds the finish time to a shift nobody clocked out of. Until then it
++ * is left out of pay. The server keeps the original times, records who changed
++ * them and why, and refuses anyone correcting their own.
++ */
++export default function POSForgottenShift({ entry, restaurantId, t, onSaved }) {
++    const [open, setOpen] = useState(false);
++    const [finish, setFinish] = useState('');
++    const [breakMins, setBreakMins] = useState(String(entry.break_minutes || 0));
++    const [reason, setReason] = useState('');
++    const [saving, setSaving] = useState(false);
++
++    const save = async () => {
++        const end = finish ? new Date(finish) : null;
++        if (!end || end <= new Date(entry.clock_in) || end > new Date()) { toast.error('Enter when they finished: after they clocked in, and not in the future.'); return; }
++        if (!reason.trim()) { toast.error('Say why, for the timesheet record.'); return; }
++        setSaving(true);
++        try {
++            const res = await base44.functions.invoke('posTimeClock', {
++                action: 'correct', restaurant_id: restaurantId, staff_session: getStaffSessionToken(restaurantId),
++                entry_id: entry.id, clock_out: end.toISOString(), break_minutes: Math.max(0, Math.floor(Number(breakMins) || 0)), reason: reason.trim(),
++            });
++            if (res?.data?.error) throw new Error(res.data.error);
++            toast.success(`Finish time added for ${entry.staff_name}`);
++            setOpen(false);
++            onSaved();
++        } catch (e) {
++            toast.error(staffErrorMessage(e, 'Could not save the finish time. Try again.'));
++        } finally {
++            setSaving(false);
++        }
++    };
++
++    if (!open) return <button type="button" onClick={() => setOpen(true)} className={`h-11 px-4 mt-2 rounded-xl text-sm font-bold ${t.chip}`}>Add finish time</button>;
++    const field = `h-11 rounded-xl px-3 text-sm ${t.input}`;
++    return (
++        <div className="mt-2 flex flex-wrap items-end gap-2">
++            <label className="flex flex-col gap-1"><span>Finished at</span>
++                <input type="datetime-local" aria-label="Finished at" value={finish} min={forInput(entry.clock_in)} max={forInput(new Date())} onChange={e => setFinish(e.target.value)} className={field} /></label>
++            <label className="flex flex-col gap-1"><span>Break, minutes</span>
++                <input type="number" min="0" aria-label="Break, minutes" value={breakMins} onChange={e => setBreakMins(e.target.value)} className={`${field} w-28`} /></label>
++            <label className="flex flex-col gap-1 flex-1 min-w-[180px]"><span>Reason</span>
++                <input type="text" aria-label="Reason" value={reason} placeholder="Forgot to clock out" onChange={e => setReason(e.target.value)} className={field} /></label>
++            <button type="button" disabled={saving} onClick={save} className="h-11 px-5 rounded-xl bg-accent-500 hover:bg-accent-600 text-white text-sm font-bold disabled:opacity-40">Save</button>
++            <button type="button" onClick={() => setOpen(false)} className={`h-11 px-4 rounded-xl text-sm font-bold ${t.chip}`}>Cancel</button>
++        </div>
++    );
++}
+diff --git a/src/components/pos/POSHeaderV2.jsx b/src/components/pos/POSHeaderV2.jsx
+index 2087755..1e976b7 100644
+--- a/src/components/pos/POSHeaderV2.jsx
++++ b/src/components/pos/POSHeaderV2.jsx
+@@ -10,6 +10,10 @@ import {
+ import { PRIMARY_NAV, MORE_NAV, navState, staffInitials, tillStatus } from '@/lib/posDesignV2';
+ import { useMoney } from '@/lib/MoneyContext';
+ 
++// The dot on the staff chip: green clocked in, amber on a break, hollow not clocked in.
++const CLOCK_DOT = { in: 'bg-green-600', break: 'bg-amber-500', out: 'bg-pos-surface ring-2 ring-inset ring-pos-muted' };
++const CLOCK_WORDS = { in: ', clocked in', break: ', on a break', out: ', not clocked in' };
++
+ const NAV_ICON = { 'order-entry': ShoppingCart, queue: ReceiptText, tables: LayoutGrid, kitchen: ChefHat };
+ 
+ /**
+@@ -21,14 +25,14 @@ const NAV_ICON = { 'order-entry': ShoppingCart, queue: ReceiptText, tables: Layo
+  *   Sales / Orders (with waiting count) / Tables / Kitchen, and the other seven
+  *   screens under More - which takes the current screen's name when you are in one
+  *   cart count + total, shown when you are AWAY from Sales, taps you back
+- *   printer / cash drawer status, clock, staff chip (switch staff)
++ *   printer / cash drawer status, clock, staff chip (time clock, switch staff)
+  *   More: theme, switch till, customer display, kiosk, classic design, sign out
+  */
+ export default function POSHeaderV2({
+     restaurant, posName, activeTab, onTab, orderTypes, orderType, onOrderType,
+     isOnline, isSyncing, pendingCount, menuAge, pendingOnlineCount = 0, unreadMessages = 0,
+     cartCount = 0, cartTotal = 0, isDark, onToggleTheme, canSwitchTill, onSwitchTill,
+-    onCustomerDisplay, onKiosk, staff, onSwitchStaff, onSignOut, onClassicDesign,
++    onCustomerDisplay, onKiosk, staff, staffClock, onSwitchStaff, onSignOut, onClassicDesign,
+     printerStatus, clock, allowedTabs = null,
+ }) {
+     // Only the screens this staff member may open (src/lib/pos-tab-access.js).
+@@ -159,10 +163,11 @@ export default function POSHeaderV2({
+             <div className="hidden md:flex items-center">{printerStatus}</div>
+             <div className="hidden xl:block text-sm font-bold text-pos-muted tabular-nums">{clock}</div>
+             {staff && (
+-                <button type="button" onClick={onSwitchStaff} aria-label={`Switch staff member. Currently: ${staff.full_name}`}
++                <button type="button" onClick={onSwitchStaff} aria-label={`Staff. Currently: ${staff.full_name}${CLOCK_WORDS[staffClock] || ''}`}
+                     className="h-12 pl-1 pr-2 rounded-xl flex items-center gap-2 hover:bg-pos-ground focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">
+-                    <span className="w-10 h-10 rounded-full bg-accent-700 text-white text-sm font-extrabold flex items-center justify-center" aria-hidden="true">
++                    <span className="relative w-10 h-10 rounded-full bg-accent-700 text-white text-sm font-extrabold flex items-center justify-center" aria-hidden="true">
+                         {staffInitials(staff.full_name)}
++                        {CLOCK_DOT[staffClock] && <span className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-pos-surface ${CLOCK_DOT[staffClock]}`} />}
+                     </span>
+                     <span className="hidden xl:block text-sm font-bold">{String(staff.full_name).split(' ')[0]}</span>
+                 </button>
+diff --git a/src/components/pos/POSItemOptionsPanel.jsx b/src/components/pos/POSItemOptionsPanel.jsx
+index 518b9d1..e5a35cf 100644
+--- a/src/components/pos/POSItemOptionsPanel.jsx
++++ b/src/components/pos/POSItemOptionsPanel.jsx
+@@ -1,5 +1,5 @@
+-import React, { useEffect, useState } from 'react';
+-import { X } from 'lucide-react';
++import React, { useEffect, useRef, useState } from 'react';
++import { ChevronRight, X } from 'lucide-react';
+ import { toast } from 'sonner';
+ import { Input } from '@/components/ui/input';
+ import { useMoney } from '@/lib/MoneyContext';
+@@ -12,37 +12,67 @@ import {
+ import OnScreenKeyboard from './OnScreenKeyboard';
+ import POSCategoryIcon from './POSCategoryIcon';
+ import POSOptionGroup from './POSOptionGroup';
++import POSOptionSteps from './POSOptionSteps';
++
++const ADVANCE_MS = 200;   // long enough to see the choice fill in
+ 
+ /**
+  * Item options in the new POS design. Opens over the menu, not in a pop-up, so
+  * the order stays in view. Mount it with a key per item or cart line: it starts
+  * from that line's choices when editing. Rules live in src/lib/pos-item-options.js.
++ *
++ * layout is the restaurant's choice in Item Customisation Style:
++ *   classic     every question at once
++ *   grid        every question at once, larger tiles
++ *   stepped     one question at a time
++ *   fullscreen  one question at a time, over the whole screen
+  */
+-export default function POSItemOptionsPanel({ item, editing = null, color, icon, isDark, onClose, onConfirm }) {
++export default function POSItemOptionsPanel({ item, editing = null, color, icon, isDark, layout = 'classic', onClose, onConfirm }) {
+     const { money } = useMoney();
+     const [selection, setSelection] = useState(() => startSelection(item, editing || {}));
+     const [note, setNote] = useState(editing?.specialInstructions || '');
+     const [showKeyboard, setShowKeyboard] = useState(false);
+-    const missing = firstMissing(item, selection);
++    const [step, setStep] = useState(0);
++    const advance = useRef(null);
++    const oneAtATime = layout === 'stepped' || layout === 'fullscreen';
++    const large = layout !== 'classic';
++    const groups = visibleGroups(item, selection.isMeal);
++    const at = Math.min(step, groups.length - 1);
++    const lastStep = !oneAtATime || at === groups.length - 1;
++    // Mid-way, the button is about this question; at the end, about all of them.
++    const here = groups[at];
++    const hereMissing = here?.group.required && chosenLabels(selection, here).length === 0 ? here : null;
++    const missing = lastStep ? firstMissing(item, selection) : hereMissing;
+ 
+     useEffect(() => {
+         const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+         window.addEventListener('keydown', onKey);
+         return () => window.removeEventListener('keydown', onKey);
+     }, [onClose]);
++    useEffect(() => () => clearTimeout(advance.current), []);
+ 
++    const goTo = (next) => { clearTimeout(advance.current); setStep(next); };
+     const toggle = (entry, opt) => {
+         const result = toggleChoice(selection, entry, opt);
+-        if (result.limit) toast.error(`You can only select up to ${result.limit} for ${groupTitle(entry.group)}`);
+-        else setSelection(result.selection);
++        if (result.limit) { toast.error(`You can only select up to ${result.limit} for ${groupTitle(entry.group)}`); return; }
++        setSelection(result.selection);
++        // One answer is all this question takes: move on by itself.
++        const last = at === visibleGroups(item, result.selection.isMeal).length - 1;
++        if (oneAtATime && entry.group.type !== 'multiple' && !last && chosenLabels(result.selection, entry).length > 0) {
++            clearTimeout(advance.current);
++            advance.current = setTimeout(() => setStep(at + 1), ADVANCE_MS);
++        }
+     };
+-    const confirm = () => {
+-        if (missing) toast.error(missingPrompt(missing));
++    const main = () => {
++        if (missing) {
++            toast.error(missingPrompt(missing));
++            if (oneAtATime) goTo(groups.findIndex(g => g.group === missing.group));
++        } else if (!lastStep) goTo(at + 1);
+         else onConfirm(confirmItem(item, selection, note));
+     };
+ 
+     return (
+-        <section aria-label={`Options for ${item.name}`} className={`pos-tint-${color} h-full min-h-0 flex flex-col overflow-hidden rounded-2xl border border-pos-line bg-pos-surface text-pos-text`}>
++        <section aria-label={`Options for ${item.name}`} className={`pos-tint-${color} min-h-0 flex flex-col overflow-hidden bg-pos-surface text-pos-text ${layout === 'fullscreen' ? 'fixed inset-0 z-50' : 'h-full rounded-2xl border border-pos-line'}`}>
+             <div className="pos-tile-tint flex-shrink-0 flex items-center gap-4 p-3">
+                 {item.image_url
+                     ? <img src={menuThumb(item.image_url)} alt="" className="w-28 h-20 flex-shrink-0 object-cover rounded-xl" />
+@@ -51,22 +81,25 @@ export default function POSItemOptionsPanel({ item, editing = null, color, icon,
+                     <h2 className="text-2xl font-extrabold leading-tight">{item.name}</h2>
+                     <p aria-live="polite" className="text-base font-semibold leading-snug mt-1 line-clamp-2">{selectionSummary(item, selection) || 'Nothing added yet'}</p>
+                 </div>
++                {!lastStep && <span className="text-2xl font-extrabold tabular-nums">{money(selectionPrice(item, selection))}</span>}
+                 <button type="button" onClick={onClose} aria-label="Close options" className={`${POS_FOCUS} w-12 h-12 flex-shrink-0 rounded-xl bg-pos-surface flex items-center justify-center`}><X className="h-6 w-6" /></button>
+             </div>
+ 
