@@ -1,0 +1,963 @@
+discount only when it was changed: any discount sent needs a reason,
++            // so sending the old one made the server refuse every edit (error 400).
++            const updates = { items };
+             if (discountChanged) {
++                updates.discount = parseFloat(discount) || 0;
+                 updates.discount_reason_code = discountReasonCode;
+             }
+ 
+@@ -129,13 +167,13 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
+             onUpdate();
+             onClose();
+         } catch (error) {
+-            toast.error(error?.message || 'Failed to update order');
++            toast.error(staffErrorMessage(error, 'The order could not be changed. Check the connection and try again.'));
+         } finally {
+             setSaving(false);
+         }
+     };
+ 
+-    const orderLabel = order?.order_number || order?.id?.slice(0, 8);
++    const orderLabel = order?.order_number || (kept ? 'new order' : order?.id?.slice(0, 8));
+     const q = addSearch.trim().toLowerCase();
+     const addable = q ? menuItems.filter(m => String(m.name || '').toLowerCase().includes(q)) : menuItems;
+ 
+@@ -145,9 +183,14 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
+                 {v2 ? (
+                 <DialogContent className="pos-sheet bg-pos-surface border-pos-line text-pos-text max-w-3xl p-0 gap-0 max-h-[92dvh] flex flex-col overflow-hidden">
+                     <DialogHeader className="px-6 pt-6 pb-4 border-b border-pos-line">
+-                        <DialogTitle className="text-2xl font-extrabold">Edit order #{orderLabel}</DialogTitle>
+-                        <p className="text-sm font-semibold text-pos-muted">Changes update the live order and the kitchen copy.</p>
++                        <DialogTitle className="text-2xl font-extrabold">Edit {kept ? '' : 'order #'}{orderLabel}</DialogTitle>
++                        <p className="text-sm font-semibold text-pos-muted">{kept ? 'Not sent yet: this changes the order on this till.' : 'Changes update the live order and the kitchen copy.'}</p>
+                     </DialogHeader>
++                    {choosing ? (
++                        <div className="flex-1 min-h-0 h-[60dvh] p-4">
++                            <POSItemOptionsPanel key={choosing.id} item={choosing} color="green" onClose={() => setChoosing(null)} onConfirm={addChosen} />
++                        </div>
++                    ) : (<>
+                     <div className="flex-1 min-h-0 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                         <section className="min-h-0 flex flex-col border-r border-pos-line">
+                             <div className="px-6 pt-4"><PosSectionLabel>On the ticket</PosSectionLabel></div>
+@@ -174,10 +217,12 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
+                             <div className="px-6 py-4 border-t border-pos-line space-y-3">
+                                 <div className="flex items-end gap-3">
+                                     <div className="flex-1">
++                                        {kept ? <p className="text-sm font-semibold text-pos-muted">Discounts need the internet.</p> : (<>
+                                         <Label className="text-sm font-bold text-pos-muted">Discount ({symbol})</Label>
+                                         <Input type="number" inputMode="decimal" value={discount} min="0" step="0.01"
+                                             onChange={(e) => setDiscount(parseFloat(e.target.value) || 0)}
+                                             className="mt-1 bg-pos-ground border-pos-line text-pos-text tabular-nums" />
++                                        </>)}
+                                     </div>
+                                     <div className="text-right">
+                                         <p className="text-sm font-semibold text-pos-muted tabular-nums">Subtotal {money(subtotal)}</p>
+@@ -223,11 +268,12 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
+                             {saving ? <Loader2 className="h-5 w-5 animate-spin" /> : 'Save changes'}
+                         </PosButton>
+                     </div>
++                    </>)}
+                 </DialogContent>
+                 ) : (
+                 <DialogContent className="bg-gray-800 border-gray-700 max-w-2xl max-h-screen overflow-y-auto">
+                     <DialogHeader>
+-                        <DialogTitle className="text-white text-lg">Edit Order #{order?.id.slice(0, 8)}</DialogTitle>
++                        <DialogTitle className="text-white text-lg">Edit {kept ? '' : 'Order #'}{orderLabel}</DialogTitle>
+                     </DialogHeader>
+ 
+                     <div className="grid grid-cols-2 gap-4">
+@@ -290,8 +336,8 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
+                             </div>
+                         </div>
+ 
+-                        {/* Discount */}
+-                        <div>
++                        {/* Discount: on a bill not sent yet, given at payment instead */}
++                        {kept ? <p className="text-gray-400 text-xs self-end">Discounts need the internet.</p> : <div>
+                             <Label className="text-white text-sm">Discount ({symbol})</Label>
+                             <Input
+                                 type="number"
+@@ -316,7 +362,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
+                                     </Select>
+                                 </div>
+                             )}
+-                        </div>
++                        </div>}
+ 
+                         {/* Totals */}
+                         <div className="space-y-2">
+@@ -341,6 +387,10 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
+                 )}
+             </Dialog>
+ 
++            {choosing && !v2 && (
++                <POSItemCustomization item={choosing} open onClose={() => setChoosing(null)} onConfirm={addChosen} />
++            )}
++
+             {/* Confirm save changes */}
+             <AlertDialog open={confirmSave} onOpenChange={setConfirmSave}>
+                 <AlertDialogContent>
+@@ -349,7 +399,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
+                             <AlertTriangle className="h-5 w-5 text-accent-400" /> Save Order Changes?
+                         </AlertDialogTitle>
+                         <AlertDialogDescription>
+-                            This will update the live order. New total: {money(total)}. Are you sure?
++                            {kept ? 'This changes the order on this till.' : 'This will update the live order.'} New total: {money(total)}. Are you sure?
+                         </AlertDialogDescription>
+                     </AlertDialogHeader>
+                     <AlertDialogFooter>
+diff --git a/src/components/pos/POSHeaderV2.jsx b/src/components/pos/POSHeaderV2.jsx
+index 1e976b7..b31e0a3 100644
+--- a/src/components/pos/POSHeaderV2.jsx
++++ b/src/components/pos/POSHeaderV2.jsx
+@@ -49,7 +49,7 @@ export default function POSHeaderV2({
+     return (
+         <header className="h-16 flex-shrink-0 flex items-center gap-3 px-3 lg:px-4 bg-pos-surface border-b border-pos-line text-pos-text">
+             {/* Brand + till status */}
+-            <div className="flex items-center gap-3 min-w-0">
++            <div className="flex items-center gap-3 min-w-0 overflow-hidden">
+                 {restaurant?.logo_url ? (
+                     <img src={restaurant.logo_url} alt="" className="w-10 h-10 rounded-xl object-cover flex-shrink-0" />
+                 ) : (
+@@ -63,8 +63,8 @@ export default function POSHeaderV2({
+                         {status.tone === 'sync'
+                             ? <RefreshCw className="h-3 w-3 animate-spin" aria-hidden="true" />
+                             : <span className={`w-2 h-2 rounded-full ${status.tone === 'offline' ? 'bg-red-500' : 'bg-green-600'}`} aria-hidden="true" />}
+-                        <span>{status.text}</span>
+-                        {menuAge && <span className="text-pos-muted font-medium" title="When the menu was last saved on this till">· menu {menuAge}</span>}
++                        <span className="whitespace-nowrap">{status.text}</span>
++                        {menuAge && <span className="text-pos-muted font-medium truncate" title="When the menu was last saved on this till">· menu {menuAge}</span>}
+                     </div>
+                 </div>
+             </div>
+diff --git a/src/components/pos/POSOfflineDB.jsx b/src/components/pos/POSOfflineDB.jsx
+index 9c0668f..8184f26 100644
+--- a/src/components/pos/POSOfflineDB.jsx
++++ b/src/components/pos/POSOfflineDB.jsx
+@@ -446,6 +446,45 @@ export async function getAllPendingTableOrders() {
+     return all.filter(o => !o.synced).sort(oldestFirst);
+ }
+ 
++let sending = false;
++/** Set while a sync is running: an order on its way must not be changed here as well. */
++export const setSending = (on) => { sending = on; };
++
++/** Change an order before it has been sent: its items, its table, or that it was voided. */
++export async function changePendingTableOrder(offline_id, change) {
++    const gone = 'This order is being sent now. Try again in a moment.';
++    if (sending) throw new Error(gone);
++    const db = await openDB();
++    const store = txStore(db, STORES.PENDING_TABLE_ORDERS, 'readwrite');
++    const record = await promisify(store.get(offline_id));
++    if (!record || record.synced) throw new Error(gone);
++    await promisify(store.put({ ...record, ...change }));
++}
++
++// ─── Tables changed with no connection ───────────────────────────────────────
++// Seated, to clean, free: { [table id]: { the fields, at } }, newest wins. Read
++// over the server's list until it has been sent.
++
++const tableNote = (restaurantId) => `table_changes:${restaurantId}`;
++let tableQueue = Promise.resolve();   // one at a time: each reads the note, then writes it
++const editTableChanges = (restaurantId, edit) => {
++    const run = tableQueue.then(async () => {
++        const changes = { ...(await readDeviceNote(tableNote(restaurantId))) };
++        edit(changes);
++        if (Object.keys(changes).length) await saveDeviceNote(tableNote(restaurantId), changes);
++        else await deleteDeviceNote(tableNote(restaurantId));
++    });
++    tableQueue = run.catch(() => {});
++    return run;
++};
++
++export const getTableChanges = async (restaurantId) => (await readDeviceNote(tableNote(restaurantId))) || {};
++export const keepTableChange = (restaurantId, tableId, patch) =>
++    editTableChanges(restaurantId, (all) => { all[tableId] = { ...all[tableId], ...patch, at: `${Date.now()}-${Math.random()}` }; });
++/** Sent, or overtaken. `at`: only if it has not changed again since it was read. */
++export const dropTableChange = (restaurantId, tableId, at) =>
++    editTableChanges(restaurantId, (all) => { if (!at || all[tableId]?.at === at) delete all[tableId]; });
++
+ export async function markTableOrderSynced(offline_id) {
+     const db = await openDB();
+     const store = txStore(db, STORES.PENDING_TABLE_ORDERS, 'readwrite');
+diff --git a/src/components/pos/POSOfflineSyncBanner.jsx b/src/components/pos/POSOfflineSyncBanner.jsx
+index 803afa3..71e83d0 100644
+--- a/src/components/pos/POSOfflineSyncBanner.jsx
++++ b/src/components/pos/POSOfflineSyncBanner.jsx
+@@ -1,13 +1,17 @@
+-import React, { useState, useEffect, useCallback, useRef } from 'react';
++import React, { useState, useEffect, useCallback } from 'react';
+ import { base44 } from '@/api/base44Client';
+-import { getAllPendingUnsynced, markOrderSynced, markOrderSyncFailed, getAllPendingStatusUpdates, markStatusUpdateSynced, getLastCachedAt, getAllPendingTableOrders, markTableOrderSynced, markTableOrderSyncFailed, getRetryablePendingOrders, getRetryableTableOrders, getStuckOrders, getStuckTableOrders, resetOrderSyncAttempts, resetTableOrderSyncAttempts, discardPendingOrder, discardPendingTableOrder, MAX_SYNC_ATTEMPTS, getStuckSettlements, markSettlementFailed, resetSettlementSyncAttempts, discardPendingSettlement } from './POSOfflineDB';
+-import { checkBackendReachable, isNetworkError } from '@/lib/networkStatus';
+-import { sendSettlement, refreshQueuedTablePayments } from '@/lib/settleTable';
++import { getAllPendingUnsynced, markOrderSynced, markOrderSyncFailed, getAllPendingStatusUpdates, markStatusUpdateSynced, getLastCachedAt, getAllPendingTableOrders, markTableOrderSynced, markTableOrderSyncFailed, getRetryablePendingOrders, getRetryableTableOrders, getStuckOrders, getStuckTableOrders, resetOrderSyncAttempts, resetTableOrderSyncAttempts, discardPendingOrder, discardPendingTableOrder, MAX_SYNC_ATTEMPTS, getStuckSettlements, markSettlementFailed, resetSettlementSyncAttempts, discardPendingSettlement, getPendingSettlements, getTableChanges, dropTableChange, setSending } from './POSOfflineDB';
++import { checkBackendReachable } from '@/lib/networkStatus';
++import { SAVE_TIMEOUT_MS, isConnectionProblem, withTimeout } from '@/lib/tillOffline';
++import { sendSettlement } from '@/lib/settleTable';
++import { onTillTables, refreshTillTables } from '@/lib/tillTables';
++import { OPEN_TABLE_STATUSES, RELEASING_TABLE_STATUSES, canClearTable, isOpenTableOrder } from '@/lib/pos-table-logic';
+ import { WifiOff, RefreshCw, AlertTriangle, X } from 'lucide-react';
+ import { toast } from 'sonner';
+ import POSConfirmDialog from './POSConfirmDialog';
+ import { useMoney } from '@/lib/MoneyContext';
+ import { updateRecord } from '@/lib/restaurantData';
++import { staffErrorMessage } from '@/lib/function-errors';
+ 
+ // Shared sync state so header indicator and banner stay in sync
+ const listeners = new Set();
+@@ -85,6 +89,64 @@ function backoffDelayMs(failures) {
+     return Math.min(3000 * Math.pow(2, Math.max(0, failures - 1)), 60000);
+ }
+ 
++/** What is still on this till: shown in the top bar, and what makes it sync. */
++export async function refreshPending(restaurantId) {
++    const mine = (rows) => (restaurantId ? rows.filter(o => o.restaurant_id === restaurantId) : rows).length;
++    const work = mine(await getAllPendingUnsynced()) + (await getAllPendingStatusUpdates()).length + mine(await getAllPendingTableOrders());
++    const stuck = [...(await getStuckOrders(restaurantId)), ...(await getStuckTableOrders(restaurantId)), ...(await getStuckSettlements(restaurantId))];
++    // Seated or cleaned tables are counted only when nothing else is waiting:
++    // "6 to sync" should be the six orders staff remember taking.
++    const pendingCount = work || (restaurantId ? Object.keys(await getTableChanges(restaurantId)).length : 0);
++    updateShared({ pendingCount, stuckCount: stuck.length });
++}
++
++/** A connection that is up but going nowhere must not hold the whole sync. Every call here is safe to repeat. */
++const send = (name, payload) => withTimeout(base44.functions.invoke(name, payload), SAVE_TIMEOUT_MS);
++
++/**
++ * Send a table order taken with no connection. One voided before it was ever sent
++ * is still created and then voided, so the owner's reports show it and who did it.
++ */
++async function sendTableOrder(record) {
++    // offline_id is forwarded as the idempotency key (see posCreateOrder), so a
++    // retry returns the existing order instead of creating a duplicate.
++    const { synced: _s, syncStatus: _ss, syncError: _se, syncAttempts: _sa, created_at, void: voided, ...orderData } = record;
++    const result = await send('posCreateOrder', { ...orderData, offline_created_at: created_at });
++    const order = result?.data?.order;
++    if (!order) throw new Error(result?.data?.error || 'Unknown error');
++    if (!voided) {
++        try {
++            await updateRecord('RestaurantTable', record.table_id, { status: 'occupied', current_order_id: order.id });
++        } catch (e) {
++            if (isConnectionProblem(e)) throw e;   // the next try finds the order and does this again
++            console.warn('[OFFLINE-SYNC] order sent, table not marked:', e?.message);
++        }
++        return;
++    }
++    if (order.status === 'cancelled') return;   // voided by an earlier try whose answer was lost
++    const res = await send('posVoidOrder', {
++        order_id: order.id, reason_code: voided.reason_code, reason_note: voided.reason_note || undefined,
++        staff_session: voided.staff_session, offline_staff_id: voided.staff_id || undefined, voided_at: voided.at,
++    });
++    if (!res?.data?.success && !res?.data?.already_voided) throw new Error(res?.data?.error || 'The void was not saved');
++}
++
++/** Send a table seated, cleaned or freed with no connection. False = not yet. */
++async function sendTableChange(restaurantId, tableId, { at, ...patch }) {
++    const [orders, payments] = await Promise.all([getAllPendingTableOrders(), getPendingSettlements(restaurantId)]);
++    if (orders.some(o => o.table_id === tableId) || payments.some(p => p.settlement.table_id === tableId)) return false;
++    // The order itself, once sent, says which order holds the table.
++    if (String(patch.current_order_id || '').startsWith('offline_')) delete patch.current_order_id;
++    if (RELEASING_TABLE_STATUSES.includes(patch.status)) {
++        const open = await base44.entities.Order.filter({ restaurant_id: restaurantId, table_id: tableId, order_type: 'dine_in', status: { $in: OPEN_TABLE_STATUSES } });
++        // Someone has put a new bill on it since: the table is theirs now.
++        if (!canClearTable((open || []).filter(isOpenTableOrder)).allowed) { await dropTableChange(restaurantId, tableId, at); return true; }
++    }
++    await updateRecord('RestaurantTable', tableId, patch);
++    await dropTableChange(restaurantId, tableId, at);
++    return true;
++}
++
+ let syncPromise = null;
+ 
+ export async function triggerSync(restaurantId, { manual = false } = {}) {
+@@ -93,8 +155,13 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
+     if (!manual && Date.now() < nextSyncAllowedAt) return null;
+     syncPromise = (async () => {
+         updateShared({ isSyncing: true });
++        setSending(true);
+         let synced = 0;
+         let failed = 0;
++        // The connection went again: stop and try later. Only an answer that says no
++        // counts against an order - five short drops used to park it for a manager.
++        let cut = false;
++        const refused = (error) => { if (isConnectionProblem(error)) { cut = true; return false; } failed++; return true; };
+         try {
+             // 1. Sync pending orders (only those still within their retry budget)
+             const pending = await getRetryablePendingOrders();
+@@ -103,6 +170,7 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
+                 : pending;
+ 
+             for (const order of forRestaurant) {
++                if (cut) break;
+                 try {
+                     // NOTE: offline_id MUST be forwarded to the server — it is the
+                     // idempotency key that stops a retried sync from creating a
+@@ -112,7 +180,7 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
+                     const { synced: _s, syncStatus: _ss, syncError: _se, syncAttempts: _sa, ...orderData } = order;
+                     const offline_id = order.offline_id;
+                     // Route through syncOfflineOrder for re-validation
+-                    const syncResult = await base44.functions.invoke('syncOfflineOrder', orderData);
++                    const syncResult = await send('syncOfflineOrder', orderData);
+                     
+                     // ✨ NEW: Handle explicit sync outcomes
+                     if (syncResult.data?.order) {
+@@ -129,28 +197,44 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
+                         console.warn(`[OFFLINE-SYNC-BANNER] Order ${offline_id} sync rejected: ${rejectReason}`);
+                     }
+                 } catch (error) {
+-                    // Network error or function failure
+-                    await markOrderSyncFailed(order.offline_id, error.message);
+                     console.error(`[OFFLINE-SYNC-BANNER] Sync error for order ${order.offline_id}:`, error.message);
+-                    failed++;
++                    if (refused(error)) await markOrderSyncFailed(order.offline_id, staffErrorMessage(error, 'The sale could not be sent'));
++                }
++            }
++
++            // 2. Table orders, before the payments: a bill can only be paid once its
++            // orders are there.
++            const tableOrders = await getRetryableTableOrders();
++            const tableOrdersForRestaurant = restaurantId
++                ? tableOrders.filter(o => o.restaurant_id === restaurantId)
++                : tableOrders;
++            for (const tOrder of tableOrdersForRestaurant) {
++                if (cut) break;
++                try {
++                    await sendTableOrder(tOrder);
++                    await markTableOrderSynced(tOrder.offline_id);
++                    synced++;
++                } catch (error) {
++                    if (refused(error)) await markTableOrderSyncFailed(tOrder.offline_id, staffErrorMessage(error, 'The order could not be sent'));
+                 }
+             }
+ 
+-            // 2. Sync pending status updates
++            // 3. Table payments, and status updates
++            const notSent = new Set((await getAllPendingTableOrders()).map(o => o.offline_id));
+             const statusUpdates = await getAllPendingStatusUpdates();
+             for (const update of statusUpdates) {
++                if (cut) break;
+                 // A table bill paid while offline: send the whole payment.
+                 if (update.settlement) {
+                     if (restaurantId && update.restaurant_id !== restaurantId) continue;
+                     if ((update.syncAttempts || 0) >= MAX_SYNC_ATTEMPTS) continue;   // waiting for a manager
++                    if (update.settlement.order_ids?.some(id => notSent.has(id))) continue;   // its order goes first
+                     try {
+                         await sendSettlement(update.settlement);
+                         await markStatusUpdateSynced(update.offline_id);
+                         synced++;
+                     } catch (error) {
+-                        // Only a refusal counts towards review; no connection just waits.
+-                        if (!isNetworkError(error)) await markSettlementFailed(update.offline_id, error.message);
+-                        failed++;
++                        if (refused(error)) await markSettlementFailed(update.offline_id, error.message);
+                     }
+                     continue;
+                 }
+@@ -158,39 +242,21 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
+                     await updateRecord('Order', update.order_id, { status: update.status });
+                     await markStatusUpdateSynced(update.offline_id);
+                     synced++;
+-                } catch {
+-                    failed++;
++                } catch (error) {
++                    refused(error);
+                 }
+             }
+ 
+-            // 3. Sync pending table orders via posCreateOrder
+-            const tableOrders = await getRetryableTableOrders();
+-            const tableOrdersForRestaurant = restaurantId
+-                ? tableOrders.filter(o => o.restaurant_id === restaurantId)
+-                : tableOrders;
+-            for (const tOrder of tableOrdersForRestaurant) {
+-                try {
+-                    // offline_id is forwarded as the idempotency key (see posCreateOrder)
+-                    // so a retry after a mid-flight network drop returns the existing
+-                    // order instead of creating a duplicate.
+-                    const { synced: _s, syncStatus: _ss, syncError: _se, syncAttempts: _sa, created_at, table_number: _tn, ...orderData } = tOrder;
+-                    const { offline_id, table_id } = tOrder;
+-                    const result = await base44.functions.invoke('posCreateOrder', { ...orderData, offline_created_at: created_at });
+-                    if (result?.data?.order) {
+-                        // Link the real order to the table
+-                        await updateRecord('RestaurantTable', table_id, {
+-                            status: 'occupied',
+-                            current_order_id: result.data.order.id,
+-                        });
+-                        await markTableOrderSynced(offline_id);
+-                        synced++;
+-                    } else {
+-                        await markTableOrderSyncFailed(offline_id, result?.data?.error || 'Unknown error');
+-                        failed++;
++            // 4. Tables seated, cleaned or freed while offline
++            if (restaurantId) {
++                for (const [tableId, change] of Object.entries(await getTableChanges(restaurantId))) {
++                    if (cut) break;
++                    try {
++                        await sendTableChange(restaurantId, tableId, change);
++                    } catch (error) {
++                        // Refused (the table was deleted, say): staff can set it again on the floor.
++                        if (refused(error)) await dropTableChange(restaurantId, tableId, change.at);
+                     }
+-                } catch (error) {
+-                    await markTableOrderSyncFailed(tOrder.offline_id, error.message);
+-                    failed++;
+                 }
+             }
+ 
+@@ -203,7 +269,7 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
+             }
+             // Track consecutive failure rounds for backoff. A round that synced
+             // something is treated as progress and resets the delay.
+-            if (synced > 0 || failed === 0) {
++            if (synced > 0 || (failed === 0 && !cut)) {
+                 consecutiveSyncFailures = 0;
+                 nextSyncAllowedAt = 0;
+             } else {
+@@ -215,28 +281,64 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
+             nextSyncAllowedAt = Date.now() + backoffDelayMs(consecutiveSyncFailures);
+             toast.error('Sync failed — will retry automatically');
+         } finally {
+-            const remaining = await getAllPendingUnsynced();
+-            const statusRemaining = await getAllPendingStatusUpdates();
+-            const tableRemaining = await getAllPendingTableOrders();
+-            const orderCount = restaurantId
+-                ? remaining.filter(o => o.restaurant_id === restaurantId).length
+-                : remaining.length;
+-            const tableOrderCount = restaurantId
+-                ? tableRemaining.filter(o => o.restaurant_id === restaurantId).length
+-                : tableRemaining.length;
+-            const stuck = [...(await getStuckOrders(restaurantId)), ...(await getStuckTableOrders(restaurantId)), ...(await getStuckSettlements(restaurantId))];
+-            await refreshQueuedTablePayments();
+-            updateShared({
+-                isSyncing: false,
+-                pendingCount: orderCount + statusRemaining.length + tableOrderCount,
+-                stuckCount: stuck.length,
+-            });
++            setSending(false);
++            await refreshTillTables();
++            await refreshPending(restaurantId).catch(() => {});
++            updateShared({ isSyncing: false });
+             syncPromise = null;
+         }
+     })();
+     return syncPromise;
+ }
+ 
++/**
++ * Watch the connection, and send what this till holds as soon as it is back.
++ * Used once, by the POS itself: this lived in the banner, which is only on the
++ * Sales screen, so a till left on Tables stayed "offline" and sent nothing.
++ */
++export function useTillSync(restaurantId) {
++    const { isOnline } = useOfflineSyncState();
++
++    useEffect(() => {
++        if (!restaurantId) return undefined;
++        // Browser events give us an instant signal; the heartbeat catches the
++        // "router up, internet down" case that those events never fire for.
++        const onOffline = () => updateShared({ isOnline: false });
++        const count = () => { refreshPending(restaurantId).catch(() => {}); };
++        window.addEventListener('online', runHeartbeat);
++        window.addEventListener('offline', onOffline);
++        const stopWatching = onTillTables(count);
++        startHeartbeat();
++        return () => {
++            window.removeEventListener('online', runHeartbeat);
++            window.removeEventListener('offline', onOffline);
++            stopWatching();
++            stopHeartbeat();
++        };
++    }, [restaurantId]);
++
++    useEffect(() => {
++        if (!restaurantId) return undefined;
++        // Asked again every few seconds while something is waiting: one try that
++        // failed used to be the last until staff noticed. triggerSync spaces them out.
++        const check = async () => {
++            await refreshPending(restaurantId).catch(() => {});
++            if (sharedState.isOnline && sharedState.pendingCount > sharedState.stuckCount) triggerSync(restaurantId);
++        };
++        let first;
++        if (isOnline) {
++            // Just back: start afresh, a moment later so the network is stable.
++            consecutiveSyncFailures = 0;
++            nextSyncAllowedAt = 0;
++            first = setTimeout(check, 1500);
++        } else {
++            check();
++        }
++        const interval = setInterval(check, 8000);
++        return () => { clearTimeout(first); clearInterval(interval); };
++    }, [restaurantId, isOnline]);
++}
++
+ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
+     const { money } = useMoney();
+     const { isOnline, pendingCount, stuckCount, isSyncing, lastSynced } = useOfflineSyncState();
+@@ -244,25 +346,9 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
+     const [showStuck, setShowStuck] = useState(false);
+     const [stuckOrders, setStuckOrders] = useState([]);
+     const [pendingDiscard, setPendingDiscard] = useState(null);
+-    const autoSyncRef = useRef(false);
+     const lastCached = getLastCachedAt(restaurantId, 'menu_items');
+ 
+-    const refreshCount = useCallback(async () => {
+-        const pending = await getAllPendingUnsynced();
+-        const statusUpdates = await getAllPendingStatusUpdates();
+-        const tableOrders = await getAllPendingTableOrders();
+-        const orderCount = restaurantId
+-            ? pending.filter(o => o.restaurant_id === restaurantId).length
+-            : pending.length;
+-        const tableOrderCount = restaurantId
+-            ? tableOrders.filter(o => o.restaurant_id === restaurantId).length
+-            : tableOrders.length;
+-        const stuck = [...(await getStuckOrders(restaurantId)), ...(await getStuckTableOrders(restaurantId)), ...(await getStuckSettlements(restaurantId))];
+-        updateShared({
+-            pendingCount: orderCount + statusUpdates.length + tableOrderCount,
+-            stuckCount: stuck.length,
+-        });
+-    }, [restaurantId]);
++    const refreshCount = useCallback(() => refreshPending(restaurantId), [restaurantId]);
+ 
+     const openStuckReview = useCallback(async () => {
+         const orders = await getStuckOrders(restaurantId);
+@@ -276,33 +362,7 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
+         setShowStuck(true);
+     }, [restaurantId]);
+ 
+-    useEffect(() => {
+-        // Browser events give us an instant signal; the heartbeat catches the
+-        // "router up, internet down" case that those events never fire for.
+-        const onOnline = () => { runHeartbeat(); setDismissed(false); };
+-        const onOffline = () => updateShared({ isOnline: false });
+-        window.addEventListener('online', onOnline);
+-        window.addEventListener('offline', onOffline);
+-        startHeartbeat();
+-        refreshCount();
+-        const interval = setInterval(refreshCount, 8000);
+-        return () => {
+-            window.removeEventListener('online', onOnline);
+-            window.removeEventListener('offline', onOffline);
+-            clearInterval(interval);
+-            stopHeartbeat();
+-        };
+-    }, [refreshCount]);
+-
+-    // Auto-sync when back online
+-    useEffect(() => {
+-        if (isOnline && pendingCount > 0 && !isSyncing && !autoSyncRef.current) {
+-            autoSyncRef.current = true;
+-            setTimeout(() => {
+-                Promise.resolve(triggerSync(restaurantId)).finally(() => { autoSyncRef.current = false; });
+-            }, 1500); // slight delay so network is stable
+-        }
+-    }, [isOnline, pendingCount, isSyncing, restaurantId]);
++    useEffect(() => { if (!isOnline) setDismissed(false); }, [isOnline]);
+ 
+     // Format last cached time
+     const formatCachedAt = (iso) => {
+@@ -411,9 +471,10 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
+             onConfirm={async () => {
+                 const o = pendingDiscard;
+                 setPendingDiscard(null);
+-                if (o._kind === 'payment') { await discardPendingSettlement(o.offline_id); await refreshQueuedTablePayments(); }
++                if (o._kind === 'payment') { await discardPendingSettlement(o.offline_id); }
+                 else if (o._kind === 'table') await discardPendingTableOrder(o.offline_id);
+                 else await discardPendingOrder(o.offline_id);
++                await refreshTillTables();
+                 await refreshCount();
+                 await openStuckReview();
+                 toast.success(o._kind === 'payment' ? 'Payment discarded' : 'Order discarded');
+diff --git a/src/components/pos/POSOrderEntry.jsx b/src/components/pos/POSOrderEntry.jsx
+index 4d78921..50ca321 100644
+--- a/src/components/pos/POSOrderEntry.jsx
++++ b/src/components/pos/POSOrderEntry.jsx
+@@ -32,7 +32,7 @@ import POSTablesGrid from './POSTablesGrid';
+ import HeldOrdersDrawer from './HeldOrdersDrawer';
+ import PhoneOrderDialog from './PhoneOrderDialog';
+ import QuickItemLookupDialog from './QuickItemLookupDialog';
+-import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestaurant, cacheTables, getCachedTables, setCacheMeta, savePendingTableOrder, newOfflineId, cacheOpenTableOrders, getCachedOpenTableOrders } from './POSOfflineDB';
++import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestaurant, keepTableChange, setCacheMeta, savePendingTableOrder, newOfflineId, cacheOpenTableOrders, getCachedOpenTableOrders } from './POSOfflineDB';
+ import { printKitchenTicket } from '@/lib/printUtils';
+ import { isConnectionProblem } from '@/lib/tillOffline';
+ import { isNetworkError } from '@/lib/networkStatus';
+@@ -46,7 +46,8 @@ import { getRestaurantTimeZone } from '@/lib/region';
+ import { useMoney } from '@/lib/MoneyContext';
+ import { menuThumb, precacheMenuImages } from '@/lib/menuImages';
+ import { updateRecord } from '@/lib/restaurantData';
+-import { settleTableBill, useWithoutQueuedPayments } from '@/lib/settleTable';
++import { settleTableBill } from '@/lib/settleTable';
++import { loadTables, refreshTillTables, releasePaidTable, useTableBills } from '@/lib/tillTables';
+ import { itemColor } from '@/lib/posTileColors';
+ import { useTillOption } from '@/lib/tillOptions';
+ 
+@@ -292,10 +293,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
+     const { data: tables = [], refetch: refetchTables } = useQuery({
+         queryKey: ['pos-tables', restaurantId],
+         networkMode: 'always',
+-        queryFn: async () => {
+-            try { const result = await base44.entities.RestaurantTable.filter({ restaurant_id: restaurantId, is_active: true }); if (result?.length) cacheTables(restaurantId, result); return result; }
+-            catch { return getCachedTables(restaurantId); }
+-        },
++        queryFn: () => loadTables(restaurantId),
+         enabled: !!restaurantId,
+     });
+ 
+@@ -333,7 +331,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
+         gcTime: 30000,
+     });
+     // A bill paid here while offline is not owed again before it syncs.
+-    const tableOrders = useWithoutQueuedPayments(openOrders);
++    const tableOrders = useTableBills(restaurantId, openOrders, () => Promise.all([refetchTableOrders(), refetchTables()]));
+ 
+     // ── Menu helpers ───────────────────────────────────────────────────────────
+     const getOrderedCategories = () => {
+@@ -567,21 +565,19 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
+                     toast.error(`The kitchen ticket for ${table.table_number} did not print${printed.length ? ' on every printer' : ''}: ${failed[0].error}. Tell the kitchen.`, { duration: 10000 });
+                 }
+             };
+-            const keepOnTill = () => savePendingTableOrder({
+-                ...orderData, staff_session: getStaffSessionToken(restaurantId), offline_staff_id: activeStaffMember?.id,
+-            }, table.id, table.table_number);
++            const keepOnTill = async () => {
++                await savePendingTableOrder({
++                    ...orderData, staff_session: getStaffSessionToken(restaurantId), offline_staff_id: activeStaffMember?.id,
++                }, table.id, table.table_number);
++                // On the table straight away, where its bill can be opened and paid.
++                await keepTableChange(restaurantId, table.id, { status: 'occupied', current_order_id: orderData.offline_id });
++                await refreshTillTables();
++            };
+ 
+             if (!navigator.onLine) {
+-                // Offline: queue table order for sync, update local table cache optimistically
++                // Offline: kept on this till for the sync
+                 await keepOnTill();
+                 sendToKitchenPrinter();
+-                const cachedTables = await getCachedTables(restaurantId);
+-                if (cachedTables) {
+-                    const updated = cachedTables.map(t =>
+-                        t.id === table.id ? { ...t, status: 'occupied', current_order_id: 'offline_pending' } : t
+-                    );
+-                    await cacheTables(restaurantId, updated);
+-                }
+                 toast.success(`Order saved offline for ${table.table_number} — will sync when connected`);
+                 onClearCart();
+                 setSelectedTable(null);
+@@ -608,13 +604,6 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
+                     console.warn('[POS-TABLE] Backend unreachable — queueing table order offline:', err?.message || err);
+                     await keepOnTill();
+                     sendToKitchenPrinter();
+-                    const cachedTables = await getCachedTables(restaurantId);
+-                    if (cachedTables) {
+-                        const updated = cachedTables.map(t =>
+-                            t.id === table.id ? { ...t, status: 'occupied', current_order_id: 'offline_pending' } : t
+-                        );
+-                        await cacheTables(restaurantId, updated);
+-                    }
+                     toast.success(`Connection lost — order saved offline for ${table.table_number}, will sync automatically`);
+                     onClearCart();
+                     setSelectedTable(null);
+@@ -640,10 +629,15 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
+     // A table's bill. The payment screen saves it, with how it was paid, through
+     // settleTableBill (kept on this till if the connection is down).
+     const settleBill = (payment) => settleTableBill({ restaurantId, table: viewingTable, terminal, payment, staffId: activeStaffMember?.id });
+-    const handlePaymentComplete = () => {
++    const handlePaymentComplete = async () => {
++        const tableId = viewingTable?.id;
+         toast.success('Payment completed!');
+         setShowPayment(false); setViewingTable(null); setViewMode('tables');
++        // Only the Tables screen used to free the table: one paid from here stayed
++        // "occupied" with nothing on it.
++        if (tableId) { try { await releasePaidTable(restaurantId, tableId); } catch { /* can be freed from the floor plan */ } }
+         refetchTableOrders();
++        refetchTables();
+     };
+ 
+     // ── Hold / Recall ──────────────────────────────────────────────────────────
+diff --git a/src/components/pos/POSPayment.jsx b/src/components/pos/POSPayment.jsx
+index 67302b9..5cbdda8 100644
+--- a/src/components/pos/POSPayment.jsx
++++ b/src/components/pos/POSPayment.jsx
+@@ -89,7 +89,7 @@ const ORDER_TYPE_LABEL = {
+     phone_collection: 'Phone · collection', phone_delivery: 'Phone · delivery',
+ };
+ 
+-export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, onPaymentComplete, onBackToCart, restaurantId, restaurantName, orderType, posTheme = 'dark', discount: initialDiscount, onApplyDiscount, onRemoveDiscount, restaurant, skipOrderCreation = false, existingOrderIds: existingOrderIdsProp = null, onSettleBill = null, phoneDetails = {}, quickSale = false, terminal = null, ticketTitle = null, ticketActions = null }) {
++export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, onPaymentComplete, onBackToCart, restaurantId, restaurantName, orderType, posTheme = 'dark', discount: initialDiscount, onApplyDiscount, onRemoveDiscount, restaurant, skipOrderCreation = false, existingOrderIds: existingOrderIdsProp = null, onSettleBill = null, phoneDetails = {}, quickSale = false, terminal = null, ticketTitle = null, ticketActions = null, onOpenTables = null }) {
+     const { money, prefix, country } = useMoney();
+     const { wholeMoney, quickCashSteps } = getRegion(country);
+     const toRaw = (amount) => keypadRaw(amount, wholeMoney);
+@@ -808,6 +808,10 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
+             <div className={`flex flex-col items-center justify-center h-64 ${t.panel} rounded-2xl border`}>
+                 {v2 && <Banknote className="h-10 w-10 text-pos-muted mb-3" aria-hidden="true" />}
+                 <p className={`${t.subtext} text-lg ${v2 ? 'font-bold' : ''}`}>No items to pay for</p>
++                {onOpenTables && (<>
++                    <p className={`${t.subtext} mt-1 mb-4`}>To pay a table&apos;s bill, open the table.</p>
++                    <button type="button" onClick={onOpenTables} className="h-12 px-5 rounded-xl bg-accent-700 hover:bg-accent-800 text-white text-base font-bold">Open tables</button>
++                </>)}
+             </div>
+         );
+     }
+@@ -1139,8 +1143,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
+                 </div>
+ 
+                 <div className="space-y-1 flex-1 min-h-0 overflow-y-auto mb-3">
+-                    {cart.map(item => (
+-                        <div key={item.id} className={`flex justify-between ${t.subtext} text-sm`}>
++                    {cart.map((item, i) => (
++                        <div key={item.id || i} className={`flex justify-between ${t.subtext} text-sm`}>
+                             <span>{item.quantity}x {item.name}</span>
+                             <span>{money(((item.pos_price != null ? item.pos_price : item.price) * item.quantity))}</span>
+                         </div>
+diff --git a/src/components/pos/POSStaffLogin.jsx b/src/components/pos/POSStaffLogin.jsx
+index 7100e07..447bc1b 100644
+--- a/src/components/pos/POSStaffLogin.jsx
++++ b/src/components/pos/POSStaffLogin.jsx
+@@ -2,7 +2,7 @@ import React, { useState } from 'react';
+ import { UtensilsCrossed, Delete } from 'lucide-react';
+ import { base44 } from '@/api/base44Client';
+ import { cacheStaffPin, getCachedStaffPin } from './POSOfflineDB';
+-import { saveStaffSession } from '@/lib/posStaffSession';
++import { clearStaffSession, saveStaffSession } from '@/lib/posStaffSession';
+ import { usePosV2 } from '@/lib/PosDesignContext';
+ import { isNetworkError } from '@/lib/networkStatus';
+ import { withTimeout } from '@/lib/tillOffline';
+@@ -205,7 +205,8 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
+                 }
+                 const entered = await computePinHash(match.id, pinValue, match.restaurant_id);
+                 if (entered === cached.pin_hash) {
+-                    onLogin(cached.staff_info);
++                    clearStaffSession(match.restaurant_id);   // never someone else's
++                    onLogin(cached.staff_info, { offlinePin: pinValue });
+                 } else {
+                     setError('Incorrect staff number or PIN');
+                     setPin('');
+@@ -235,7 +236,8 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
+                 }
+                 const enteredHash = await computePinHash(selected.id, p, selected.restaurant_id);
+                 if (enteredHash === cached.pin_hash) {
+-                    onLogin(cached.staff_info);
++                    clearStaffSession(selected.restaurant_id);
++                    onLogin(cached.staff_info, { offlinePin: p });
+                 } else {
+                     setError('Incorrect PIN. Try again.');
+                     setPin('');
+@@ -279,7 +281,8 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
+                 if (cached) {
+                     const enteredHash = await computePinHash(selected.id, p, selected.restaurant_id);
+                     if (enteredHash === cached.pin_hash) {
+-                        onLogin(cached.staff_info);
++                        clearStaffSession(selected.restaurant_id);
++                        onLogin(cached.staff_info, { offlinePin: p });
+                         return;
+                     }
+                 }
+diff --git a/src/components/pos/POSTablesView.jsx b/src/components/pos/POSTablesView.jsx
+index 1e2e973..d2a779c 100644
+--- a/src/components/pos/POSTablesView.jsx
++++ b/src/components/pos/POSTablesView.jsx
+@@ -3,7 +3,7 @@ import useTableDrag from './useTableDrag';
+ import { base44 } from '@/api/base44Client';
+ import { useQuery } from '@tanstack/react-query';
+ import { Button } from "@/components/ui/button";
+-import { Users, Settings, Grid3x3, LayoutGrid, ArrowLeft, UtensilsCrossed, ArrowRightLeft, Ban, Edit2, CreditCard, Move, Check } from 'lucide-react';
++import { Users, Settings, Grid3x3, LayoutGrid, ArrowLeft, UtensilsCrossed, ArrowRightLeft, Ban, Edit2, CreditCard, Move, Check, Plus } from 'lucide-react';
+ import { usePosV2 } from '@/lib/PosDesignContext';
+ import { tableTint } from '@/lib/posTileColors';
+ import { PosScreenHeader, PosSegmented, PosButton, PosBadge } from './POSUIKit';
+@@ -15,15 +15,18 @@ import OrderEditDialog from './OrderEditDialog';
+ import VoidOrderDialog from './VoidOrderDialog';
+ import POSPayment from './POSPayment';
+ import { useMoney } from '@/lib/MoneyContext';
+-import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue, SEATING_RESET, minutesSeated, seatedTone, formatSeated, floorSummary } from '@/lib/pos-table-logic';
++import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue, minutesSeated, seatedTone, formatSeated, floorSummary } from '@/lib/pos-table-logic';
+ import SeatTableDialog from './SeatTableDialog';
+ import { usePosStaff } from '@/lib/PosStaffContext';
+ import usePermissionGate from '@/lib/usePermissionGate';
+ import { PERMISSIONS } from '@/lib/posPermissions';
+ import { updateRecord } from '@/lib/restaurantData';
+-import { cacheTables, getCachedTables, cacheOpenTableOrders, getCachedOpenTableOrders } from './POSOfflineDB';
++import { cacheOpenTableOrders, changePendingTableOrder, getCachedOpenTableOrders } from './POSOfflineDB';
++import { useOfflineSyncState } from './POSOfflineSyncBanner';
+ import { isConnectionProblem } from '@/lib/tillOffline';
+-import { settleTableBill, useWithoutQueuedPayments } from '@/lib/settleTable';
++import { staffErrorMessage } from '@/lib/function-errors';
++import { settleTableBill } from '@/lib/settleTable';
++import { loadTables, refreshTillTables, releasePaidTable, saveTable, useTableBills } from '@/lib/tillTables';
+ 
+ const TABLE_W = 90;
+ const TABLE_H = 90;
+@@ -86,16 +89,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+     const { data: tables = [], refetch: refetchTables } = useQuery({
+         queryKey: ['pos-tables', restaurantId],
+         networkMode: 'always',   // offline: the copy on this till (see POSOrderEntry)
+-        queryFn: async () => {
+-            try {
+-                const rows = await base44.entities.RestaurantTable.filter({ restaurant_id: restaurantId, is_active: true });
+-                if (rows?.length) cacheTables(restaurantId, rows).catch(() => {});
+-                return rows;
+-            } catch (e) {
+-                if (!isConnectionProblem(e)) throw e;
+-                return getCachedTables(restaurantId);
+-            }
+-        },
++        queryFn: () => loadTables(restaurantId),
+         enabled: !!restaurantId,
+     });
+ 
+@@ -124,8 +118,15 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+         refetchInterval: 3000,
+         staleTime: 0,
+     });
+-    // A bill paid here while offline is not owed again before it syncs.
+-    const tableOrders = useWithoutQueuedPayments(openOrders);
++    // With what this till holds until it syncs: orders taken and bills paid offline.
++    const refetchAll = () => Promise.all([refetchTableOrders(), refetchTables()]);
++    const tableOrders = useTableBills(restaurantId, openOrders, refetchAll);
++    const { isOnline } = useOfflineSyncState();
++    /** An order the server already has can only be changed there. One still on this till can be changed here. */
++    const ifReachable = (order, run) => {
++        if (isOnline || order.kept_on_till) { run(); return; }
++        toast.error('No internet. This order was already sent, so it can be changed when the connection is back. You can still add items and take payment.', { duration: 9000 });
++    };
+ 
+     const { bind: dragBind, positionOf, draggingId, dragStyle } = useTableDrag({
+         containerRef: floorRef,
+@@ -176,7 +177,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+             if (data?.error) throw new Error(data.error);
+             await refetchTableOrders();
+         } catch (e) {
+-            toast.error(e?.message || 'Could not update that item');
++            toast.error(staffErrorMessage(e, 'Not changed: no connection. Try again when it is back.'));
+         }
+     };
+ 
+@@ -195,7 +196,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+         } catch (e) {
+             // Deliberately explicit: a waiter must never be left assuming a
+             // course went when it didn't.
+-            toast.error(`${COURSE_LABELS[course]} was NOT sent: ${e?.message || 'unknown error'}`);
++            toast.error(`${COURSE_LABELS[course]} was NOT sent: ${staffErrorMessage(e, 'no connection. Tell the kitchen.')}`);
+         } finally {
+             setFiring(null);
+         }
+@@ -204,14 +205,17 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+     const moveOrderToTable = async (order, destTable) => {
+         setMoving(true);
+         try {
+-            await updateRecord('Order', order.id, {
+-                table_id: destTable.id,
+-                table_number: destTable.table_number,
+-            });
++            const to = { table_id: destTable.id, table_number: destTable.table_number };
++            if (order.kept_on_till) {
++                await changePendingTableOrder(order.offline_id, to);
++                await refreshTillTables();
++            } else {
++                await updateRecord('Order', order.id, to);
++            }
+ 
+             const remainingOnSource = getTableOrders(order.table_id).filter(o => o.id !== order.id);
+             if (remainingOnSource.length === 0) {
+-                await updateRecord('RestaurantTable', order.table_id, {
++                await saveTable(restaurantId, order.table_id, {
+                     status: 'available',
+                     current_order_id: null,
+                 });
+@@ -219,7 +223,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+                 // Source still has orders - keep it occupied but drop a stale pointer.
+                 const src = tables.find(t => t.id === order.table_id);
+                 if (src?.current_order_id === order.id) {
+-                    await updateRecord('RestaurantTable', order.table_id, {
++                    await saveTable(restaurantId, order.table_id, {
+                         current_order_id: remainingOnSource[0].id,
+                     });
+                 }
+@@ -227,7 +231,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+ 
+             const destPatch = { status: 'occupied' };
+             if (!destTable.current_order_id) destPatch.current_order_id = order.id;
+-            await updateRecord('RestaurantTable', destTable.id, destPatch);
++            await saveTable(restaurantId, destTable.id, destPatch);
+ 
+             toast.success(`Moved to ${destTable.table_number}`);
+             setMovingOrder(null);
+@@ -235,7 +239,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+             await refetchTableOrders();
+             await refetchTables();
+         } catch (e) {
+-            toast.error('Could not move the order: ' + (e?.message || 'unknown error'));
++            toast.error('Could not move the order: ' + staffErrorMessage(e, 'no connection.'));
+         } finally {
+             setMoving(false);
+         }
+@@ -286,13 +290,8 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+             catch (e) { console.warn('[POS-TABLE] could not finish paid order', order.id, e?.message || e); }
+         }
+         // Free the table — mark as needs_cleaning so staff can reset it
+-        try {
+-            await updateRecord('RestaurantTable', viewingTable.id, {
+-                status: 'needs_cleaning',
+-                current_order_id: null,
+-                ...SEATING_RESET,
+-            });
+-        } catch { /* non-blocking — table cleanup can be done manually */ }
++        try { await releasePaidTable(restaurantId, viewingTable.id); }
++        catch { /* non-blocking — table cleanup can be done manually */ }
+         toast.success('Payment completed!');
+         setShowPayment(false);
+         setViewingTable(null);
+@@ -373,7 +372,8 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+                         <div key={order.id} className={v2 ? 'border border-pos-line bg-pos-raised rounded-2xl p-4' : `border ${isDark ? 'border-white/10' : 'border-gray-200'} rounded-xl p-3`}>
+                             <div className="flex items-center justify-between mb-2">
+                                 <span className={`${t.text} ${v2 ? 'font-extrabold text-base' : 'font-semibold text-sm'} flex items-center gap-2`}>
+-                                    {order.order_number ? `#${order.order_number}` : `#${order.id.slice(-6)}`}
++                                    {order.order_number ? `#${order.order_number}` : order.kept_on_till ? 'New order' : `#${order.id.slice(-6)}`}
++                                    {order.kept_on_till && <PosBadge tone="warning">Waiting to sync</PosBadge>}
+                                     {order.status === 'ready_for_collection' && <PosBadge tone="success">Ready to serve</PosBadge>}
+                                     {!isUnpaid(order) && <PosBadge tone="info">Paid</PosBadge>}
+                                 </span>
+@@ -389,7 +389,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+                                         {/* Course and seat, set per line. Changing them
+                                             goes through posCourseUpdate, which can only
+                                             write course/seat/fired - never a price. */}
+-                                        <select
++                                        {!order.kept_on_till && <><select
+                                             value={courseOf(it)}
+                                             onChange={(e) => assignLine(order, i, { course: e.target.value })}
+                                             aria-label={`Course for ${it.name}`}
+@@ -406,7 +406,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+                                             <option value="">Table</option>
+                                             {Array.from({ length: Math.max(Number(viewingTable.capacity) || 0, 8) }, (_, n) => n + 1)
+                                                 .map(n => <option key={n} value={n}>Seat {n}</option>)}
+-                                        </select>
++                                        </select></>}
+                                         <span className="tabular-nums flex-shrink-0 w-14 text-right">{money((Number(it.price || 0) * (it.quantity || 1)))}</span>
+                                     </div>
+                                 ))}
+@@ -414,7 +414,8 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+                                 {/* Firing. A held course is shown as HELD, never merely
+                                     absent - a waiter who thinks mains were sent must be
+                                     able to see that they weren't. */}
+-                                <div className="flex flex-wrap gap-1.5 pt-2">
++                                {/* Courses are fired on the kitchen screen, which gets this order when it syncs. */}
++                                {!order.kept_on_till && <div className="flex flex-wrap gap-1.5 pt-2">
+                                     {groupByCourse(order.items || []).map(g => (
+                                         <button
+                                             key={g.course}
+@@ -433,7 +434,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+                                                 : `Fire ${g.label}${g.partial ? ' (rest)' : ''}`}
+                                         </button>
+                                     ))}
+-                                </div>
++                                </div>}
+                             </div>
+                             {/* Correct a table order in place: change what was rung
+                                 in, move it to the right table, or void it entirely.
+@@ -443,28 +444,28 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
+                                 double void. */}
+                             {v2 ? (
+                                 <div className="grid grid-cols-3 gap-2">
+-                                    <PosButton variant="secondary" size="lg" icon={Edit2} onClick={() => guard(PERMISSIONS.ORDER_EDIT, () => setEditingOrder(order), { label: 'edit an order', orderId: order.id, amount: order.total })}>Edit items</PosButton>
+-                                    <PosButton variant=
