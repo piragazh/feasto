@@ -1,0 +1,254 @@
+diff --git a/src/components/pos/VoidOrderDialog.jsx b/src/components/pos/VoidOrderDialog.jsx
+index 52eefca..49437c5 100644
+--- a/src/components/pos/VoidOrderDialog.jsx
++++ b/src/components/pos/VoidOrderDialog.jsx
+@@ -12,6 +12,9 @@ import {
+ } from "@/components/ui/alert-dialog";
+ import { useMoney } from '@/lib/MoneyContext';
+ import { usePosV2 } from '@/lib/PosDesignContext';
++import { usePosStaff } from '@/lib/PosStaffContext';
++import { staffErrorMessage } from '@/lib/function-errors';
++import { changePendingTableOrder } from './POSOfflineDB';
+ 
+ const REASON_CODES = [
+     { value: 'customer_changed_mind', label: 'Customer changed mind' },
+@@ -27,6 +30,7 @@ const REASON_CODES = [
+ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark = true, overrideToken }) {
+     const { money } = useMoney();
+     const v2 = usePosV2();
++    const { activeStaffMember } = usePosStaff();
+     const [reasonCode, setReasonCode] = useState('');
+     const [reasonNote, setReasonNote] = useState('');
+     const [isVoiding, setIsVoiding] = useState(false);
+@@ -38,6 +42,16 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
+         }
+         setIsVoiding(true);
+         try {
++            if (order.kept_on_till) {
++                // Not sent yet. The void goes with it, so the reports still show it and who did it.
++                await changePendingTableOrder(order.offline_id, { void: { reason_code: reasonCode, reason_note: reasonNote || undefined, at: new Date().toISOString(), staff_id: activeStaffMember?.id, staff_session: getStaffSessionToken(order.restaurant_id) } });
++                toast.success('Order voided. It will show in the reports once the till has synced.');
++                setReasonCode('');
++                setReasonNote('');
++                onUpdate?.();
++                onClose();
++                return;
++            }
+             // Send the staff session so the server can establish who is voiding,
+             // and the override token if a manager authorised it. The server makes
+             // the decision - the UI gate is only a convenience.
+@@ -62,7 +76,7 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
+                 toast.error(result?.data?.error || 'Failed to void order');
+             }
+         } catch (e) {
+-            toast.error('Failed to void order: ' + (e?.message || 'Unknown error'));
++            toast.error(staffErrorMessage(e, 'The order could not be voided. Check the connection and try again.'));
+         } finally {
+             setIsVoiding(false);
+         }
+@@ -82,7 +96,7 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
+                         Void Order
+                     </AlertDialogTitle>
+                     <AlertDialogDescription>
+-                        Voiding order <strong>#{order?.order_number || order?.id?.slice(0, 8)}</strong> ({money((order?.total || 0))}).
++                        Voiding {order?.kept_on_till ? <strong>an order not sent yet</strong> : <>order <strong>#{order?.order_number || order?.id?.slice(0, 8)}</strong></>} ({money((order?.total || 0))}).
+                         {order?.payment_method === 'card' && (
+                             <span className="block mt-2 text-accent-400 font-medium">
+                                 Card payment detected — refund will be flagged for admin review.
+diff --git a/src/lib/settleTable.js b/src/lib/settleTable.js
+index 669f767..8297a96 100644
+--- a/src/lib/settleTable.js
++++ b/src/lib/settleTable.js
+@@ -10,16 +10,16 @@
+  * NO CONNECTION: the payment is kept on this till and sent when the connection
+  * returns (POSOfflineSyncBanner). It carries the same settlement_id every time,
+  * so a payment that did reach the server is recognised, never recorded twice.
+- * Until it has synced, its orders are hidden from the till's tables, so nobody
+- * charges the guests a second time.
++ * Until it has synced, its orders are hidden from the till's tables (tillTables.js),
++ * so nobody charges the guests a second time.
+  */
+-import { useEffect, useMemo, useState } from 'react';
+ import { base44 } from '@/api/base44Client';
+ import { isNetworkError } from '@/lib/networkStatus';
+ import { SAVE_TIMEOUT_MS, withTimeout } from '@/lib/tillOffline';
+ import { staffErrorMessage } from '@/lib/function-errors';
+ import { getStaffSessionToken } from '@/lib/posStaffSession';
+-import { savePendingSettlement, getPendingSettlements } from '@/components/pos/POSOfflineDB';
++import { refreshTillTables } from '@/lib/tillTables';
++import { savePendingSettlement, getAllPendingTableOrders } from '@/components/pos/POSOfflineDB';
+ 
+ const codeOf = (e) => e?.data?.code || e?.originalError?.response?.data?.code || e?.response?.data?.code || null;
+ 
+@@ -59,9 +59,12 @@ export async function settleTableBill({ restaurantId, table, terminal, payment,
+         // When it was paid, and who by, are fixed now: it may sync tomorrow, after
+         // the staff session has run out.
+         await savePendingSettlement({ ...payload, paid_at: new Date().toISOString(), offline_staff_id: staffId || undefined }, { total, tableNumber: table?.table_number });
+-        await refreshQueuedTablePayments();
++        await refreshTillTables();
+     };
+-    if (!navigator.onLine) {
++    // An order on this bill that has not been sent yet has to get there first, even
++    // if the internet is already back: the sync sends orders, then payments.
++    const waiting = (await getAllPendingTableOrders().catch(() => [])).some((o) => payload.order_ids?.includes(o.offline_id));
++    if (!navigator.onLine || waiting) {
+         await keep();
+         return { offline: true };
+     }
+@@ -75,26 +78,3 @@ export async function settleTableBill({ restaurantId, table, terminal, payment,
+         return { offline: true, degraded: true };
+     }
+ }
+-
+-// ── Orders whose payment is waiting on this till ─────────────────────────────
+-let queuedIds = new Set();
+-const watchers = new Set();
+-
+-export async function refreshQueuedTablePayments() {
+-    try {
+-        const rows = await getPendingSettlements();
+-        queuedIds = new Set(rows.flatMap((r) => r.settlement?.order_ids || []));
+-    } catch { /* no local storage on this device: nothing can be queued either */ }
+-    watchers.forEach((fn) => fn(queuedIds));
+-}
+-
+-/** Table orders with any already paid on this till (waiting to sync) left out. */
+-export function useWithoutQueuedPayments(orders) {
+-    const [ids, setIds] = useState(queuedIds);
+-    useEffect(() => {
+-        watchers.add(setIds);
+-        refreshQueuedTablePayments();
+-        return () => { watchers.delete(setIds); };
+-    }, []);
+-    return useMemo(() => (ids.size ? orders.filter((o) => !ids.has(o.id)) : orders), [orders, ids]);
+-}
+diff --git a/src/lib/useRecheckPin.js b/src/lib/useRecheckPin.js
+new file mode 100644
+index 0000000..f3f4976
+--- /dev/null
++++ b/src/lib/useRecheckPin.js
+@@ -0,0 +1,51 @@
++/**
++ * Signing in with no connection is checked against the copy on this till, so it
++ * comes with no signed session - and without one the server records a sale, a
++ * void or a discount against nobody (P-007, Krishna Bhavan, 27 Dec 2026).
++ *
++ * The PIN is held in memory only, for the person signed in, and sent to the
++ * server once when the connection is back. It is never written to the device,
++ * and it is forgotten as soon as it has been answered or someone else takes over.
++ */
++import { useCallback, useEffect, useRef, useState } from 'react';
++import { toast } from 'sonner';
++import { base44 } from '@/api/base44Client';
++import { saveStaffSession } from '@/lib/posStaffSession';
++import { SAVE_TIMEOUT_MS, isConnectionProblem, withTimeout } from '@/lib/tillOffline';
++
++const RETRY_MS = 15000;
++
++export default function useRecheckPin({ restaurantId, staff, isOnline, onChecked }) {
++    const due = useRef(null);
++    const checked = useRef(onChecked);
++    checked.current = onChecked;
++    const [turn, setTurn] = useState(0);
++
++    const remember = useCallback((member, pin) => { due.current = { id: member.id, pin }; setTurn((n) => n + 1); }, []);
++    const forget = useCallback(() => { due.current = null; }, []);
++
++    useEffect(() => {
++        const mine = due.current;
++        if (!mine || !isOnline || !restaurantId || staff?.id !== mine.id) return undefined;
++        let retry;
++        due.current = null;
++        withTimeout(base44.functions.invoke('posVerifyStaffPin', { staff_id: mine.id, pin: mine.pin }), SAVE_TIMEOUT_MS)
++            .then((res) => {
++                const data = res?.data ?? res;
++                if (!data?.valid) throw new Error(data?.error || 'refused');
++                saveStaffSession(restaurantId, data.session, data.session_expires, data.staff);
++                checked.current?.(data.staff);
++            })
++            .catch((e) => {
++                if (isConnectionProblem(e)) {   // still not there: once more in a moment
++                    due.current = mine;
++                    retry = setTimeout(() => setTurn((n) => n + 1), RETRY_MS);
++                    return;
++                }
++                toast.warning(`${staff.full_name}: tap your name and sign in again, so your sales carry your name.`, { duration: 15000 });
++            });
++        return () => clearTimeout(retry);
++    }, [turn, isOnline, restaurantId, staff]);
++
++    return { remember, forget };
++}
+diff --git a/src/pages/POSDashboard.jsx b/src/pages/POSDashboard.jsx
+index eff98a9..e644ad1 100644
+--- a/src/pages/POSDashboard.jsx
++++ b/src/pages/POSDashboard.jsx
+@@ -5,7 +5,7 @@ import { LogOut, ShoppingCart, UtensilsCrossed, DollarSign, Monitor, Users, BarC
+ import { publishCustomerDisplay } from '@/components/pos/CustomerDisplay';
+ import { createPageUrl } from '@/utils';
+ import POSOrderEntry from '@/components/pos/POSOrderEntry.jsx';
+-import { useOfflineSyncState, formatCachedAt } from '@/components/pos/POSOfflineSyncBanner';
++import { useOfflineSyncState, useTillSync, formatCachedAt } from '@/components/pos/POSOfflineSyncBanner';
+ import { getLastCachedAt } from '@/components/pos/POSOfflineDB';
+ import { paletteStyle, DEFAULT_PALETTE, readCachedPalette, writeCachedPalette, applyPaletteToDocument } from '@/lib/posThemes';
+ import { POS_RADIUS, POS_TEXT, POS_FOCUS, POS_TRANSITION } from '@/lib/posDesign';
+@@ -52,6 +52,7 @@ import { PosStaffProvider } from '@/lib/PosStaffContext';
+ import { allowedTabs, landingTab, canUse } from '@/lib/pos-tab-access';
+ import { PERMISSIONS } from '@/lib/posPermissions';
+ import { clearStaffSession } from '@/lib/posStaffSession';
++import useRecheckPin from '@/lib/useRecheckPin';
+ import useStaffClock from '@/lib/useStaffClock';
+ import { clockLabel } from '@/lib/staffClock';
+ import POSStaffSheet from '@/components/pos/POSStaffSheet';
+@@ -119,6 +120,7 @@ export default function POSDashboard() {
+     const [openedOffline, setOpenedOffline] = useState(false);
+     const [cannotStart, setCannotStart] = useState(false);
+     const { isOnline, pendingCount, isSyncing } = useOfflineSyncState();
++    useTillSync(restaurant?.id);
+     const [posTheme, setPosTheme] = useState(() => localStorage.getItem('pos_theme') || 'dark');
+     // New POS design, per till (src/lib/posDesignV2.js). Off = the classic POS, untouched.
+     const [newDesign, setNewDesign] = useState(() => readNewDesign());
+@@ -432,11 +434,17 @@ export default function POSDashboard() {
+     const goToTab = (tab) => { if (tabAccess.has(tab)) setActiveTab(tab); };
+     const clock = useStaffClock(restaurant?.id, activeStaffMember);
+     const switchStaff = () => setAsking('staff');
++    // Someone who signed in with no connection: checked with the server once it is back.
++    const recheckPin = useRecheckPin({
++        restaurantId: restaurant?.id, staff: activeStaffMember, isOnline,
++        onChecked: (member) => { if (restaurant?.pos_auto_clock_in !== false) clock.signIn(member, { hasPin: true }); },
++    });
+     // Hand the till over: the previous person's signed session goes with them,
+     // so nothing the next person does (even signing in offline, which issues
+     // no new session) is recorded under their name.
+     const handOver = () => {
+         setAsking(null);
++        recheckPin.forget();
+         if (restaurant?.id) clearStaffSession(restaurant.id);
+         setActiveStaffMember(null);
+         setShowStaffLogin(true);
+@@ -535,10 +543,13 @@ export default function POSDashboard() {
+                 staffList={staffList}
+                 restaurant={restaurant}
+                 isDark={isDark}
+-                onLogin={(staffMember) => {
++                onLogin={(staffMember, { offlinePin } = {}) => {
+                     setActiveStaffMember(staffMember);
+                     setShowStaffLogin(false);
+-                    if (restaurant.pos_auto_clock_in !== false) {
++                    if (offlinePin) {
++                        recheckPin.remember(staffMember, offlinePin);
++                        if (restaurant.pos_auto_clock_in !== false) toast.info(`${staffMember.full_name.split(' ')[0]} will be clocked in when the internet is back.`, { duration: 6000 });
++                    } else if (restaurant.pos_auto_clock_in !== false) {
+                         clock.signIn(staffMember, { hasPin: staffList.find(s => s.id === staffMember.id)?.has_pin !== false });
+                     }
+                 }}
+@@ -834,7 +845,8 @@ export default function POSDashboard() {
+                 {activeTab === 'payment' && (
+                     <POSPayment cart={cart} cartTotal={cartTotal} onPaymentComplete={clearCart}
+                         restaurantId={restaurant.id} restaurantName={restaurant.name} orderType={orderType} posTheme={posTheme}
+-                        discount={discount} restaurant={restaurant} terminal={posNumber} />
++                        discount={discount} restaurant={restaurant} terminal={posNumber}
++                        onOpenTables={orderType === 'dine_in' ? () => setActiveTab('tables') : null} />
+                 )}
+                 {activeTab === 'kitchen' && <KitchenDisplaySystem restaurant={restaurant} />}
+                 {activeTab === 'history' && <POSOrderHistory restaurantId={restaurant.id} posTheme={posTheme} restaurant={restaurant} />}
