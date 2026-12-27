@@ -12,7 +12,7 @@ export default function POSCategoryGridV2({ categories, onSelectCategory, itemCo
                     className={`pos-tint-${categoryColor(category, colors)} pos-tile-tint ${POS_FOCUS} rounded-2xl p-4 min-h-0 overflow-hidden flex flex-col items-center justify-center gap-3 text-center text-pos-text active:scale-[0.97] transition-transform duration-100`}>
                     <POSCategoryIcon image={categoryImages[category]} className="w-16 h-16 flex-shrink-0" />
                     <span className="text-base font-bold leading-tight line-clamp-2">{category}</span>
-                    {itemCounts[category] > 0 && <span className="text-xs font-semibold pos-tile-ink">{itemCounts[category]} items</span>}
+                    {itemCounts[category] > 0 && <span className="text-xs font-semibold pos-tile-ink">{itemCounts[category]} {itemCounts[category] === 1 ? 'item' : 'items'}</span>}
                 </button>
             ))}
         </div>

@@ -38,6 +38,11 @@ export function itemColor(item, options) {
     return TILE_COLORS.includes(item?.pos_tile_color) ? item.pos_tile_color : categoryColor(item?.category, options);
 }
 
+/** A table's tile, by state: free green, in use orange, booked blue, to clean amber. */
+const TABLE_TINT = { available: 'green', occupied: 'orange', reserved: 'blue', needs_cleaning: 'amber' };
+export const tableTint = (status, hasOrders = status === 'occupied') =>
+    `pos-tint-${hasOrders ? 'orange' : TABLE_TINT[status] || 'grey'} pos-tile-tint border-transparent`;
+
 /** Category colours after an edit: follows a rename; '' goes back to automatic. */
 export function withCategoryColor(categoryColors, oldName, newName, color) {
     const next = { ...(categoryColors || {}) };

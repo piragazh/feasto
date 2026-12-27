@@ -655,6 +655,10 @@
       "type": "boolean",
       "description": "Whether the till also offers a tip on takeaway sales. Not set = no."
     },
+    "pos_auto_clock_in": {
+      "type": "boolean",
+      "description": "Whether signing in to a till with a PIN also clocks the person in. Not set = yes."
+    },
     "kds_stations": {
       "type": "array",
       "description": "Kitchen display stations (Kitchen, Parcel counter, Cocktail bar...). Each kitchen screen picks one. Lines are routed by menu category and optionally order type; lines no station claims go to the default station. See src/lib/kds-stations.js.",

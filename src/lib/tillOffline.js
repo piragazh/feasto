@@ -22,6 +22,12 @@ const NOTE = 'till_start';
 export const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 /** How long to wait for the server when there is a copy to open from. */
 export const START_TIMEOUT_MS = 12000;
+/**
+ * How long a paid sale may take to save. A connection that is up but going
+ * nowhere held the till for minutes; after this the sale is kept on the till and
+ * synced under the same key, so one that did get through is not counted twice.
+ */
+export const SAVE_TIMEOUT_MS = 20000;
 
 /** After a good start: what the till needs to open next time without the server. */
 export async function rememberTill({ user, restaurant, staff }) {

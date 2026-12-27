@@ -112,6 +112,8 @@ const ALLOWED_FIELDS = new Set([
     // When the till offers a tip
     'tips_enabled',
     'tips_on_takeaway',
+    // Signing in to a till starts the shift
+    'pos_auto_clock_in',
 ]);
 
 // ── Brand Studio validation ──────────────────────────────────────────────────
@@ -453,7 +455,7 @@ Deno.serve(async (req) => {
             }
         }
 
-        for (const flag of ['tips_enabled', 'tips_on_takeaway']) {
+        for (const flag of ['tips_enabled', 'tips_on_takeaway', 'pos_auto_clock_in']) {
             if (flag in safeUpdates) safeUpdates[flag] = safeUpdates[flag] === true;
         }
 

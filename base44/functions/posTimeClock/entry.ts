@@ -17,11 +17,20 @@
  *
  * ACTIONS
  *   status       → the caller's open shift, if any
- *   clock_in     → start a shift
+ *   clock_in     → start a shift. With auto: true (sent when someone signs in to
+ *                  a till) it never complains: a shift already running is left
+ *                  alone, and signing back in just after clocking out does not
+ *                  start a new one.
  *   break_start  → begin an unpaid break
  *   break_end    → end it; its length is added to break_minutes
  *   clock_out    → end the shift (ends any running break first)
  *   correct      → manager edits an entry's times, with a reason
+ *
+ * A FORGOTTEN CLOCK-OUT
+ *   An open shift older than 16 hours is one somebody forgot to finish. It is
+ *   not "clocked in": treated as such, it would swallow the next day's shift.
+ *   It stays open, with no made-up finish time, until a manager corrects it, and
+ *   is returned as `forgotten` so the till can say so.
  */
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 
@@ -62,6 +71,15 @@ const roleHas = (perms, role, p) => {
     return Array.isArray(map[role]) && map[role].includes(p);
 };
 
+// Mirrors FORGOTTEN_CLOCK_OUT_HOURS in src/lib/pos-labour-logic.js
+// (scripts/check-time-clock.mjs holds the two together).
+const FORGOTTEN_CLOCK_OUT_HOURS = 16;
+const isForgotten = (e) => (Date.now() - new Date(e.clock_in).getTime()) / 3600000 > FORGOTTEN_CLOCK_OUT_HOURS;
+
+// Signing in again this soon after clocking out is popping back to the till, not
+// a new shift. Staff can still press Clock in themselves.
+const BACK_AGAIN_MINUTES = 30;
+
 const minutesBetween = (a, b) => Math.max(0, Math.floor((new Date(b).getTime() - new Date(a).getTime()) / 60000));
 
 async function audit(base44, entry) {
@@ -101,20 +119,34 @@ Deno.serve(async (req) => {
         }
 
         const now = new Date().toISOString();
-        const openShift = async (staffId) => {
-            const rows = await base44.asServiceRole.entities.TimeEntry.filter({
+        const openShifts = async (staffId) => {
+            const rows = (await base44.asServiceRole.entities.TimeEntry.filter({
                 restaurant_id, staff_id: staffId, status: 'open',
-            });
-            return rows?.[0] || null;
+            }, '-clock_in', 20)) || [];
+            return {
+                entry: rows.find((e) => !isForgotten(e)) || null,
+                forgotten: rows.find(isForgotten) || null,
+            };
         };
 
         if (action === 'status') {
-            return Response.json({ entry: await openShift(staff.staff_id) });
+            return Response.json(await openShifts(staff.staff_id));
         }
 
         if (action === 'clock_in') {
-            if (await openShift(staff.staff_id)) {
+            const auto = body.auto === true;
+            const { entry: running, forgotten } = await openShifts(staff.staff_id);
+            if (running) {
+                if (auto) return Response.json({ entry: running, forgotten, already: true });
                 return Response.json({ error: 'You are already clocked in.' }, { status: 409 });
+            }
+            if (auto) {
+                const [last] = (await base44.asServiceRole.entities.TimeEntry.filter({
+                    restaurant_id, staff_id: staff.staff_id, status: 'closed',
+                }, '-clock_out', 1)) || [];
+                if (last?.clock_out && minutesBetween(last.clock_out, now) < BACK_AGAIN_MINUTES) {
+                    return Response.json({ entry: null, forgotten, clocked_out_at: last.clock_out });
+                }
             }
             const entry = await base44.asServiceRole.entities.TimeEntry.create({
                 restaurant_id, staff_id: staff.staff_id, staff_name: staff.staff_name, staff_role: staff.role,
@@ -123,12 +155,13 @@ Deno.serve(async (req) => {
             await audit(base44, {
                 restaurant_id, action: 'clock.in', outcome: 'allowed',
                 staff_id: staff.staff_id, staff_name: staff.staff_name, staff_role: staff.role,
+                ...(auto ? { detail: 'Clocked in by signing in to the till' } : {}),
             });
-            return Response.json({ entry });
+            return Response.json({ entry, forgotten });
         }
 
         if (action === 'break_start' || action === 'break_end' || action === 'clock_out') {
-            const entry = await openShift(staff.staff_id);
+            const { entry } = await openShifts(staff.staff_id);
             if (!entry) return Response.json({ error: 'You are not clocked in.' }, { status: 409 });
 
             if (action === 'break_start') {

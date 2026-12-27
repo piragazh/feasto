@@ -651,20 +651,21 @@ html[data-dash] {
 }
 /* The app-wide 44px minimum is meant for buttons. It also stretched tick boxes
    into 44px squares and switches into circles. Here they are drawn at their
-   proper size; the tappable area around them stays finger-sized. */
+   proper size; the tappable area around them stays finger-sized. The switches
+   on the till's Settings screen (html.pos-active) are drawn the same way. */
 html[data-dash] :is(input[type="checkbox"], input[type="radio"], [role="checkbox"]) {
     min-width: 0; min-height: 0; width: 20px; height: 20px; flex-shrink: 0;
     accent-color: rgb(var(--pos-accent-700, 194 65 12));
 }
-html[data-dash] :is([role="checkbox"], [role="switch"]) { position: relative; }
+html[data-dash] [role="checkbox"], :is(html[data-dash], html.pos-active) [role="switch"] { position: relative; }
 html[data-dash] [role="checkbox"]::after { content: ''; position: absolute; inset: -12px; }
 html[data-dash] [role="checkbox"][data-state="checked"] { background-color: rgb(var(--pos-accent-700, 194 65 12)); border-color: rgb(var(--pos-accent-700, 194 65 12)); }
-html[data-dash] [role="switch"] { min-width: 0; min-height: 0; width: 44px; height: 24px; box-shadow: none; }
-html[data-dash] [role="switch"]::after { content: ''; position: absolute; inset: -12px -4px; }
-html[data-dash] [role="switch"] > span { width: 20px; height: 20px; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); }
-html[data-dash] [role="switch"][data-state="unchecked"] { background-color: #c9c5bd; }
-html[data-dash] [role="switch"][data-state="checked"] { background-color: #15803d; }
-html[data-dash] [role="switch"][data-state="checked"] > span { --tw-translate-x: 20px; }
+:is(html[data-dash], html.pos-active) [role="switch"] { min-width: 0; min-height: 0; width: 44px; height: 24px; box-shadow: none; }
+:is(html[data-dash], html.pos-active) [role="switch"]::after { content: ''; position: absolute; inset: -12px -4px; }
+:is(html[data-dash], html.pos-active) [role="switch"] > span { width: 20px; height: 20px; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); }
+:is(html[data-dash], html.pos-active) [role="switch"][data-state="unchecked"] { background-color: #c9c5bd; }
+:is(html[data-dash], html.pos-active) [role="switch"][data-state="checked"] { background-color: #15803d; }
+:is(html[data-dash], html.pos-active) [role="switch"][data-state="checked"] > span { --tw-translate-x: 20px; }
 /* White on the 500 orange is 2.8:1. Buttons take the darker shade, as the new
    POS does. Colour swatches (role="radio") keep their real colour. */
 html[data-dash] button.bg-orange-500:not([role="radio"]) { background-color: rgb(var(--pos-accent-700, 194 65 12)); }

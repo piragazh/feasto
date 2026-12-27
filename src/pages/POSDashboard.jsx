@@ -52,6 +52,12 @@ import { PosStaffProvider } from '@/lib/PosStaffContext';
 import { allowedTabs, landingTab, canUse } from '@/lib/pos-tab-access';
 import { PERMISSIONS } from '@/lib/posPermissions';
 import { clearStaffSession } from '@/lib/posStaffSession';
+import useStaffClock from '@/lib/useStaffClock';
+import { clockLabel } from '@/lib/staffClock';
+import POSStaffSheet from '@/components/pos/POSStaffSheet';
+import POSConfirmDialog from '@/components/pos/POSConfirmDialog';
+import POSSalesScreenSettings from '@/components/pos/POSSalesScreenSettings';
+import POSTimeClockSettings from '@/components/pos/POSTimeClockSettings';
 import { formatMoney } from '@/lib/money';
 import { listStaff } from '@/lib/restaurantData';
 import { syncMyAccessOnce } from '@/lib/staffAccess';
@@ -207,7 +213,11 @@ export default function POSDashboard() {
         return () => { stopped = true; clearInterval(timer); window.removeEventListener('online', refresh); };
     }, [openedOffline, restaurant?.id]);
 
-    const signOut = async () => { await forgetTill(); base44.auth.logout(); };
+    // Leaving the till is always asked first: the name and Sign out sit in the top
+    // bar, one stray tap from the order being rung up.
+    const [asking, setAsking] = useState(null); // 'staff' | 'sign-out' | null
+    const signOut = () => setAsking('sign-out');
+    const signOutNow = async () => { await forgetTill(); base44.auth.logout(); };
 
     const loadUserAndRestaurant = async () => {
         const urlParams = new URLSearchParams(window.location.search);
@@ -420,10 +430,13 @@ export default function POSDashboard() {
         if (!tabAccess.has(activeTab)) setActiveTab(landingTab(tabAccess));
     }, [tabAccess, activeTab]);
     const goToTab = (tab) => { if (tabAccess.has(tab)) setActiveTab(tab); };
+    const clock = useStaffClock(restaurant?.id, activeStaffMember);
+    const switchStaff = () => setAsking('staff');
     // Hand the till over: the previous person's signed session goes with them,
     // so nothing the next person does (even signing in offline, which issues
     // no new session) is recorded under their name.
-    const switchStaff = () => {
+    const handOver = () => {
+        setAsking(null);
         if (restaurant?.id) clearStaffSession(restaurant.id);
         setActiveStaffMember(null);
         setShowStaffLogin(true);
@@ -459,7 +472,7 @@ export default function POSDashboard() {
                 </div>
                 <h2 className={`${t.text} text-2xl font-bold mb-2`}>POS Access Not Enabled</h2>
                 <p className={`${t.textMuted} mb-8 max-w-sm`}>The POS module has not been enabled for your restaurant.</p>
-                <Button onClick={signOut} className={isDark ? 'bg-gray-800 hover:bg-gray-700 text-white border border-gray-700' : 'bg-white hover:bg-gray-50 text-gray-900 border border-gray-200'}>
+                <Button onClick={signOutNow} className={isDark ? 'bg-gray-800 hover:bg-gray-700 text-white border border-gray-700' : 'bg-white hover:bg-gray-50 text-gray-900 border border-gray-200'}>
                     Sign Out
                 </Button>
             </div>
@@ -525,6 +538,9 @@ export default function POSDashboard() {
                 onLogin={(staffMember) => {
                     setActiveStaffMember(staffMember);
                     setShowStaffLogin(false);
+                    if (restaurant.pos_auto_clock_in !== false) {
+                        clock.signIn(staffMember, { hasPin: staffList.find(s => s.id === staffMember.id)?.has_pin !== false });
+                    }
                 }}
             />
             </PosDesignProvider>
@@ -545,6 +561,19 @@ export default function POSDashboard() {
             // fontFamily would override it, so the classic font is set only for classic.
             style={{ ...(newDesign ? {} : { fontFamily: "'Inter', sans-serif" }), ...paletteStyle(posPalette) }}
         >
+            {asking === 'staff' && activeStaffMember && (
+                <POSStaffSheet staff={activeStaffMember} clock={clock} isDark={isDark} hasOrder={cart.length > 0}
+                    onSwitch={handOver} onClose={() => setAsking(null)} />
+            )}
+            {asking === 'sign-out' && (
+                <POSConfirmDialog
+                    isDark={isDark}
+                    title="Sign the restaurant out of this till?"
+                    message={`The till stops until someone signs in with the restaurant account's email and password.${pendingCount > 0 ? ` ${pendingCount} sale${pendingCount === 1 ? ' is' : 's are'} still waiting to sync and will stay on this device.` : ''}${activeStaffMember ? ' To change who is serving, tap the name in the top bar instead.' : ''}`}
+                    confirmLabel="Sign out" cancelLabel="Stay signed in"
+                    onConfirm={signOutNow} onCancel={() => setAsking(null)}
+                />
+            )}
             {/* Mounted at the POS root so an incoming order is caught whichever
                 tab the cashier is on, not only when Queue is already open. */}
             <POSNewOrderAlert
@@ -587,6 +616,7 @@ export default function POSDashboard() {
                     }}
                     onKiosk={() => window.open(createPageUrl('KioskDashboard') + `?restaurant_id=${restaurant.id}`, '_blank')}
                     staff={activeStaffMember}
+                    staffClock={clockLabel(clock.entry).state}
                     onSwitchStaff={switchStaff}
                     onSignOut={signOut}
                     onClassicDesign={() => writeNewDesign(false)}
@@ -840,7 +870,7 @@ export default function POSDashboard() {
                 {activeTab === 'staff' && (
                     <div className="h-full min-h-0 overflow-y-auto space-y-4 pb-4">
                         {newDesign && <PosScreenHeader icon={UserCog} title="Staff" subtitle="Clock in and out, manage the team and see who is working" />}
-                        <POSTimeClock restaurantId={restaurant.id} activeStaffMember={activeStaffMember} posTheme={posTheme} />
+                        <POSTimeClock clock={clock} activeStaffMember={activeStaffMember} posTheme={posTheme} />
                         {can(PERMISSIONS.STAFF_MANAGE) && (
                             <POSStaffManager restaurantId={restaurant.id} posTheme={posTheme} currentUser={user} canManage />
                         )}
@@ -861,9 +891,11 @@ export default function POSDashboard() {
                                 onPaletteChange={setPosPalette}
                             />
                             <POSNewDesignSetting />
+                            <POSSalesScreenSettings restaurantId={restaurant.id} />
                             <POSSoundSettings />
                             <POSQuickSaleSettings restaurantId={restaurant.id} restaurant={restaurant} />
                             <POSPermissionSettings restaurantId={restaurant.id} restaurant={restaurant} />
+                            <POSTimeClockSettings restaurantId={restaurant.id} restaurant={restaurant} onSaved={(patch) => setRestaurant(r => ({ ...r, ...patch }))} />
                             <POSStaffMaintenance restaurantId={restaurant.id} />
                             <POSPrinterSettings restaurantId={restaurant.id} />
                             <POSKitchenStationSettings restaurantId={restaurant.id} restaurant={restaurant} />

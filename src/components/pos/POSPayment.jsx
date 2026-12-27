@@ -11,6 +11,7 @@ import { savePendingOrder, newOfflineId } from './POSOfflineDB';
 import { publishCustomerDisplay } from './CustomerDisplay';
 import { printWithCentralizedConfig, hasPrinterForChannel, openCashDrawer } from '@/lib/printUtils';
 import { isNetworkError } from '@/lib/networkStatus';
+import { SAVE_TIMEOUT_MS, withTimeout } from '@/lib/tillOffline';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { usePosStaff } from '@/lib/PosStaffContext';
 import { TIP_PRESETS, tipFromPercent, quickCashOptions } from '@/lib/pos-money-logic';
@@ -19,6 +20,7 @@ import { playSuccess, playError, playAlert } from '@/lib/posSound';
 import { staffErrorMessage } from '@/lib/function-errors';
 import { warmPosBackend, notePosBackendUsed } from '@/lib/posWarmup';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { useTillOption } from '@/lib/tillOptions';
 import { PosButton, PosSectionLabel, PosTotalRow } from './POSUIKit';
 import { itemColor } from '@/lib/posTileColors';
 import {
@@ -105,6 +107,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
     // New POS design (per-till switch, src/lib/posDesignV2.js): its own layout
     // and tokens below. Classic is unchanged.
     const v2 = usePosV2();
+    // Flipped tills have Charge on the left, so taking the money is on the left too.
+    const [flipped] = useTillOption('flipLayout');
     const tClassic = {
         panel:    isDark ? 'bg-[#151720] border-white/[0.06]' : 'bg-white border-gray-200',
         right:    isDark ? 'bg-[#151720] border-white/[0.06]' : 'bg-white border-gray-200',
@@ -238,6 +242,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
     // Receipt button can re-trigger printing without re-running createOrder.
     const [completedOrder, setCompletedOrder] = useState(null);
     const [reprinting, setReprinting] = useState(false);
+    const canReprint = hasPrinterForChannel(restaurant, 'pos_order');
     // Set the moment a sale starts completing. A second tap on "Process" (easy on
     // a touchscreen, and the screen stays up while the order saves) must never
     // ring the same sale twice - two orders, two receipts, two drawer kicks.
@@ -322,8 +327,11 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
     const change = totalPaid - amountDue;
     const numericInput = keypadValue(rawValue, wholeMoney);
 
-    // Sync to customer display whenever relevant state changes
+    // Sync to customer display whenever relevant state changes. Not once a sale is
+    // completing: that wiped "Your change" off it the instant it was put up. A
+    // refused sale stops processing and the order goes back on the screen.
     React.useEffect(() => {
+        if (completingRef.current) return;
         publishCustomerDisplay({
             status: cart.length > 0 ? 'order' : 'idle',
             restaurantName,
@@ -338,7 +346,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             remaining,
             paymentMethod: activeMethod,
         });
-    }, [cart, discount, coupon, effectiveTotal, remaining, activeMethod]);
+    }, [cart, discount, coupon, effectiveTotal, remaining, activeMethod, isProcessing]);
 
     // A tip is paid in whatever tender the customer used; with a split payment we
     // attribute it to the card portion if any, since a card tip cannot be taken
@@ -462,7 +470,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             // The server ignores any staff fields in the body and reads identity
             // from this token only.
             notePosBackendUsed();
-            const res = await base44.functions.invoke('posCreateOrder', sale);
+            const res = await withTimeout(base44.functions.invoke('posCreateOrder', sale), SAVE_TIMEOUT_MS);
             // invoke() THROWS on a 4xx (SDK 0.8 - see pos-network-errors.test.js):
             // a refusal (discount over the manager limit, invalid coupon, failed
             // validation) lands in the catch below, never here. This check stays
@@ -523,7 +531,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                 // The kitchen had its ticket when the order was sent to the table.
                 ...(skipOrderCreation ? { role: 'receipt' } : {}),
             });
-            if (result.printed.length === 0) {
+            // No printer set up at all is a choice, not a fault to report on every sale.
+            if (result.printed.length === 0 && (result.failed.length > 0 || restaurant?.printer_config?.centralized_printers?.length > 0)) {
                 console.error('[POS-PRINT] Receipt auto-print failed after payment:', result.failed, { restaurantId, orderTotal: effectiveTotal });
                 toast.error('Receipt did not print — use Reprint button to retry', { duration: 6000 });
             }
@@ -571,8 +580,13 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
      * already printed. The cashier gets a loud error that the sale was NOT saved.
      * Connection problems are not refusals - those orders queue offline and sync.
      *
-     * ONE notification per sale: the success screen when a printer is set up
-     * (it shows the change), otherwise a single toast. Parent screens must not
+     * THE CHANGE STAYS UP. When there is change to give, the paid screen opens the
+     * moment the money is taken (the drawer is already open) and stays until New
+     * sale. It used to wait for the server's answer, and a till with no receipt
+     * printer never showed it: just a toast, over the next sale.
+     *
+     * ONE notification per sale: the paid screen when there is change to give or a
+     * printer to reprint on, otherwise a single toast. Parent screens must not
      * add their own "payment completed" toast on top.
      */
     const completePayment = async (finalPayments) => {
@@ -630,13 +644,24 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
         publishCustomerDisplay({
             status: 'paid',
             restaurantName,
+            logoUrl: restaurant?.logo_url,
             country: restaurant?.country,
             change: changeNow,
         });
 
+        // Kept for Reprint too, with the cash fields, so a reprint is the ORIGINAL
+        // receipt exactly, change line included.
+        const showPaidScreen = canReprint || (hasCash && changeNow > 0.005);
+        if (showPaidScreen) {
+            setCompletedOrder({
+                ...orderDataForPrint,
+                cash_tendered: hasCash ? finalPayments.filter(p => p.method === 'cash').reduce((s, p) => s + (p.amount || 0), 0) : 0,
+                change_due: hasCash ? changeNow : 0,
+            });
+        }
+
         try {
             const result = await createOrder(finalPayments);
-            const showSuccessView = hasPrinterForChannel(restaurant, 'pos_order');
 
             if (result?.offline) {
                 playAlert();
@@ -649,29 +674,14 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             } else {
                 playSuccess();
                 // Table bills: the table screen confirms once it has marked the
-                // orders paid. With the success view, that view is the confirmation.
-                if (!showSuccessView && !skipOrderCreation) {
-                    toast.success(hasCash && changeNow > 0.005
-                        ? `Payment complete. Change: ${money(changeNow)}`
-                        : 'Payment complete');
-                }
+                // orders paid. With the paid screen, that is the confirmation.
+                if (!showPaidScreen && !skipOrderCreation) toast.success('Payment complete');
             }
-
-            // Store the completed order so the success view can offer a Reprint
-            // button. Include the cash fields so a Reprint reproduces the ORIGINAL
-            // receipt exactly, change line included.
-            setCompletedOrder({
-                ...orderDataForPrint,
-                cash_tendered: hasCash ? finalPayments.filter(p => p.method === 'cash').reduce((s, p) => s + (p.amount || 0), 0) : 0,
-                change_due: hasCash ? changeNow : 0,
-            });
-            // No printer set up on this channel: no reprint possible, so skip the
-            // success view and go straight to the next sale.
-            if (!showSuccessView) {
-                onPaymentComplete();
-            }
+            // Nothing to hand back and nothing to reprint: straight to the next sale.
+            if (!showPaidScreen) onPaymentComplete();
         } catch (e) {
             completingRef.current = false;   // let the cashier retry after fixing it
+            setCompletedOrder(null);
             playError();
             // Half a table's bill was saved: keep the bill as it was, so taking the
             // same payment again finishes it. The usual words would say hand it back.
@@ -850,7 +860,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
     const v2Body = v2 && (
         <>
             {/* LEFT: the ticket */}
-            <section aria-label="Order" className="min-h-0 flex flex-col rounded-2xl bg-pos-surface border border-pos-line shadow-sm overflow-hidden">
+            <section aria-label="Order" className={`${flipped ? 'order-2' : ''} min-h-0 flex flex-col rounded-2xl bg-pos-surface border border-pos-line shadow-sm overflow-hidden`}>
                 <div className="flex items-center gap-3 px-5 py-3 border-b border-pos-line flex-shrink-0">
                     {onBackToCart && (
                         <PosButton variant="soft" size="lg" icon={ArrowLeft} onClick={onBackToCart} aria-label="Back to the order">
@@ -1115,10 +1125,10 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
     );
 
     return (
-        <div className={v2 ? 'grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-4 h-full min-h-0' : `grid grid-cols-2 gap-4 h-full ${t.bg}`}>
+        <div className={v2 ? `grid ${flipped ? 'grid-cols-[minmax(0,7fr)_minmax(0,5fr)]' : 'grid-cols-[minmax(0,5fr)_minmax(0,7fr)]'} gap-4 h-full min-h-0` : `grid grid-cols-2 gap-4 h-full ${t.bg}`}>
             {v2 ? v2Body : (<>
             {/* LEFT: Summary */}
-            <div className={`${t.panel} ${POS_RADIUS.panel} border p-4 flex flex-col`}>
+            <div className={`${t.panel} ${flipped ? 'order-2' : ''} ${POS_RADIUS.panel} border p-4 flex flex-col`}>
                 <div className="flex justify-between items-center mb-3">
                     <h2 className={`${t.text} font-bold text-lg`}>Order Summary</h2>
                     {onBackToCart && (
@@ -1657,29 +1667,36 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             </AlertDialog>
 
             {/* Payment success view — new design: the change to hand back is the
-                largest thing on the screen, then Reprint / New sale at 56px. */}
+                largest thing on the screen, then Reprint / New sale at 56px. Up
+                while the sale saves; New sale waits for it, so a refused sale is
+                never left behind. */}
             {completedOrder && v2 && (
-                <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-6" role="dialog" aria-modal="true" aria-labelledby="pos-paid-title">
+                <div data-paid className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-6" role="dialog" aria-modal="true" aria-labelledby="pos-paid-title">
                     <div className="pos-sheet border border-pos-line bg-pos-surface w-full max-w-md p-8 text-center shadow-2xl">
                         <div className="w-20 h-20 rounded-full pos-tone-success flex items-center justify-center mx-auto">
                             <CheckCircle className="h-11 w-11" aria-hidden="true" />
                         </div>
                         <h3 id="pos-paid-title" className="mt-4 text-2xl font-extrabold text-pos-text">Payment complete</h3>
                         <p className="mt-1 text-base font-semibold text-pos-muted">
-                            {money(effectiveTotal)} · <span className="capitalize">{completedOrder.payment_method || 'paid'}</span>
+                            {completedOrder.change_due > 0.005
+                                ? `${money(totalPaid)} received for ${money(amountDue)}`
+                                : <>{money(effectiveTotal)} · <span className="capitalize">{completedOrder.payment_method || 'paid'}</span></>}
                         </p>
                         {completedOrder.change_due > 0.005 && (
                             <div className="mt-6 rounded-2xl pos-tone-success py-5 px-4">
                                 <p className="text-sm font-extrabold uppercase tracking-wider">Give change</p>
-                                <p className="text-6xl font-extrabold tabular-nums tracking-tight leading-none mt-2">{money(completedOrder.change_due)}</p>
+                                <p className="text-7xl font-extrabold tabular-nums tracking-tight leading-none mt-2">{money(completedOrder.change_due)}</p>
                             </div>
                         )}
-                        <div className="mt-6 grid grid-cols-2 gap-3">
-                            <PosButton variant="secondary" size="xl" icon={reprinting ? Loader2 : Printer} disabled={reprinting} onClick={handleReprintReceipt}>
-                                Reprint
-                            </PosButton>
-                            <PosButton variant="primary" size="xl" autoFocus onClick={() => { setCompletedOrder(null); onPaymentComplete(); }}>
-                                New sale
+                        <div className={`mt-6 grid gap-3 ${canReprint ? 'grid-cols-2' : ''}`}>
+                            {canReprint && (
+                                <PosButton variant="secondary" size="xl" icon={reprinting ? Loader2 : Printer} disabled={reprinting} onClick={handleReprintReceipt}>
+                                    Reprint
+                                </PosButton>
+                            )}
+                            {/* Not focused while there is change to give: a scanner or a second Enter would close it. */}
+                            <PosButton key={isProcessing ? 'saving' : 'ready'} variant="primary" size="xl" disabled={isProcessing} autoFocus={!(completedOrder.change_due > 0.005)} onClick={() => { setCompletedOrder(null); onPaymentComplete(); }}>
+                                {isProcessing ? 'Saving' : 'New sale'}
                             </PosButton>
                         </div>
                     </div>
@@ -1688,7 +1705,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
 
             {/* Payment success view — Reprint Receipt + New Order */}
             {completedOrder && !v2 && (
-                <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+                <div data-paid className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
                     <div className={`${t.dialog} border rounded-2xl p-8 max-w-sm w-full text-center shadow-2xl`}>
                         <div className="w-16 h-16 rounded-full bg-green-500/15 border-2 border-green-500/30 flex items-center justify-center mx-auto mb-4">
                             <CheckCircle className="h-9 w-9 text-green-500" />
@@ -1706,7 +1723,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                             </div>
                         )}
                         <div className="flex flex-col gap-2">
-                            <Button
+                            {canReprint && <Button
                                 onClick={handleReprintReceipt}
                                 disabled={reprinting}
                                 variant="outline"
@@ -1718,12 +1735,13 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                                     <Printer className="h-4 w-4 mr-2" />
                                 )}
                                 Reprint Receipt
-                            </Button>
+                            </Button>}
                             <Button
                                 onClick={() => { setCompletedOrder(null); onPaymentComplete(); }}
+                                disabled={isProcessing}
                                 className="w-full h-11 bg-accent-500 hover:bg-accent-600 text-white"
                             >
-                                New Order
+                                {isProcessing ? 'Saving' : 'New Order'}
                             </Button>
                         </div>
                     </div>

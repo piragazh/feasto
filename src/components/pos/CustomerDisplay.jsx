@@ -2,11 +2,15 @@ import React, { useState, useEffect } from 'react';
 import { CheckCircle2, CreditCard, Banknote, Clock, ShoppingBag } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { formatMoney } from '@/lib/money';
+import { PAID_SCREEN_MS, shouldPublish } from '@/lib/customerDisplayState';
 
 const STORAGE_KEY = 'pos_customer_display';
 
 // ── Publisher: call this from POSPayment/POSCart to push state ──────────────
 export function publishCustomerDisplay(state) {
+    let current = null;
+    try { current = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch { /* unreadable: replace it */ }
+    if (!shouldPublish(state, current)) return;
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, ts: Date.now() }));
 }
 
@@ -192,7 +196,7 @@ function ThankYouScreen({ restaurantName, logoUrl, change, country }) {
     useEffect(() => {
         const t = setTimeout(() => {
             publishCustomerDisplay({ status: 'idle', restaurantName, logoUrl, country });
-        }, 5000);
+        }, PAID_SCREEN_MS);
         return () => clearTimeout(t);
     }, []);
 

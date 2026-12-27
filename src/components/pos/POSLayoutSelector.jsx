@@ -12,7 +12,7 @@ const LAYOUTS = [
         description: 'Categories left · Menu centre · Cart right',
         preview: (
             <div className="grid grid-cols-12 gap-1 h-16 w-full">
-                <div className="col-span-2 bg-accent-400/60 rounded-xl" />
+                <div className="col-span-2 bg-amber-400/60 rounded-xl" />
                 <div className="col-span-7 bg-blue-400/60 rounded-xl" />
                 <div className="col-span-3 bg-green-400/60 rounded-xl" />
             </div>
@@ -24,7 +24,7 @@ const LAYOUTS = [
         description: 'Narrow categories · Wide menu · Slim cart',
         preview: (
             <div className="grid grid-cols-12 gap-1 h-16 w-full">
-                <div className="col-span-1 bg-accent-400/60 rounded-xl" />
+                <div className="col-span-1 bg-amber-400/60 rounded-xl" />
                 <div className="col-span-8 bg-blue-400/60 rounded-xl" />
                 <div className="col-span-3 bg-green-400/60 rounded-xl" />
             </div>
@@ -47,7 +47,7 @@ const LAYOUTS = [
         description: 'Categories left · Menu centre · Wide cart',
         preview: (
             <div className="grid grid-cols-12 gap-1 h-16 w-full">
-                <div className="col-span-2 bg-accent-400/60 rounded-xl" />
+                <div className="col-span-2 bg-amber-400/60 rounded-xl" />
                 <div className="col-span-5 bg-blue-400/60 rounded-xl" />
                 <div className="col-span-5 bg-green-400/60 rounded-xl" />
             </div>
@@ -71,14 +71,16 @@ const LAYOUTS = [
         description: 'Square category grid · Click to view items · Cart right',
         preview: (
             <div className="grid grid-cols-12 gap-1 h-16 w-full">
-                <div className="col-span-9 bg-accent-400/60 rounded-xl" />
+                <div className="col-span-9 bg-amber-400/60 rounded-xl" />
                 <div className="col-span-3 bg-green-400/60 rounded-xl" />
             </div>
         ),
     },
 ];
 
-export default function POSLayoutSelector({ restaurantId }) {
+/** flipped: this till shows its layouts the other way round, so the previews and their words do too. */
+const mirrored = (text) => text.replace(/left|right/g, side => (side === 'left' ? 'right' : 'left'));
+export default function POSLayoutSelector({ restaurantId, flipped = false }) {
     const queryClient = useQueryClient();
 
     const { data: restaurant } = useQuery({
@@ -118,15 +120,15 @@ export default function POSLayoutSelector({ restaurantId }) {
                                     <CheckCircle2 className="h-5 w-5" />
                                 </span>
                             )}
-                            <div className="mb-3">{layout.preview}</div>
+                            <div className={`mb-3 ${flipped ? '-scale-x-100' : ''}`}>{layout.preview}</div>
                             <p className="font-semibold text-gray-900 text-sm">{layout.name}</p>
-                            <p className="text-xs text-gray-500 mt-0.5">{layout.description}</p>
+                            <p className="text-xs text-gray-500 mt-0.5">{flipped ? mirrored(layout.description) : layout.description}</p>
                         </button>
                     );
                 })}
             </div>
             <div className="flex gap-2 text-xs text-gray-400 pt-1">
-                <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-xl bg-accent-400/60 inline-block" /> Categories</span>
+                <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-xl bg-amber-400/60 inline-block" /> Categories</span>
                 <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-xl bg-blue-400/60 inline-block" /> Menu</span>
                 <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-xl bg-green-400/60 inline-block" /> Cart</span>
             </div>

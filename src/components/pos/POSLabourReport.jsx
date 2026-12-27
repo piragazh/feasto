@@ -9,6 +9,7 @@ import { roleHasPermission, PERMISSIONS } from '@/lib/posPermissions';
 import { useMoney } from '@/lib/MoneyContext';
 import { ordersSince, saleTime } from '@/lib/salesHistory';
 import { createRecord, listPayRates, listStaff } from '@/lib/restaurantData';
+import POSForgottenShift from './POSForgottenShift';
 
 /**
  * Labour report: hours, cost and labour as a percentage of sales.
@@ -52,6 +53,9 @@ export default function POSLabourReport({ restaurantId, restaurant, activeStaffM
         sub:   isDark ? 'text-gray-400' : 'text-gray-500',
         row:   isDark ? 'border-white/[0.06]' : 'border-gray-100',
         chip:  isDark ? 'bg-white/5 text-gray-300 hover:bg-white/10' : 'bg-gray-100 text-gray-600 hover:bg-gray-200',
+        // Amber on white was too pale to read, and these are the lines that matter.
+        warn:  isDark ? 'border-amber-500/40 bg-amber-500/10 text-amber-200' : 'border-amber-300 bg-amber-50 text-amber-900',
+        warnText: isDark ? 'text-amber-400' : 'text-amber-800',
         input: isDark ? 'bg-[#0f1117] border border-white/10 text-white' : 'bg-white border border-gray-300 text-gray-900',
     };
     const qc = useQueryClient();
@@ -181,7 +185,7 @@ export default function POSLabourReport({ restaurantId, restaurant, activeStaffM
                     </div>
 
                     {(summary.unfinished > 0 || summary.missingRate > 0) && (
-                        <div className="p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-200 text-xs flex gap-2">
+                        <div className={`p-3 rounded-xl border text-sm flex gap-2 ${t.warn}`}>
                             <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
                             <span>
                                 Not included:
@@ -221,7 +225,7 @@ export default function POSLabourReport({ restaurantId, restaurant, activeStaffM
                                                         <td className="py-2.5 text-right tabular-nums">
                                                             {canSetRates ? (
                                                                 <button onClick={() => { setEditing(member.id); setRateInput(rate ?? ''); }}
-                                                                    className={`underline decoration-dotted ${rate === undefined ? 'text-amber-400' : t.text}`}>
+                                                                    className={`underline decoration-dotted ${rate === undefined ? t.warnText : t.text}`}>
                                                                     {rate === undefined ? 'Set rate' : `${money(rate)}`}
                                                                 </button>
                                                             ) : (
@@ -229,7 +233,7 @@ export default function POSLabourReport({ restaurantId, restaurant, activeStaffM
                                                             )}
                                                         </td>
                                                         <td className={`${t.text} py-2.5 text-right tabular-nums font-semibold`}>
-                                                            {money((row?.pay || 0))}{row?.noRate && <span className="text-amber-400"> *</span>}
+                                                            {money((row?.pay || 0))}{row?.noRate && <span className={t.warnText}> *</span>}
                                                         </td>
                                                     </tr>
                                                     {editing === member.id && (
@@ -263,7 +267,7 @@ export default function POSLabourReport({ restaurantId, restaurant, activeStaffM
                                     </tbody>
                                 </table>
                                 {perStaff.some(r => r.noRate) && (
-                                    <p className="text-amber-400 text-[11px] mt-2">* Some shifts have no rate set and aren&rsquo;t included in pay.</p>
+                                    <p className={`${t.warnText} text-xs mt-2`}>* Some shifts have no rate set and aren&rsquo;t included in pay.</p>
                                 )}
                             </div>
                         )}
@@ -274,10 +278,13 @@ export default function POSLabourReport({ restaurantId, restaurant, activeStaffM
                             <h3 className={`${t.text} font-semibold text-sm mb-2`}>Needs attention</h3>
                             <ul className="space-y-1.5">
                                 {flagged.map(e => (
-                                    <li key={e.id} className="text-xs p-2 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-200">
+                                    <li key={e.id} className={`text-sm p-3 rounded-xl border ${t.warn}`}>
                                         <strong>{e.staff_name}</strong> · {new Date(e.clock_in).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
                                         {' — '}
                                         {isForgottenClockOut(e) ? 'still clocked in after 16h — probably forgot to clock out' : 'over 6 hours without a 20-minute break'}
+                                        {canSetRates && isForgottenClockOut(e) && (
+                                            <div><POSForgottenShift entry={e} restaurantId={restaurantId} t={t} onSaved={() => qc.invalidateQueries({ queryKey: ['labour-entries', restaurantId] })} /></div>
+                                        )}
                                     </li>
                                 ))}
                             </ul>

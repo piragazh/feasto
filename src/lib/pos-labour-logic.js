@@ -19,8 +19,8 @@
  * practice that turns up in an HMRC or tribunal claim. Minutes are exact; only
  * the final money figure is rounded, to the penny.
  *
- * SYNC RULE: any change here MUST be applied to functions/posTimeClock →
- *   workedMinutes, isForgottenClockOut
+ * SYNC RULE: FORGOTTEN_CLOCK_OUT_HOURS is copied in functions/posTimeClock
+ *   (scripts/check-time-clock.mjs fails if they differ).
  */
 
 /** A shift longer than this is almost certainly a forgotten clock-out. */

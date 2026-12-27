@@ -1,7 +1,10 @@
 import React from 'react';
-import { Settings, Users } from 'lucide-react';
+import { ArrowLeft, Settings, Users } from 'lucide-react';
 import TableActionsDialog from './TableActionsDialog';
+import POSTableTileV2 from './POSTableTileV2';
+import { PosButton } from './POSUIKit';
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
 import { tableAmountDue } from '@/lib/pos-table-logic';
 
 export default function POSTablesGrid({
@@ -12,6 +15,8 @@ export default function POSTablesGrid({
     selectedTableForActions, setSelectedTableForActions,
 }) {
     const { money } = useMoney();
+    const v2 = usePosV2();
+    const openActions = (table) => { setSelectedTableForActions(table); setTableActionsOpen(true); };
     const getTableOrders = (tableId) => tableOrders.filter(o => o.table_id === tableId);
     const getTableTotal = (tableId) => tableAmountDue(getTableOrders(tableId));
 
@@ -29,7 +34,15 @@ export default function POSTablesGrid({
 
     return (
         <div className="flex flex-col h-full w-full">
-            <div className="flex items-center justify-between mb-4">
+            {v2 ? (
+                <div className="flex items-center gap-4 mb-4">
+                    <PosButton size="xl" icon={ArrowLeft} onClick={onBack}>Order</PosButton>
+                    <div>
+                        <h2 className="text-2xl font-extrabold text-pos-text leading-tight">Tables</h2>
+                        <p className="text-sm font-semibold text-pos-muted">Tap a table with a bill to take payment</p>
+                    </div>
+                </div>
+            ) : <div className="flex items-center justify-between mb-4">
                 <h2 className={`${t.text} font-bold text-xl`}>Tables</h2>
                 <button
                     onClick={onBack}
@@ -37,9 +50,16 @@ export default function POSTablesGrid({
                 >
                     ← Back to Order
                 </button>
-            </div>
+            </div>}
 
-            <div className={`flex-1 min-h-0 ${t.tableContainer} rounded-2xl border p-4 overflow-y-auto`}>
+            {v2 ? (
+                <div className="flex-1 min-h-0 overflow-y-auto p-0.5 grid content-start grid-cols-[repeat(auto-fill,minmax(170px,1fr))] auto-rows-[170px] gap-3">
+                    {tables.map(table => (
+                        <POSTableTileV2 key={table.id} table={table} orderCount={getTableOrders(table.id).length} total={getTableTotal(table.id)}
+                            onPay={() => onTablePay(table)} onActions={() => openActions(table)} />
+                    ))}
+                </div>
+            ) : <div className={`flex-1 min-h-0 ${t.tableContainer} rounded-2xl border p-4 overflow-y-auto`}>
                 <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
                     {tables.map(table => {
                         const orders = getTableOrders(table.id);
@@ -54,7 +74,7 @@ export default function POSTablesGrid({
                             >
                                 <div className={`absolute top-2.5 right-2.5 w-2 h-2 rounded-full ${s.dot}`} />
                                 <button
-                                    onClick={(e) => { e.stopPropagation(); setSelectedTableForActions(table); setTableActionsOpen(true); }}
+                                    onClick={(e) => { e.stopPropagation(); openActions(table); }}
                                     className="absolute top-2 left-2 w-6 h-6 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-center text-gray-500 hover:text-white transition-colors"
                                 >
                                     <Settings className="h-3 w-3" />
@@ -84,7 +104,7 @@ export default function POSTablesGrid({
                         );
                     })}
                 </div>
-            </div>
+            </div>}
 
             {tableActionsOpen && selectedTableForActions && (
                 <TableActionsDialog

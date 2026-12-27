@@ -16,6 +16,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { base44 } from '@/api/base44Client';
 import { isNetworkError } from '@/lib/networkStatus';
+import { SAVE_TIMEOUT_MS, withTimeout } from '@/lib/tillOffline';
 import { staffErrorMessage } from '@/lib/function-errors';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { savePendingSettlement, getPendingSettlements } from '@/components/pos/POSOfflineDB';
@@ -26,7 +27,7 @@ const codeOf = (e) => e?.data?.code || e?.originalError?.response?.data?.code ||
 export async function sendSettlement(payload) {
     for (let attempt = 0; ; attempt++) {
         try {
-            const res = await base44.functions.invoke('posSettleTable', payload);
+            const res = await withTimeout(base44.functions.invoke('posSettleTable', payload), SAVE_TIMEOUT_MS);
             const data = res?.data ?? res;
             if (data?.error) throw Object.assign(new Error(data.error), { data });
             if (!data?.success) throw new Error('The payment was not saved. Please try again.');

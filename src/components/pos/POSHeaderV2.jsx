@@ -10,6 +10,10 @@ import {
 import { PRIMARY_NAV, MORE_NAV, navState, staffInitials, tillStatus } from '@/lib/posDesignV2';
 import { useMoney } from '@/lib/MoneyContext';
 
+// The dot on the staff chip: green clocked in, amber on a break, hollow not clocked in.
+const CLOCK_DOT = { in: 'bg-green-600', break: 'bg-amber-500', out: 'bg-pos-surface ring-2 ring-inset ring-pos-muted' };
+const CLOCK_WORDS = { in: ', clocked in', break: ', on a break', out: ', not clocked in' };
+
 const NAV_ICON = { 'order-entry': ShoppingCart, queue: ReceiptText, tables: LayoutGrid, kitchen: ChefHat };
 
 /**
@@ -21,14 +25,14 @@ const NAV_ICON = { 'order-entry': ShoppingCart, queue: ReceiptText, tables: Layo
  *   Sales / Orders (with waiting count) / Tables / Kitchen, and the other seven
  *   screens under More - which takes the current screen's name when you are in one
  *   cart count + total, shown when you are AWAY from Sales, taps you back
- *   printer / cash drawer status, clock, staff chip (switch staff)
+ *   printer / cash drawer status, clock, staff chip (time clock, switch staff)
  *   More: theme, switch till, customer display, kiosk, classic design, sign out
  */
 export default function POSHeaderV2({
     restaurant, posName, activeTab, onTab, orderTypes, orderType, onOrderType,
     isOnline, isSyncing, pendingCount, menuAge, pendingOnlineCount = 0, unreadMessages = 0,
     cartCount = 0, cartTotal = 0, isDark, onToggleTheme, canSwitchTill, onSwitchTill,
-    onCustomerDisplay, onKiosk, staff, onSwitchStaff, onSignOut, onClassicDesign,
+    onCustomerDisplay, onKiosk, staff, staffClock, onSwitchStaff, onSignOut, onClassicDesign,
     printerStatus, clock, allowedTabs = null,
 }) {
     // Only the screens this staff member may open (src/lib/pos-tab-access.js).
@@ -159,10 +163,11 @@ export default function POSHeaderV2({
             <div className="hidden md:flex items-center">{printerStatus}</div>
             <div className="hidden xl:block text-sm font-bold text-pos-muted tabular-nums">{clock}</div>
             {staff && (
-                <button type="button" onClick={onSwitchStaff} aria-label={`Switch staff member. Currently: ${staff.full_name}`}
+                <button type="button" onClick={onSwitchStaff} aria-label={`Staff. Currently: ${staff.full_name}${CLOCK_WORDS[staffClock] || ''}`}
                     className="h-12 pl-1 pr-2 rounded-xl flex items-center gap-2 hover:bg-pos-ground focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">
-                    <span className="w-10 h-10 rounded-full bg-accent-700 text-white text-sm font-extrabold flex items-center justify-center" aria-hidden="true">
+                    <span className="relative w-10 h-10 rounded-full bg-accent-700 text-white text-sm font-extrabold flex items-center justify-center" aria-hidden="true">
                         {staffInitials(staff.full_name)}
+                        {CLOCK_DOT[staffClock] && <span className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-pos-surface ${CLOCK_DOT[staffClock]}`} />}
                     </span>
                     <span className="hidden xl:block text-sm font-bold">{String(staff.full_name).split(' ')[0]}</span>
                 </button>

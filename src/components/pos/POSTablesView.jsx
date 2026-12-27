@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Button } from "@/components/ui/button";
 import { Users, Settings, Grid3x3, LayoutGrid, ArrowLeft, UtensilsCrossed, ArrowRightLeft, Ban, Edit2, CreditCard, Move, Check } from 'lucide-react';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { tableTint } from '@/lib/posTileColors';
 import { PosScreenHeader, PosSegmented, PosButton, PosBadge } from './POSUIKit';
 import { toast } from 'sonner';
 import TableActionsDialog from './TableActionsDialog';
@@ -248,9 +249,6 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
 
     // New design: a table takes its status colour the way a menu tile takes its
     // category's (pos-tint-*). Free green, in use orange, booked blue, to clean amber.
-    const TABLE_TINT = { available: 'green', occupied: 'orange', reserved: 'blue', needs_cleaning: 'amber' };
-    const tableTint = (status, hasOrders) => `pos-tint-${hasOrders ? 'orange' : TABLE_TINT[status] || 'grey'} pos-tile-tint border-transparent`;
-
     const statusColor = (status) => v2 ? tableTint(status, status === 'occupied') : ({
         available: t.tableIdle,
         occupied: 'bg-accent-500/20 border-accent-500',
