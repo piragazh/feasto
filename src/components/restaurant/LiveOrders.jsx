@@ -801,6 +801,7 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
                                                            <Badge className={`text-xs ${getStatusColor(getOrderOperationalStatus(order))}`} size="sm">
                                                                {(() => {
                                                                    const status = getOrderOperationalStatus(order);
+                                                                   if (status === 'out_for_delivery' && order.delivery_problem && !order.driver_id) return 'Coming back';
                                                                    const labels = {
                                                                        'pending': 'New', 'confirmed': 'Confirmed', 'preparing': 'Preparing',
                                                                        'out_for_delivery': 'On its way', 'ready_for_collection': 'Ready',
