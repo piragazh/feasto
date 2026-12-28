@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { ArrowRightLeft, Check, ConciergeBell, DoorOpen, Loader2, Plus, Sparkles, Users, UtensilsCrossed } from 'lucide-react';
 import { PosButton, PosEmpty } from '@/components/pos/POSUIKit';
 import { useMoney } from '@/lib/MoneyContext';
@@ -33,6 +33,10 @@ export default function WaiterTable({ view, notSent, notice, busy, sheet, may, t
     const allergy = orderAllergy(view.orders);
     const nothing = !view.lines.length;
     const wait = (key) => busy === key && <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />;
+    // The till marks the bill paid a few seconds before it frees the table.
+    const ordered = useRef(null);
+    useEffect(() => { if (!nothing) ordered.current = view.id; }, [nothing, view.id]);
+    const closed = nothing && ordered.current === view.id;
     const owes = view.due > 0;
     const free = tables.filter((v) => v.state === 'free');
     // Paid at the till while the waiter was looking at it.
@@ -102,7 +106,9 @@ export default function WaiterTable({ view, notSent, notice, busy, sheet, may, t
                     </Block>
                 ))}
                 {view.served.length > 0 && <Block title="Already on the table"><Lines lines={view.served} /></Block>}
-                {nothing && !notSent && <PosEmpty icon={UtensilsCrossed} title="Nothing ordered yet" hint="Tap Add food to take the order." />}
+                {nothing && !notSent && (closed
+                    ? <PosEmpty icon={Check} title="The till has closed this bill" hint="There is nothing left to pay here." />
+                    : <PosEmpty icon={UtensilsCrossed} title="Nothing ordered yet" hint="Tap Add food to take the order." />)}
             </div>
 
             <WaiterSheet open={sheet === 'more'} title={view.title} onClose={onCloseSheet}>

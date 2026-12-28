@@ -17,7 +17,7 @@ import VoidOrderDialog from './VoidOrderDialog';
 import POSPayment from './POSPayment';
 import { useMoney } from '@/lib/MoneyContext';
 import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue, joinedTables, joinedName, joinedBill, minutesSeated, seatedTone, formatSeated, floorSummary, wantsBill } from '@/lib/pos-table-logic';
-import { waitingToBeServed } from '@/lib/kds-board';
+import { isHeldItem, waitingToBeServed } from '@/lib/kds-board';
 import WantsBill from './WantsBill';
 import { printForKitchen } from '@/lib/waiterSend';
 import SeatTableDialog from './SeatTableDialog';
@@ -450,24 +450,29 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                     able to see that they weren't. */}
                                 {/* Courses are fired on the kitchen screen, which gets this order when it syncs. */}
                                 {!order.kept_on_till && <div className="flex flex-wrap gap-1.5 pt-2">
-                                    {groupByCourse(order.items || []).map(g => (
-                                        <button
-                                            key={g.course}
-                                            disabled={g.fired || firing === order.id + g.course}
-                                            onClick={() => fireCourseNow(order, g.course)}
-                                            className={v2
-                                                ? `h-12 px-4 rounded-xl text-sm font-bold ${g.fired ? 'pos-tone-success' : 'bg-amber-500 text-amber-950 hover:bg-amber-400'}`
-                                                : `h-11 px-3 rounded-xl text-xs font-bold ${
-                                                g.fired
-                                                    ? 'bg-green-600/20 text-green-400 border border-green-600/30'
-                                                    : 'bg-amber-500 text-black hover:bg-amber-400'
-                                            }`}
-                                        >
-                                            {g.fired
-                                                ? `${g.label} sent${minutesSinceFired(g) !== null ? ` · ${minutesSinceFired(g)}m` : ''}`
-                                                : `Fire ${g.label}${g.partial ? ' (rest)' : ''}`}
-                                        </button>
-                                    ))}
+                                    {groupByCourse(order.items || []).map(g => {
+                                        // An order that is not in courses went to the kitchen whole. It said "Fire
+                                        // Mains" all evening, and pressing that had the food made again.
+                                        const waits = g.items.some(i => isHeldItem(order, i));
+                                        return (
+                                            <button
+                                                key={g.course}
+                                                disabled={!waits || firing === order.id + g.course}
+                                                onClick={() => fireCourseNow(order, g.course)}
+                                                className={v2
+                                                    ? `h-12 px-4 rounded-xl text-sm font-bold ${waits ? 'bg-amber-500 text-amber-950 hover:bg-amber-400' : 'pos-tone-success'}`
+                                                    : `h-11 px-3 rounded-xl text-xs font-bold ${
+                                                    waits
+                                                        ? 'bg-amber-500 text-black hover:bg-amber-400'
+                                                        : 'bg-green-600/20 text-green-400 border border-green-600/30'
+                                                }`}
+                                            >
+                                                {waits ? `Fire ${g.label}${g.partial ? ' (rest)' : ''}`
+                                                    : !g.fired ? 'Sent to the kitchen'
+                                                    : `${g.label} sent${minutesSinceFired(g) !== null ? ` · ${minutesSinceFired(g)}m` : ''}`}
+                                            </button>
+                                        );
+                                    })}
                                 </div>}
                             </div>
                             {/* Correct a table order in place: change what was rung

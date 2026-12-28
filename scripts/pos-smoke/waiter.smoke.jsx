@@ -298,6 +298,13 @@ describe('looking after the table', () => {
     expect(shown()).toMatch(/The guests have paid/); await tap(/^It is clean now$/, 150);
     expect(table('t1').status).toBe('available'); expect(tile(1).textContent).toMatch(/Free/);
   });
+  it('does not say nothing was ordered in the seconds between the payment and the table being freed', async () => {
+    setCase('just paid'); await start({ orders: [bill()] }); fireEvent.click(tile(1)); await flush(60, 2);
+    fx.data.Order = []; await act(async () => live.Order.forEach(fn => fn({ type: 'update', id: 'srvA', data: { restaurant_id: 'r1' } }))); await flush(250, 3);
+    expect(shown()).toMatch(/The till has closed this bill/); expect(shown()).not.toMatch(/Nothing ordered yet/);
+    await tap(/^Back$/, 120); fireEvent.click(tile(3)); await flush(60, 2);   // and says nothing of the sort anywhere else
+    expect(shown()).not.toMatch(/closed this bill/);
+  });
   it('moves the guests, their food and what was not sent yet', async () => {
     setCase('move'); await start({ orders: [bill()], tables: { t1: { party_size: 3, seated_at: ago(20), assigned_server: 'Wes Waiter' } } });
     fireEvent.click(tile(1)); await flush(60, 2); await tap(/^Add food$/); await tap(/^Add Masala Dosai$/); await tap(/^Back$/, 120);
@@ -358,6 +365,20 @@ describe('at the till', () => {
     mount(<MemoryRouter><T restaurantId="r1" posTheme="light" restaurant={fx.data.Restaurant[0]} /></MemoryRouter>, { restaurant: fx.data.Restaurant[0], v2: true, staff: staff[3] }); await flush(150, 3);
     fireEvent.click(document.querySelector('[data-table="t1"]')); await flush(80, 2); await tap(/^Fire Desserts$/, 150);
     expect(printKitchenTicket.mock.calls.map(c => c[0].items.map(i => [i.name, i.specialInstructions]))).toEqual([[['Ice Cream', 'START NOW']]]);
+  });
+  it.each([[false], [true]])('does not offer to send again what the kitchen already has (new design: %s)', async (v2) => {
+    setCase('till sent'); setup({ orders: [bill()] });
+    const { default: T } = await import('@/components/pos/POSTablesView.jsx');
+    mount(<MemoryRouter><T restaurantId="r1" posTheme="light" restaurant={fx.data.Restaurant[0]} /></MemoryRouter>, { restaurant: fx.data.Restaurant[0], v2, staff: staff[3] }); await flush(150, 3);
+    fireEvent.click(document.querySelector('[data-table="t1"]')); await flush(80, 2);
+    expect(shown()).toMatch(/Sent to the kitchen/); expect(button(/^Fire /)).toBeFalsy();
+  });
+  it('still starts a course that the till has put aside', async () => {
+    setCase('till courses'); setup({ orders: [bill({ items: [{ menu_item_id: 'd1', name: 'Masala Dosai', price: 300, quantity: 1, course: 'mains', fired: true, fired_at: ago(5) }, { menu_item_id: 'i1', name: 'Ice Cream', price: 250, quantity: 1, course: 'desserts' }] })] });
+    const { default: T } = await import('@/components/pos/POSTablesView.jsx');
+    mount(<MemoryRouter><T restaurantId="r1" posTheme="light" restaurant={fx.data.Restaurant[0]} /></MemoryRouter>, { restaurant: fx.data.Restaurant[0], v2: true, staff: staff[3] }); await flush(150, 3);
+    fireEvent.click(document.querySelector('[data-table="t1"]')); await flush(80, 2);
+    expect(button(/^Fire Desserts$/)).toBeTruthy(); expect(shown()).toMatch(/Mains sent/); expect(button(/^Mains sent/)).toBeFalsy();   // nothing to press on what has gone
   });
   it('is told on any screen, once, and only for its own shop', async () => {
     setCase('call'); setup(); const go = vi.fn();
