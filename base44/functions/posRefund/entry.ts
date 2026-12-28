@@ -47,7 +47,7 @@ const NEVER_LEFT = ['charged_by_mistake', 'item_unavailable'];
 /** What has been given back at the till so far. */
 function refundedSoFar(order) {
     const sum = (key) => inPounds((order?.refunds || []).reduce((s, r) => s + inPence(r?.[key]), 0));
-    return { amount: sum('amount'), tip: sum('tip'), cash: sum('cash'), card: sum('card') };
+    return { amount: sum('amount'), tip: sum('tip'), service: sum('service'), cash: sum('cash'), card: sum('card') };
 }
 
 /** Share `amount` across `weights` in whole units, adding up exactly. */
@@ -84,7 +84,7 @@ function refundLines(order, whole = false) {
     });
 }
 
-/** Can this order be refunded at the till? { ok, amount, tip, cash, card } still to give, or { ok: false, why }. */
+/** Can this order be refunded at the till? { ok, amount, tip, service, cash, card } still to give, or { ok: false, why }. */
 function refundable(order) {
     const no = (why) => ({ ok: false, why });
     if (!order || order.status === 'cancelled') return no('cancelled');
@@ -96,7 +96,8 @@ function refundable(order) {
     const unpaid = !order.payment_status || ['pending_payment', 'failed_payment'].includes(order.payment_status);
     if (unpaid && (order.order_type === 'dine_in' || order.pay_on || order.order_source !== 'pos' || order.status === 'pending')) return no('unpaid');
     const tip = inPence(order.tip_amount);
-    const all = inPence(order.total) + tip;
+    const service = inPence(order.service_charge);
+    const all = inPence(order.total) + tip + service;
     const recorded = order.cash_amount !== undefined && order.cash_amount !== null && order.card_amount !== undefined && order.card_amount !== null;
     const byCard = ['card', 'apple_pay', 'google_pay'].includes(order.payment_method);
     const took = recorded ? { cash: inPence(order.cash_amount), card: inPence(order.card_amount) } : { cash: byCard ? 0 : all, card: byCard ? all : 0 };
@@ -104,7 +105,7 @@ function refundable(order) {
     const left = (had, back) => inPounds(Math.max(0, had - inPence(back)));
     const amount = left(inPence(order.total), given.amount);
     if (!(amount > 0)) return no('done');
-    return { ok: true, amount, tip: left(tip, given.tip), cash: left(took.cash, given.cash), card: left(took.card, given.card) };
+    return { ok: true, amount, tip: left(tip, given.tip), service: left(service, given.service), cash: left(took.cash, given.cash), card: left(took.card, given.card) };
 }
 
 /**
@@ -138,12 +139,16 @@ function planRefund(order, ask, whole = false) {
     // Everything that was left: the tip goes back too, as it does on a void.
     const full = pence === inPence(have.amount);
     const tip = full ? inPence(have.tip) : 0;
-    const give = pence + tip;
+    // A service charge is a share of the food, so each part of the food gives its share back.
+    const step = whole ? 100 : 1;
+    const service = full ? inPence(have.service)
+        : Math.min(inPence(have.service), Math.round((pence * inPence(order.service_charge)) / inPence(order.total) / step) * step);
+    const give = pence + tip + service;
     const first = ['cash', 'card'].includes(ask?.prefer) ? ask.prefer : have.card > 0 ? 'card' : 'cash';
     const a = Math.min(give, inPence(have[first]));
     const back = first === 'cash' ? { cash: a, card: give - a } : { cash: give - a, card: a };
     if (back.cash > inPence(have.cash) || back.card > inPence(have.card)) return { error: 'too_much', left: inPounds(inPence(have.cash) + inPence(have.card)) };
-    return { amount: inPounds(pence), tip: inPounds(tip), cash: inPounds(back.cash), card: inPounds(back.card), full, items };
+    return { amount: inPounds(pence), tip: inPounds(tip), service: inPounds(service), cash: inPounds(back.cash), card: inPounds(back.card), full, items };
 }
 // till-refund:end
 
@@ -325,7 +330,7 @@ Deno.serve(async (req) => {
                     too_much: `Only ${money(plan.left)} is left to refund on this order.`,
                 }[plan.error] || 'This order can not be refunded.', plan.error);
             }
-            const total = inPounds(inPence(plan.amount) + inPence(plan.tip));
+            const total = inPounds(inPence(plan.amount) + inPence(plan.tip) + inPence(plan.service));
             if (body.expected !== undefined && inPence(body.expected) !== inPence(total)) {
                 return refuse(409, `This order has changed: the refund is now ${money(total)}. Check it and try again.`, 'CHANGED');
             }
@@ -372,7 +377,7 @@ Deno.serve(async (req) => {
         }
 
         await log({
-            outcome: approval ? 'overridden' : 'allowed', amount: inPounds(inPence(refund.amount) + inPence(refund.tip)), reason,
+            outcome: approval ? 'overridden' : 'allowed', amount: inPounds(inPence(refund.amount) + inPence(refund.tip) + inPence(refund.service)), reason,
             ...(approval ? { authorised_by_staff_id: approval.approver_id, authorised_by_name: approval.approver_name } : {}),
             detail: [
                 `Order ${order.order_number || `#${String(order_id).slice(-6)}`}`,
@@ -380,6 +385,7 @@ Deno.serve(async (req) => {
                 refund.cash > 0 ? `${money(refund.cash)} in cash` : null,
                 refund.card > 0 ? `${money(refund.card)} on the card machine` : null,
                 refund.tip > 0 ? `includes ${money(refund.tip)} tip` : null,
+                refund.service > 0 ? `includes ${money(refund.service)} service charge` : null,
                 note ? `Note: ${note}` : null,
             ].filter(Boolean).join(' · '),
         });

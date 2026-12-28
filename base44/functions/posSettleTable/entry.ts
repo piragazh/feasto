@@ -16,6 +16,12 @@
  *   the cash drawer, Reports, End of Day and loyalty all read one truth.
  *   Shares are worked out in whole pence and always add up to the bill exactly.
  *
+ * SERVICE CHARGE
+ *   A table can have one (src/lib/service-charge.js). It is worked out again here
+ *   from the table's own setting, refused if the till charged something else, and
+ *   recorded beside each order's total like a tip. Taking it off needs someone who
+ *   may go over the discount limit, and a reason; it is recorded.
+ *
  * PAID ONCE
  *   Every payment carries a settlement_id, kept in payment_audit_trail. Sending
  *   it again (a lost reply) answers "already saved". If only some of a bill's
@@ -68,13 +74,14 @@ function shareOut(amount, weights) {
 }
 
 /** What each order on the bill records. Everything in pence. */
-function splitBill({ bills, discount = 0, tip = 0, card = 0 }) {
+function splitBill({ bills, discount = 0, tip = 0, service = 0, card = 0 }) {
     const off = shareOut(discount, bills);
     const totals = bills.map((b, i) => b - off[i]);
     const tips = shareOut(tip, totals);
-    const owed = totals.map((t, i) => t + tips[i]);
+    const services = shareOut(service, totals);
+    const owed = totals.map((t, i) => t + tips[i] + services[i]);
     const cards = shareOut(Math.min(card, owed.reduce((s, x) => s + x, 0)), owed);
-    return bills.map((_, i) => ({ discount: off[i], total: totals[i], tip: tips[i], card: cards[i], cash: owed[i] - cards[i] }));
+    return bills.map((_, i) => ({ discount: off[i], total: totals[i], tip: tips[i], service: services[i], card: cards[i], cash: owed[i] - cards[i] }));
 }
 
 /** The mark a settlement leaves on each order, and how to read it back. */
@@ -86,6 +93,31 @@ function settledEntry(order, id) {
     return { was: m ? toPence(m[1]) : toPence(order.total) };
 }
 // table-settlement:end
+
+// SYNC RULE: the same block as in src/lib/service-charge.js (scripts/check-table-settlement.mjs).
+// service-charge:start
+const MAX_SERVICE_CHARGE = 25;
+/** A percentage that makes sense, or 0. */
+const chargeRate = (v) => { const n = Math.round(Number(v) * 100) / 100; return n > 0 && n <= MAX_SERVICE_CHARGE ? n : 0; };
+/** This table's percentage: its own, else the shop's. 0 where it is switched off. */
+const tableChargeRate = (table, restaurant) => (table?.service_charge === true ? chargeRate(table.service_charge_percent) || chargeRate(restaurant?.service_charge_percent) : 0);
+/** One bill, one rate: for tables joined together, the highest of them. */
+const partyChargeRate = (tables, restaurant) => (tables || []).reduce((most, t) => Math.max(most, tableChargeRate(t, restaurant)), 0);
+/** On the food, after any discount. whole: whole rupees, where there are no small coins. */
+function serviceChargeOn(food, percent, whole = false) {
+    const p = Math.max(0, Math.round((Number(food) || 0) * 100)) * chargeRate(percent) / 100;
+    return whole ? Math.round(Math.round(p) / 100) : Math.round(p) / 100;
+}
+// service-charge:end
+
+// Who may take a service charge off: whoever may go over the discount limit.
+// Mirrors src/lib/posPermissions.js and the check in posVoidOrder.
+const CHARGE_OFF = 'discount.over_limit';
+const mayTakeOff = (restaurant, role) => {
+    const map = restaurant?.role_permissions;
+    if (!map || !Object.keys(map).length) return role === 'manager';
+    return Array.isArray(map[role]) && map[role].includes(CHARGE_OFF);
+};
 
 // region-limits:start
 // SYNC RULE: server copy of the money limits in src/lib/region.js
@@ -217,10 +249,12 @@ Deno.serve(async (req) => {
         const discount = amountIn(body.discount);
         const tip = amountIn(body.tip_amount);
         const card = amountIn(body.card_amount);
+        const serviceSent = amountIn(body.service_charge);
         if (body.bill_total === undefined || billSent === null) return refuse(400, 'bill_total is required');
         if (discount === null) return refuse(400, 'Invalid discount');
         if (tip === null) return refuse(400, 'Invalid tip amount');
         if (card === null) return refuse(400, 'Invalid card amount');
+        if (serviceSent === null) return refuse(400, 'Invalid service charge');
 
         const db = base44.asServiceRole.entities;
         const isAdmin = user.role === 'admin';
@@ -228,13 +262,14 @@ Deno.serve(async (req) => {
         // id the till gave them; they were sent just before this (src/lib/tillTables.js).
         const offlineIds = orderIds.filter((id) => id.startsWith('offline_'));
         const knownIds = orderIds.filter((id) => !id.startsWith('offline_'));
-        const [managers, restaurant, found] = await Promise.all([
+        const [managers, restaurant, found, tables] = await Promise.all([
             isAdmin ? Promise.resolve([]) : db.RestaurantManager.filter({ user_email: user.email, is_active: true }),
             restaurantForRegion(base44, restaurant_id),
             Promise.all([
                 knownIds.length ? db.Order.filter({ restaurant_id, id: { $in: knownIds } }) : [],
                 offlineIds.length ? db.Order.filter({ restaurant_id, offline_id: { $in: offlineIds } }) : [],
             ]).then((rows) => rows.flat()),
+            tableIds.length ? db.RestaurantTable.filter({ restaurant_id, id: { $in: tableIds } }) : [],
         ]);
 
         // ── Tenant check ─────────────────────────────────────────────────────
@@ -312,25 +347,52 @@ Deno.serve(async (req) => {
         const off = discount + couponOff;
         if (tip > bill - off) return refuse(400, 'The tip is larger than the bill. Please check the amount.');
 
+        // Set only for a payment kept on the till with no connection (settleTable.js).
+        const takenAt = takenOffline(body.paid_at);
+        const staff = await staffForSale(base44, body, restaurant_id, takenAt);
+
+        // ── Service charge ───────────────────────────────────────────────────
+        // A till page opened before this existed sends nothing, and charged nothing.
+        const rate = body.service_charge === undefined ? 0 : partyChargeRate(tables, restaurant);
+        const chargeDue = toPence(serviceChargeOn(fromPence(bill - off), rate, wholeMoney(restaurant)));
+        const chargeOff = body.service_charge_off === true && chargeDue > 0;
+        const offReason = String(body.service_charge_off_reason || '').trim().slice(0, 120);
+        let approval = null;
+        if (chargeOff) {
+            if (serviceSent > 0) return refuse(400, 'Invalid service charge');
+            // Approved for this bill only. It may be a while before the guests pay, so it
+            // still counts for half an hour after the two minutes an approval normally has.
+            const ovr = await verifyStaffSession(body.service_charge_override, restaurant_id, new Date((takenAt || new Date()).getTime() - 30 * 60 * 1000));
+            approval = ovr?.kind === 'override' && ovr.permission === CHARGE_OFF && (!ovr.order_id || orderIds.includes(ovr.order_id)) ? ovr : null;
+            // As with a void: no staff session = the till itself, recorded as such. Already
+            // paid with no connection: the guests have gone, so it is saved and recorded.
+            if (staff && !approval && !takenAt && !mayTakeOff(restaurant, staff.role)) {
+                return Response.json({ error: 'Only a manager can take the service charge off. Ask one to approve it.', requires_override: true, permission: CHARGE_OFF }, { status: 403 });
+            }
+            if (!offReason) return refuse(400, 'Give a reason for taking the service charge off.');
+        } else if (takenAt ? serviceSent > toPence(serviceChargeOn(fromPence(bill - off), MAX_SERVICE_CHARGE)) + 100 : Math.abs(serviceSent - chargeDue) > (wholeMoney(restaurant) ? 100 : 1)) {   // a rounding step
+            return refuse(409, `The service charge on this table is now ${text(chargeDue)}, not ${text(serviceSent)}. Go back to the table and take payment again.`, 'BILL_CHANGED');
+        }
+        const service = chargeOff ? 0 : serviceSent;
+        const percent = service > 0 ? chargeRate(body.service_charge_percent) || rate : 0;
+
         // ── Shares. Anything an earlier, half-saved attempt recorded is taken off first. ──
-        const left = { discount: off, tip, card };
+        const left = { discount: off, tip, service, card };
         for (const l of lines.filter((x) => x.done)) {
             left.discount -= l.done.was - toPence(l.order.total);
             left.tip -= toPence(l.order.tip_amount);
+            left.service -= toPence(l.order.service_charge);
             left.card -= toPence(l.order.card_amount);
         }
         const shares = splitBill({
             bills: todo.map((l) => toPence(l.order.total)),
-            discount: Math.max(0, left.discount), tip: Math.max(0, left.tip), card: Math.max(0, left.card),
+            discount: Math.max(0, left.discount), tip: Math.max(0, left.tip), service: Math.max(0, left.service), card: Math.max(0, left.card),
         });
 
-        // Set only for a payment kept on the till with no connection (settleTable.js).
-        const takenAt = takenOffline(body.paid_at);
-        const staff = await staffForSale(base44, body, restaurant_id, takenAt);
         const actor = staff?.staff_name || user.full_name || user.email;
         const now = (takenAt || new Date()).toISOString();
         const terminal = Number.isInteger(Number(body.terminal)) && Number(body.terminal) > 0 ? Number(body.terminal) : undefined;
-        const owed = bill - off + tip;
+        const owed = bill - off + tip + service;
         const cardTaken = Math.min(card, owed);
         // Like a counter sale: 'card' only when none of it was cash.
         const method = cardTaken > 0 && cardTaken >= owed ? 'card' : 'cash';
@@ -354,6 +416,11 @@ Deno.serve(async (req) => {
                 card_amount: fromPence(s.card),
                 tip_amount: fromPence(s.tip),
                 ...(s.tip > 0 ? { tip_method: body.tip_method === 'card' ? 'card' : 'cash' } : {}),
+                // Counted on the card where the card part covers it, else on the cash.
+                ...(s.service > 0 ? {
+                    service_charge: fromPence(s.service), service_charge_percent: percent,
+                    service_charge_method: s.card - (body.tip_method === 'card' ? s.tip : 0) >= s.service ? 'card' : 'cash',
+                } : {}),
                 ...(s.discount > 0 ? {
                     total: fromPence(s.total),
                     discount: fromPence(toPence(order.discount) + s.discount),
@@ -389,7 +456,7 @@ Deno.serve(async (req) => {
                         : 'The payment could not be saved. Please try again.', saved.length ? 'PART_SAVED' : undefined);
                 }
             }
-            saved.push({ id: order.id, total: fromPence(s.total), cash_amount: fromPence(s.cash), card_amount: fromPence(s.card), tip_amount: fromPence(s.tip) });
+            saved.push({ id: order.id, total: fromPence(s.total), cash_amount: fromPence(s.cash), card_amount: fromPence(s.card), tip_amount: fromPence(s.tip), service_charge: fromPence(s.service) });
         }
 
         if (coupon) {
@@ -414,6 +481,7 @@ Deno.serve(async (req) => {
             detail: [`${table || 'Table'} paid by ${how}: ${text(owed)}`,
                 cardTaken > 0 && method !== 'card' ? `card ${text(cardTaken)}, cash ${text(owed - cardTaken)}` : null,
                 tip > 0 ? `includes ${text(tip)} tip` : null,
+                service > 0 ? `includes ${text(service)} service charge` : null,
                 phoneOrder ? `on ${orders[0].pay_on}` : `${orders.length} order${orders.length === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
         }];
         if (off > 0) {
@@ -424,11 +492,19 @@ Deno.serve(async (req) => {
                     !staff ? 'No staff session - unattributed' : null].filter(Boolean).join(' · '),
             });
         }
+        if (chargeOff) {
+            logs.push({
+                ...who, action: 'service_charge.remove', amount: fromPence(chargeDue), reason: offReason,
+                ...(approval ? { outcome: 'overridden', authorised_by_staff_id: approval.approver_id, authorised_by_name: approval.approver_name } : {}),
+                detail: [`Service charge ${text(chargeDue)} taken off`, `on ${table || 'table'} bill ${text(bill - off)}`,
+                    !staff ? 'No staff session - unattributed' : !approval && !mayTakeOff(restaurant, staff.role) ? 'Taken offline, not approved' : null].filter(Boolean).join(' · '),
+            });
+        }
         for (const entry of logs) {
             try { await db.PosAuditLog.create(entry); } catch (e) { console.warn('[AUDIT] table payment log not saved:', e?.message); }
         }
 
-        return Response.json({ success: true, bill_total: fromPence(bill), discount: fromPence(off), paid: fromPence(owed), orders: saved });
+        return Response.json({ success: true, bill_total: fromPence(bill), discount: fromPence(off), service_charge: fromPence(service), paid: fromPence(owed), orders: saved });
     } catch (error) {
         console.error('[posSettleTable] error:', error?.message || error);
         return refuse(500, 'The payment could not be saved. Please try again.');

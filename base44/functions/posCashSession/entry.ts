@@ -50,7 +50,7 @@ function cashTakenForOrder(order) {
     if (order.payment_method !== 'cash') return { cash: 0, legacy_split: false };
     const looksSplit = /\bcard\s*:\s*(?:£|Rs\b)/i.test(String(order.notes || ''));
     if (looksSplit) return { cash: 0, legacy_split: true };
-    return { cash: r2(Number(order.total || 0) + Number(order.tip_amount || 0)), legacy_split: false };
+    return { cash: r2(Number(order.total || 0) + Number(order.tip_amount || 0) + Number(order.service_charge || 0)), legacy_split: false };
 }
 
 // A table pays after it orders, and an online cash order when it is handed over,

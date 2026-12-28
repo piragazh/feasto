@@ -236,6 +236,9 @@ Deno.serve(async (req) => {
             card_amount: _cda,
             tip_amount: _ta,
             tip_method: _tm,
+            service_charge: _sc,
+            service_charge_percent: _scp,
+            service_charge_method: _scm,
             // A coupon is checked and worked out below, never written as sent.
             coupon_code: sentCoupon,
             coupon_codes: sentCoupons,

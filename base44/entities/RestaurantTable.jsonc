@@ -89,6 +89,14 @@
       "type": "string",
       "description": "Waitlist entry the current party came from"
     },
+    "service_charge": {
+      "type": "boolean",
+      "description": "A service charge is added to bills at this table."
+    },
+    "service_charge_percent": {
+      "type": "number",
+      "description": "This table's own rate. Not set = the restaurant's."
+    },
     "bill_requested_at": {
       "type": "string",
       "format": "date-time",

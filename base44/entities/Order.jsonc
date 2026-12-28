@@ -96,6 +96,7 @@
           "at": { "type": "string", "format": "date-time" },
           "amount": { "type": "number" },
           "tip": { "type": "number" },
+          "service": { "type": "number" },
           "cash": { "type": "number" },
           "card": { "type": "number" },
           "items": {
@@ -136,6 +137,22 @@
       "type": "number",
       "default": 0,
       "description": "Tip paid by the customer. Stored SEPARATELY from total and deliberately excluded from revenue: under the Employment (Allocation of Tips) Act 2023 tips belong to staff and must be passed on in full. Folding this into total would make every revenue report overstate the restaurant's takings by money it is obliged to pay out."
+    },
+    "service_charge": {
+      "type": "number",
+      "description": "A table's service charge, paid on top of total. Kept apart from it like a tip: total is the food. cash_amount and card_amount include it. Written ONLY by posSettleTable; see src/lib/service-charge.js."
+    },
+    "service_charge_percent": {
+      "type": "number",
+      "description": "The rate it was worked out at, for the receipt."
+    },
+    "service_charge_method": {
+      "type": "string",
+      "enum": [
+        "cash",
+        "card"
+      ],
+      "description": "Which side of a payment it is counted on."
     },
     "tip_method": {
       "type": "string",

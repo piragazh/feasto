@@ -105,10 +105,15 @@ function printerTextWidth(str) {
 // ── END PRINTER TEXT ─────────────────────────────────────────────────────────
 
 // ── RECEIPT PAYMENT (shared - keep identical in every copy) ──────────────────
+/** A table's service charge goes above the total, and is in it: the big figure is what the guests pay. */
+function receiptTotal(order) {
+    const service = Math.round(Number(order.service_charge || 0) * 100) / 100, percent = Number(order.service_charge_percent || 0);
+    return { service, label: `Service charge${percent ? ` ${percent}%` : ''}:`, total: Math.round((Number(order.total || 0) + service) * 100) / 100 };
+}
 /**
  * Lines for the bottom of a receipt: [label, amount, bold]. No amount = the
  * label is the whole line. From the till: cash_tendered / change_due. From a
- * saved order: cash_amount / card_amount, which include any tip.
+ * saved order: cash_amount / card_amount, which include any tip or service charge.
  * A bill printed before it is paid carries to_pay (and paid_so_far) instead.
  */
 function receiptPaymentLines(order, showCash = true) {
@@ -117,7 +122,7 @@ function receiptPaymentLines(order, showCash = true) {
     const lines = [];
     const tip = n(order.tip_amount), card = n(order.card_amount), cash = n(order.cash_amount);
     const tendered = showCash ? n(order.cash_tendered) : 0;
-    if (tip > 0) lines.push(['Tip:', tip], ['Total with tip:', n(n(order.total) + tip), true]);
+    if (tip > 0) lines.push(['Tip:', tip], ['Total with tip:', n(receiptTotal(order).total + tip), true]);
     // Not paid yet: a phone order to be paid for when it is handed over (pay_on).
     const later = order.pay_on && (!order.payment_status || order.payment_status === 'pending_payment');
     if (order.to_pay != null || later) {
@@ -133,7 +138,7 @@ function receiptPaymentLines(order, showCash = true) {
     // The change matters for cash trade: the customer can check it on the spot,
     // and the paper shows it when the till is counted.
     if (tendered > 0) lines.push(['---'], ['Cash Tendered:', tendered], ['Change Due:', n(order.change_due), true]);
-    const back = (order.refunds || []).reduce((s, r) => s + Number(r?.amount || 0) + Number(r?.tip || 0), 0);
+    const back = (order.refunds || []).reduce((s, r) => s + Number(r?.amount || 0) + Number(r?.tip || 0) + Number(r?.service || 0), 0);
     if (back > 0) lines.push(['Refunded:', n(back)]);
     return lines;
 }
@@ -418,9 +423,11 @@ function buildReceiptBytes(order, restaurant, config, openCashDrawer = false) {
     }
 
     if (!isKitchen) {
+        const pay = receiptTotal(order);
+        if (pay.service > 0) add(`${rPad(pay.label, regionMoney(pay.service, restaurant), W)}\n`);
         // TOTAL — double height for instant visibility
         add(cmd.boldOn, cmd.doubleHeight, cmd.alignCenter);
-        add(`TOTAL: ${regionMoney((order.total || 0), restaurant)}\n`);
+        add(`TOTAL: ${regionMoney(pay.total, restaurant)}\n`);
         add(cmd.normal, cmd.boldOff, cmd.alignLeft);
 
         if (!isMinimal) {

@@ -319,7 +319,9 @@ Deno.serve(async (req) => {
             if (!rid || !tid) return Response.json({ table: null });
             const t = (await db.RestaurantTable.filter({ id: tid, restaurant_id: rid }))?.[0];
             if (!t || t.is_active === false) return Response.json({ table: null });
-            return Response.json({ table: { id: t.id, restaurant_id: t.restaurant_id, table_number: t.table_number, status: t.status, is_active: t.is_active !== false } });
+            return Response.json({ table: { id: t.id, restaurant_id: t.restaurant_id, table_number: t.table_number, status: t.status, is_active: t.is_active !== false,
+                // so the QR page can say it before the guest orders
+                service_charge: t.service_charge === true, service_charge_percent: t.service_charge_percent ?? null } });
         }
 
         const user = await base44.auth.me().catch(() => null);

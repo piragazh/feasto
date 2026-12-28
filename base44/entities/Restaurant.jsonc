@@ -651,6 +651,10 @@
       "type": "boolean",
       "description": "Whether the till offers a tip on dine-in bills. Not set = yes."
     },
+    "service_charge_percent": {
+      "type": "number",
+      "description": "Added to dine-in bills at the tables where it is switched on (RestaurantTable.service_charge). Not set or 0 = none."
+    },
     "tips_on_takeaway": {
       "type": "boolean",
       "description": "Whether the till also offers a tip on takeaway sales. Not set = no."
