@@ -180,7 +180,8 @@ Deno.serve(async (req) => {
     if (!isStripePaid(order)) {
       // A card taken on the restaurant's own card machine (till, kiosk reader)
       // is not in MealDrop's Stripe: it can only be refunded on that machine.
-      const onMachine = STRIPE_METHODS.includes(order.payment_method) && order.payment_status === 'paid_card';
+      // (An Uber Eats order also says 'paid_card', but it was paid to Uber.)
+      const onMachine = STRIPE_METHODS.includes(order.payment_method) && order.payment_status === 'paid_card' && order.order_source !== 'third_party';
       console.log(`[REJECT] No Stripe refund for ${order_id}: payment_method=${order.payment_method}${onMachine ? ' (card machine)' : ''}`);
       if (onMachine) await record('To be refunded on the card machine');
       return Response.json({

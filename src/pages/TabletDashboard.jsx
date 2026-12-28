@@ -19,6 +19,7 @@ import { format } from 'date-fns';
 import { printerService } from '@/components/restaurant/PrinterService';
 
 import RejectOrderDialog from '@/components/restaurant/RejectOrderDialog';
+import { giveBackText } from '@/lib/cancel-money';
 import OrderSummary from '@/components/tablet/OrderSummary';
 import { MoneyProvider, useMoney } from '@/lib/MoneyContext';
 import { cashSettledOnCompletion } from '@/lib/kds-board';
@@ -400,11 +401,13 @@ function LiveOrdersSection({ restaurantId }) {
                 onClose={() => setRejectingOrder(null)}
                 onReject={(reason) => {
                     // A card order is refunded by the server as part of this
+                    const giveBack = giveBackText(rejectingOrder, money);
                     updateMutation.mutate({ orderId: rejectingOrder.id, status: 'cancelled', rejection_reason: reason },
-                        { onSuccess: () => toast.success('Order rejected') });
+                        { onSuccess: () => (giveBack ? toast.warning(`Order cancelled. ${giveBack}`, { duration: 30000, closeButton: true }) : toast.success('Order rejected')) });
                     setRejectingOrder(null);
                 }}
-                orderNumber={rejectingOrder?.id.slice(-6)}
+                orderNumber={rejectingOrder?.order_number || rejectingOrder?.id.slice(-6)}
+                order={rejectingOrder}
             />
         </div>
     );
