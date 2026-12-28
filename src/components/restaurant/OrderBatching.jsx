@@ -202,7 +202,7 @@ export default function OrderBatching({ restaurantId }) {
                                             <div className="flex items-start justify-between mb-2">
                                                 <div>
                                                     <h3 className="font-semibold">
-                                                        Order #{order.id.slice(-6)}
+                                                        Order {order.order_number || `#${order.id.slice(-6)}`}
                                                     </h3>
                                                     <p className="text-sm text-gray-600">
                                                         {order.phone}

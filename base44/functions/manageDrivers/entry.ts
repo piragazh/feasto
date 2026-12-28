@@ -18,7 +18,8 @@
  *   removeDriver  { driverId }                  -> { removed: 'unlinked' }   the record is kept: past deliveries point at it
  *   ratings                                     -> { ratings }
  *   messages      { driverId, orderId? }        -> { messages }
- *   sendMessage   { driverId, orderId, message }-> { message }
+ *   sendMessage   { driverId, orderId, message }-> { message }   also marks the driver's messages on that order as read
+ *   readMessages  { orderId }                   -> { read }
  *   takeOffDriver { orderId }                   -> { success }   the driver has it but has not collected it: give it to someone else
  *   releaseDriver { orderId }                   -> { success }   frees the order's driver if nothing else is in the bag
  */
@@ -138,6 +139,14 @@ Deno.serve(async (req) => {
         }
 
         const Driver = base44.asServiceRole.entities.Driver;
+
+        /** The driver's messages about one of this restaurant's orders, marked as read. */
+        const markRead = async (orderId: string) => {
+            const table = base44.asServiceRole.entities.DriverMessage;
+            const unread = await table.filter({ restaurant_id: restaurantId, order_id: orderId, sender_type: 'driver', is_read: false });
+            await Promise.all((unread || []).map((m: any) => table.update(m.id, { is_read: true })));
+            return (unread || []).length;
+        };
 
         // ── list ──────────────────────────────────────────────────────────────
         if (action === 'list') {
@@ -300,7 +309,16 @@ Deno.serve(async (req) => {
                 message: text,
                 is_read: false,
             });
+            await markRead(orderId);                     // answered, so it stops ringing in the shop
             return Response.json({ success: true, message: created });
+        }
+
+        // ── readMessages ──────────────────────────────────────────────────────
+        // Somebody in the shop has seen what the driver wrote: every till and dashboard stops ringing.
+        if (action === 'readMessages') {
+            const orderId = String(body.orderId || '');
+            if (!orderId) return fail(400, 'orderId is required');
+            return Response.json({ success: true, read: await markRead(orderId) });
         }
 
         // ── takeOffDriver ─────────────────────────────────────────────────────

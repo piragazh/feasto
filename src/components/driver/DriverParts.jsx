@@ -31,7 +31,7 @@ export function MoneyLine({ order, large = false }) {
     ) : <PosBadge tone="danger"><HelpCircle className="h-4 w-4" aria-hidden="true" />Ask the shop about payment</PosBadge>;
 }
 
-const FOOD = { ready: ['success', 'Food is ready'], cooking: ['info', 'Cooking'], waiting: ['neutral', 'Not started yet'] };
+const FOOD = { ready: ['success', 'Food is ready'], cooking: ['info', 'Being made'] };
 export function FoodBadge({ order }) {
     const [tone, text] = FOOD[foodState(order)];
     return <PosBadge tone={tone}>{text}</PosBadge>;

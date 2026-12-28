@@ -126,10 +126,21 @@ reset({}); await act('a', 'takeOrder', { orderId: 'o1' }); await act('a', 'putBa
 await act('b', 'pickUp', { orderIds: ['o1'] }); ck('not after collecting', (await act('b', 'putBack', { orderId: 'o1' })).http === 409 && O(1).driver_id === 'db');
 r = await act('b', 'couldNotDeliver', { orderId: 'o1', reason: 'Nobody answers' });
 ck('could not deliver: the shop is told, the driver is free, the customer hears nothing new', O(1).status === 'out_for_delivery' && O(1).driver_id === null && O(1).delivery_problem.reason === 'Nobody answers' && db.DriverMessage.length === 1 && D('b').is_available && O(1).status_history.length === 1, O(1));
+ck('the shop\'s alert knows who and which order', db.DriverMessage[0].driver_name && !/ /.test(db.DriverMessage[0].driver_name) && db.DriverMessage[0].order_label && db.DriverMessage[0].kind === 'not_delivered', db.DriverMessage[0]);
 await act('b', 'couldNotDeliver', { orderId: 'o1', reason: 'Nobody answers' }); ck('sent twice, told once', db.DriverMessage.length === 1);
 r = await call('assignOrderDriver', { orderId: 'o1', driverId: 'da', restaurantId: 'r1' }, 'boss@x.com'); ck('the shop can send it out again', r.success && O(1).delivery_problem === null && O(1).driver_id === 'da', r);
 ck('an assignment is on record', db.DashboardActivity.length === 1 && db.DashboardActivity[0].resource_id === 'o1', db.DashboardActivity);
 ck('the customer reads a first name only', !JSON.stringify(O(1).status_history).includes('Driver a'), O(1).status_history);
+
+// ── The driver asks the shop ─────────────────────────────────────────────────
+reset({}, {}); await act('a', 'takeOrder', { orderId: 'o1' }); await act('a', 'messageRestaurant', { orderId: 'o1', message: 'No answer at the door' });
+ck('a question carries the driver\'s first name and the order\'s number', db.DriverMessage[0].driver_name === 'Driver' && db.DriverMessage[0].order_label === '#O1' && db.DriverMessage[0].kind === 'message' && db.DriverMessage[0].is_read === false, db.DriverMessage[0]);
+db.DriverMessage.push({ id: 'other', order_id: 'o2', restaurant_id: 'r1', driver_id: 'da', sender_type: 'driver', is_read: false }, { id: 'reply', order_id: 'o1', restaurant_id: 'r1', driver_id: 'da', sender_type: 'restaurant', is_read: false });
+ck('another shop cannot mark it as read', (await call('manageDrivers', { action: 'readMessages', restaurantId: 'r1', orderId: 'o1' }, 'c@x.com')).http === 403 && db.DriverMessage[0].is_read === false);
+r = await call('manageDrivers', { action: 'readMessages', restaurantId: 'r1', orderId: 'o1' }, 'boss@x.com');
+ck('"Seen" marks that order\'s questions only, never the shop\'s own answers', r.read === 1 && db.DriverMessage.map((m) => m.is_read).join() === 'true,false,false', db.DriverMessage);
+await act('a', 'messageRestaurant', { orderId: 'o1', message: 'Still nobody' }); r = await call('manageDrivers', { action: 'sendMessage', restaurantId: 'r1', driverId: 'da', orderId: 'o1', message: 'Leave it at the door' }, 'boss@x.com');
+ck('an answer also stops the ringing, and reaches the driver unread', r.success && db.DriverMessage.filter((m) => m.order_id === 'o1' && m.sender_type === 'driver').every((m) => m.is_read) && db.DriverMessage.at(-1).is_read === false, db.DriverMessage);
 
 // ── Who may see what ─────────────────────────────────────────────────────────
 reset({}); await act('a', 'me'); ck('opening the app gives the account its orders', db.User[0].driver_record_id === 'da' && db.User[0].driver_restaurant_ids.join() === 'r1');

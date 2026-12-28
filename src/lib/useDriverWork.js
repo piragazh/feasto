@@ -49,7 +49,7 @@ export default function useDriverWork({ driver: opened, shops }) {
         const off = onOutbox((event) => {
             if (event.type === 'sent' && event.data?.driver) setDriver(event.data.driver);
             for (const r of (event.type === 'sent' && event.data?.refused) || []) toast.error(r.error, { duration: 12000 });
-            if (event.type === 'refused') { buzz(); toast.error(`${event.item.label}: ${event.message}`, { duration: 15000 }); }
+            if (event.type === 'refused') { buzz(); toast.error(`Not saved, ${event.item.label}. ${event.message}`, { duration: 15000 }); }
             // The list is read before the step leaves the outbox's view, so a finished job never flashes back.
             if (event.type === 'changed') setUnsent(unsentNow());
             else Promise.all([readJobs(), event.item.action === 'completeDelivery' ? readDone() : null]).finally(() => setUnsent(unsentNow()));
@@ -74,7 +74,12 @@ export default function useDriverWork({ driver: opened, shops }) {
     const jobs = useMemo(() => withUnsent(jobsQ.data || NONE, unsent.items), [jobsQ.data, unsent]);
     const collecting = useMemo(() => jobs.filter(atShop), [jobs]);
     const stops = useMemo(() => { const road = jobs.filter(onRoad); return stopOrder(road, shopPoint(shopOf(road[0]))); }, [jobs, shopOf]);
-    const waiting = atWork && !stops.length ? waitingQ.data || NONE : NONE;
+    // The two lists are read one after the other: an order just taken must not be offered again.
+    const waiting = useMemo(() => {
+        if (!atWork || stops.length || !waitingQ.data) return NONE;
+        const have = new Set((jobsQ.data || NONE).map((o) => o.id));
+        return waitingQ.data.filter((o) => !have.has(o.id));
+    }, [atWork, stops, waitingQ.data, jobsQ.data]);
 
     // ── Messages: from the shop, and from the customers of these orders ──────
     const notesQ = useQuery({
@@ -157,9 +162,10 @@ export default function useDriverWork({ driver: opened, shops }) {
     const setAtWork = useCallback((yes) => ask('work', { action: 'setAvailability', isAvailable: yes }, 'That did not work. Try again.'), [ask]);
     const take = useCallback((order) => { mine.current.add(order.id); return ask(order.id, { action: 'takeOrder', orderId: order.id }, 'The order could not be taken. Try again.'); }, [ask]);
     const giveBack = useCallback((order) => { left.current.add(order.id); return ask(order.id, { action: 'putBack', orderId: order.id }, 'That did not work. Try again.').then((ok) => { if (!ok) left.current.delete(order.id); return ok; }); }, [ask]);
-    const collect = useCallback((orders) => addStep({ action: 'pickUp', orderIds: orders.map((o) => o.id), label: `Collecting ${orders.map(orderNumber).join(', ')}` }), []);
-    const deliver = useCallback((order, { how, note, photo }) => { left.current.add(order.id); return addStep({ action: 'completeDelivery', orderIds: [order.id], body: { how, ...(note ? { note } : {}) }, photo, label: `Delivering ${orderNumber(order)}` }); }, []);
-    const bringBack = useCallback((order, { reason, note }) => { left.current.add(order.id); return addStep({ action: 'couldNotDeliver', orderIds: [order.id], body: { reason, ...(note ? { note } : {}) }, label: `Bringing back ${orderNumber(order)}` }); }, []);
+    // In the order they will be dropped: the customers' times are worked out from it.
+    const collect = useCallback((orders) => { const run = stopOrder(orders, shopPoint(shopOf(orders[0]))); return addStep({ action: 'pickUp', orderIds: run.map((o) => o.id), label: `${run.map(orderNumber).join(', ')} collected` }); }, [shopOf]);
+    const deliver = useCallback((order, { how, note, photo }) => { left.current.add(order.id); return addStep({ action: 'completeDelivery', orderIds: [order.id], body: { how, ...(note ? { note } : {}) }, photo, label: `${orderNumber(order)} delivered` }); }, []);
+    const bringBack = useCallback((order, { reason, note }) => { left.current.add(order.id); return addStep({ action: 'couldNotDeliver', orderIds: [order.id], body: { reason, ...(note ? { note } : {}) }, label: `${orderNumber(order)} coming back` }); }, []);
 
     return {
         driver, atWork, jobs, collecting, stops, waiting, notes, unsent, done: doneQ.data || NONE, shopOf, busy, refresh, readDone, readNotes: notesQ.refetch, sawMessages,

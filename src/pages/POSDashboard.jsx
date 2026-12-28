@@ -40,6 +40,7 @@ import POSLabourReport from '@/components/pos/POSLabourReport.jsx';
 import POSThemeSettings from '@/components/pos/POSThemeSettings.jsx';
 import POSNewOrderAlert from '@/components/pos/POSNewOrderAlert.jsx';
 import BillCalls from '@/components/pos/BillCalls';
+import DriverCalls from '@/components/driver/DriverCalls';
 import POSWaiterPhonesSettings from '@/components/pos/POSWaiterPhonesSettings';
 import POSMessageAlert from '@/components/pos/POSMessageAlert.jsx';
 import POSMessages from '@/components/pos/POSMessages.jsx';
@@ -817,6 +818,7 @@ export default function POSDashboard() {
                     onOpen={(orderId) => { setOpenMessageOrder(orderId); setActiveTab('messages'); }}
                 />
             )}
+            {tabAccess.has('queue') && <DriverCalls restaurantId={restaurant.id} onOpenOrder={() => goToTab('queue')} />}
 
             {/* ── Content ── */}
             <main className={`flex-1 min-h-0 p-4 overflow-hidden ${newDesign ? 'bg-pos-ground' : t.bg}`}>

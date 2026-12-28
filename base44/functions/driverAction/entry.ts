@@ -113,6 +113,8 @@ async function settleDriver(base44: any, driver: any, extra: Record<string, unkn
 
 /** A driver's first name: what a customer reading the order may see. */
 const firstName = (driver: any) => String(driver?.full_name || '').trim().split(/\s+/)[0] || 'Driver';
+/** Who wrote and about which order, kept with the message: the shop's alert shows it without looking anything up. */
+const signed = (driver: any, order: any) => ({ driver_name: firstName(driver), order_label: order.order_number || `#${String(order.id).slice(-6).toUpperCase()}` });
 
 /** When it really happened: a phone with no signal sends it later. Never the future, never older than half a day. */
 function happenedAt(at: unknown) {
@@ -431,6 +433,7 @@ Deno.serve(async (req) => {
                 await base44.asServiceRole.entities.DriverMessage.create({
                     order_id: orderId, driver_id: driver.id, restaurant_id: order.restaurant_id,
                     sender_type: 'driver', message: `Could not deliver: ${reason}${note ? `. ${note}` : ''}. The food is coming back.`, is_read: false,
+                    kind: 'not_delivered', ...signed(driver, order),
                 }).catch((e: unknown) => console.warn('[DRIVER] problem message failed:', e));
                 console.log(`[DRIVER] ${user.email} could not deliver ${orderId}: ${reason}`);
             }
@@ -463,6 +466,8 @@ Deno.serve(async (req) => {
                     sender_type: 'driver',
                     message: text,
                     is_read: false,
+                    kind: 'message',
+                    ...signed(driver, order),
                 });
                 return Response.json({ success: true, message: created });
             }

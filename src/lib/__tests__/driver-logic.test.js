@@ -51,7 +51,7 @@ describe('the day', () => {
 describe('small things', () => {
     it('the number on the bag', () => { expect(orderNumber({ order_number: 'P-012' })).toBe('P-012'); expect(orderNumber({ id: '69c58c613e579a4e02ff270d' })).toBe('#FF270D'); });
     it('distances in the shop\'s unit', () => { expect(distanceText(3.2, 'GB')).toBe('2.0 miles'); expect(distanceText(1.6, 'GB')).toBe('1.0 mile'); expect(distanceText(0.1, 'GB')).toBe('very close'); expect(distanceText(3.24, 'LK')).toBe('3.2 km'); expect(distanceText(0.42, 'LK')).toBe('400 m'); expect(distanceText(null)).toBe(''); });
-    it('the food', () => { expect(foodState({ status: 'preparing', kitchen: { stage: 'ready' } })).toBe('ready'); expect(foodState({ status: 'preparing', kitchen: { stage: 'started' } })).toBe('cooking'); expect(foodState({ status: 'preparing' })).toBe('waiting'); });
+    it('the food', () => { expect(foodState({ status: 'preparing', kitchen: { stage: 'ready' } })).toBe('ready'); expect(foodState({ status: 'preparing', kitchen: { stage: 'started' } })).toBe('cooking'); expect(foodState({ status: 'preparing' })).toBe('cooking'); expect(foodState({ status: 'preparing', kitchen: null })).toBe('cooking'); });
     it('phone links', () => { expect(telUrl('+44 (0)7700 900-123')).toBe('tel:+4407700900123'); expect(telUrl('')).toBe(null); });
     it('how long ago', () => { const t = Date.now(); expect(agoText(t - 5000, t)).toBe('just now'); expect(agoText(t - 12 * 60000, t)).toBe('12 min ago'); expect(agoText(t - 75 * 60000, t)).toBe('1 h 15 min ago'); });
 });

@@ -26,6 +26,7 @@ import ReviewManagement from '@/components/restaurant/ReviewManagement';
 import RestaurantOnboarding from '@/components/restaurant/RestaurantOnboarding';
 import EnhancedAnalyticsDashboard from '@/components/restaurant/EnhancedAnalyticsDashboard';
 import OrderAnalyticsDashboard from '@/components/restaurant/OrderAnalyticsDashboard';
+import DriverCalls from '@/components/driver/DriverCalls';
 import DriverTracking from '@/components/restaurant/DriverTracking';
 import DriverManagement from '@/components/restaurant/DriverManagement';
 import DriverPerformance from '@/components/restaurant/DriverPerformance';
@@ -324,6 +325,14 @@ function RestaurantDashboardInner() {
         setMobileMenuOpen(false);
     };
 
+    /** Live Orders, at this order. The list needs a moment to load when another page was open. */
+    const showOrder = (orderId, tries = 12) => {
+        if (tries === 12) navigate('main', 'orders');
+        const card = document.getElementById(`live-order-${orderId}`);
+        if (card) card.scrollIntoView({ block: 'center' });
+        else if (tries > 0) setTimeout(() => showOrder(orderId, tries - 1), 250);
+    };
+
     const navSections = buildNavSections(restaurant, pendingOrders, unreadMessagesCount, refundRequests, unresolvedOfflineReviewCount);
 
     if (!user || !restaurant) {
@@ -488,6 +497,7 @@ function RestaurantDashboardInner() {
                     onOpenMenu={() => setMobileMenuOpen(true)}
                 />
 
+                <DriverCalls restaurantId={restaurant.id} onOpenOrder={showOrder} />
                 {/* Content */}
                 <main className="flex-1 overflow-y-auto p-4 sm:p-6">
                     {renderContent()}

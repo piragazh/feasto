@@ -32,10 +32,50 @@ describe('Live Orders', () => {
     await open(o('13', { order_type: 'collection' })); expect(fx.calls.filter(c => c[1] === 'manageDrivers').length).toBe(0); cleanup(); await open(o('14')); expect(fx.calls.filter(c => c[1] === 'manageDrivers').length).toBe(1);
   });
 });
+describe('food that comes back', () => {
+  const open = async (over = {}, all = drivers) => { fx.fn.manageDrivers = () => ({ success: true, drivers: all }); fx.data.Order = [o('51', { order_number: 'P-051', status: 'out_for_delivery', delivery_problem: { reason: 'Nobody answers', driver_name: 'Sam Driver' }, payment_intent_id: 'pi_1', ...over })]; const { default: C } = await import('@/components/restaurant/LiveOrders.jsx'); await show(<C restaurantId="r1" />); };
+  it('has no empty map, and can be cancelled with the real reason', async () => {
+    await open(); expect(shown()).not.toContain('Live Driver Location'); expect(shown()).toContain('P-051'); fireEvent.click(button(/^Cancel this order$/)); await flush(80, 2);
+    expect(shown()).toContain('Cancel order #P-051'); expect(shown()).toContain('Auto-Refund Enabled'); expect(shown()).not.toContain('too busy');
+    fireEvent.click([...document.querySelectorAll('[role=dialog] button')].find(b => /reject|cancel order|refund/i.test(b.textContent) && !/^Cancel$/.test(b.textContent.trim()))); await flush(80, 2);
+    expect(fx.calls.find(c => c[1] === 'rejectOrderWithRefund')[2]).toMatchObject({ order_id: o('51').id, rejection_reason: 'We could not deliver your order: nobody answers' });
+  });
+  it('says so when no driver is free', async () => { await open({}, [{ ...drivers[0], is_available: false }]); expect(shown()).toContain('No driver is free to take it out again'); });
+});
+describe('who gets a driver', () => {
+  it('deliveries only: not a takeaway', async () => {
+    fx.data.Order = [o('61', { order_type: 'takeaway', order_source: 'pos' }), o('62')]; const { default: C } = await import('@/components/restaurant/LiveOrders.jsx'); await show(<C restaurantId="r1" />);
+    expect([...document.querySelectorAll('[role=combobox]')].filter(b => /Assign Driver/.test(b.textContent)).length).toBe(1);
+  });
+});
+describe('a driver calls the shop', () => {
+  const note = (over = {}) => ({ id: 'm1', order_id: o('71').id, order_label: 'P-071', restaurant_id: 'r1', driver_id: 'd1', driver_name: 'Sam', sender_type: 'driver', kind: 'message', message: 'The customer is not answering', is_read: false, created_date: new Date().toISOString(), ...over });
+  const open = async (notes, onOpenOrder) => { fx.data.DriverMessage = notes; const { default: C } = await import('@/components/driver/DriverCalls.jsx'); await show(<C restaurantId="r1" onOpenOrder={onOpenOrder} />); };
+  const asked = (action) => fx.calls.filter(c => c[1] === 'manageDrivers' && c[2].action === action).map(c => c[2]);
+  it('is quiet when nobody asks, and runs nothing on the server', async () => { await open([]); expect(document.querySelector('[role=alert]')).toBeFalsy(); expect(fx.calls.filter(c => c[0] === 'invoke').length).toBe(0); });
+  it('shows who, about what, and sends the answer in one tap', async () => {
+    await open([note()]); expect(shown()).toContain('Sam asks about P-071'); expect(shown()).toContain('The customer is not answering');
+    fireEvent.click(button(/^Answer$/)); await flush(30, 1); fx.data.DriverMessage = []; fireEvent.click(button(/^Leave it at the door$/)); await flush(80, 2);
+    expect(asked('sendMessage')[0]).toMatchObject({ restaurantId: 'r1', driverId: 'd1', orderId: o('71').id, message: 'Leave it at the door' }); expect(document.querySelector('[role=alert]')).toBeFalsy();
+  });
+  it('goes away on Seen, even before the list is read again, and shows the next one', async () => {
+    await open([note(), note({ id: 'm0', order_id: 'zz', order_label: 'P-072', message: 'I am outside the shop', created_date: new Date(Date.now() - 60000).toISOString() })]); expect(shown()).toContain('(+1 more)');
+    fireEvent.click(button(/^Seen$/)); await flush(80, 2); expect(asked('readMessages')[0].orderId).toBe(o('71').id); expect(shown()).toContain('I am outside the shop'); expect(shown()).not.toContain('P-071');
+  });
+  it('food coming back: opens the order, no answer to send', async () => {
+    const seen = []; await open([note({ kind: 'not_delivered', message: 'Could not deliver: Nobody answers. The food is coming back.' })], (id) => seen.push(id)); expect(shown()).toContain('Sam is bringing P-071 back'); expect(button(/^Answer$/)).toBeFalsy();
+    fireEvent.click(button(/^See the order$/)); await flush(60, 2); expect(seen).toEqual([o('71').id]); expect(asked('readMessages').length).toBe(1);
+  });
+  it('leaves old questions alone', async () => { await open([note({ created_date: new Date(Date.now() - 5 * 3600e3).toISOString() })]); expect(document.querySelector('[role=alert]')).toBeFalsy(); });
+  it('stays up when the server did not get it', async () => { await open([note()]); fx.fn.manageDrivers = () => ({ success: false, error: 'No' }); fireEvent.click(button(/^Seen$/)); await flush(60, 2); expect(shown()).toContain('Sam asks about P-071'); });
+});
 describe('the driver screens', () => {
   it('Driver Tracking and Batching list deliveries only', async () => {
     fx.data.Order = [o('21'), o('22', { order_type: 'dine_in', delivery_address: 'TABLE 5' }), o('23', { driver_id: 'd1', driver_name: 'Sam' }), o('24', { status: 'out_for_delivery', driver_id: 'd1', delivery_problem: { reason: 'Wrong address' } })];
     const { default: T } = await import('@/components/restaurant/DriverTracking.jsx'); await show(<T restaurantId="r1" />); expect(shown()).toContain('21 High St'); expect(shown()).not.toContain('TABLE 5'); expect(shown()).toContain('Sam is collecting it'); expect(shown()).toContain('Not delivered: Wrong address');
+    fx.data.DriverMessage = [{ id: 'm1', order_id: o('24').id, restaurant_id: 'r1', driver_id: 'd1', sender_type: 'driver', message: 'At the door', is_read: false, created_date: new Date().toISOString() }]; cleanup(); await show(<T restaurantId="r1" />); fireEvent.click(button(/New message/)); await flush(80, 2);
+    expect(shown()).toContain('At the door'); expect(fx.calls.some(c => c[1] === 'manageDrivers' && c[2].action === 'messages')).toBe(false); expect(fx.calls.find(c => c[1] === 'manageDrivers' && c[2].action === 'readMessages')[2].orderId).toBe(o('24').id);
+    const box = document.querySelector('[role=dialog] textarea'); fireEvent.change(box, { target: { value: 'OK' } }); fireEvent.keyDown(box, { key: 'Enter' }); await flush(60, 2); expect(fx.calls.find(c => c[1] === 'manageDrivers' && c[2].action === 'sendMessage')[2].message).toBe('OK');
     cleanup(); const { default: B } = await import('@/components/restaurant/OrderBatching.jsx'); await show(<B restaurantId="r1" />); expect(shown()).toContain('21 High St'); expect(shown()).not.toContain('TABLE 5');
   });
   it('a pay rate of 0 stays 0 when the driver is edited', async () => {
