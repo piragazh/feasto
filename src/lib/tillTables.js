@@ -82,11 +82,13 @@ export async function loadTables(restaurantId) {
     }
     const changes = await getTableChanges(restaurantId).catch(() => ({}));
     return inTableOrder(rows).map((t) => {
-        if (!changes[t.id]) return t;
-        const { at: _at, ...change } = changes[t.id];
-        return { ...t, ...change };
+        const { at: _at, ...change } = changes[t.id] || {};
+        return { ...t, ...change, ...freeing.get(t.id) };
     });
 }
+
+// Being freed right now: shown as freed at once, while the save (1 to 2 seconds) goes on.
+const freeing = new Map();
 
 /** Save a table (seated, to clean, free). With no connection it is kept here and sent later. */
 export async function saveTable(restaurantId, tableId, patch) {
@@ -104,5 +106,8 @@ export async function saveTable(restaurantId, tableId, patch) {
 }
 
 /** The bill is paid: the table is free once it has been cleaned, and no longer joined to another. */
-export const releasePaidTable = (restaurantId, tableId) =>
-    saveTable(restaurantId, tableId, { status: 'needs_cleaning', current_order_id: null, merged_with: [], ...SEATING_RESET });
+export function releasePaidTable(restaurantId, tableId) {
+    const patch = { status: 'needs_cleaning', current_order_id: null, merged_with: [], ...SEATING_RESET };
+    freeing.set(tableId, patch);
+    return saveTable(restaurantId, tableId, patch).finally(() => { if (freeing.get(tableId) === patch) freeing.delete(tableId); });
+}

@@ -104,7 +104,7 @@ it('sending to a table prints a kitchen ticket at each station, with only its ow
   setCase('kitchen'); await sendToTable(setup(kitchenSetup), [meal, pepsi]);
   expect(printed.map(p => p[0]).sort()).toEqual(['BAR', 'KITCHEN']);
   const [bar, kitchen] = ['BAR', 'KITCHEN'].map(n => printed.find(p => p[0] === n)[1]);
-  expect(kitchen).toContain('Smash Box Meal'); expect(kitchen).toContain('no onions'); expect(kitchen).not.toContain('Pepsi'); expect(kitchen).toContain('TABLE: 2'); expect(kitchen).toContain('P-009'); expect(kitchen).not.toContain('TOTAL');
+  expect(kitchen).toContain('Smash Box Meal'); expect(kitchen).toContain('no onions'); expect(kitchen).not.toContain('Pepsi'); expect(kitchen).toContain('TABLE: 2'); expect(kitchen).toMatch(/P-\d{3}/); expect(kitchen).not.toContain('TOTAL');
   expect(bar).toContain('2x Pepsi Can'); expect(bar).not.toContain('Smash');
 }, 30000);
 

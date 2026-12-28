@@ -253,6 +253,22 @@ describe('the whole till', () => {
     expect(invoked('posCreateOrder')).toHaveLength(1); expect(fx.data.RestaurantTable[0]).toMatchObject({ status: 'occupied', current_order_id: expect.any(String) });
   }, 40000);
 
+  for (const v2 of [true, false]) it(`${v2 ? 'new' : 'classic'} design: a counter sale and a table order never share a number, with the internet or without`, async () => {
+    setCase('numbers'); setup(); let n = 0; const real = fx.fn.posCreateOrder; fx.fn.posCreateOrder = (a) => real({ order_number: a.warmup ? undefined : `P-${String(++n).padStart(3, '0')}`, ...a }); await openTill(v2); fx.calls.length = 0;
+    const toTable = async () => { await tap(/^Dine[ -]?In$/i); await tap(/^Plain Tea/); await tap(/^(Select|Change) table/i, 120); await tap(/^Table 1/, 120); await tap(/^Send to Table( 1)?$/i, 400); };
+    const counter = async () => { await tap(/^Takeaway$/i); await tap(/^Plain Tea/); await tap(/^Charge/, 150); await payNow(v2); };
+    const payNow = async (v2) => { await tap(v2 ? /^Exact/ : /^Exact Cash/); await tap(/^Process/, 300); if (button(/^(New sale|New Order|Done)/i)) await tap(/^(New sale|New Order|Done)/i, 200); };
+    await counter(); await toTable(); await counter(); await toTable(); online(false); await flush(60, 1); await toTable(); online(true); await flush(900, 4);
+    const nums = fx.calls.filter(c => c[0] === 'invoke' && c[1] === 'posCreateOrder' && !c[2].warmup).map(c => c[2].order_number); expect(nums).toHaveLength(5); expect(nums.every(Boolean), nums.join()).toBe(true); expect(new Set(nums).size, nums.join()).toBe(5);
+  }, 60000);
+
+  it('two devices on the same till number: a table order here goes above one the other device sent', async () => {
+    setCase('two devices'); setup(); await openTill(true); await tap(/^Dine[ -]?In$/i); await flush(200, 2);
+    fx.data.Order = [...fx.data.Order, sentOrder({ id: 'o9', restaurant_id: 'r1', table_id: 't2', table_number: 'Table 2', items: [], total: 100, order_number: 'P-009', created_date: new Date().toISOString() })]; await flush(3300, 1);
+    fx.calls.length = 0; await tap(/^Plain Tea/); await tap(/^(Select|Change) table/i, 120); await tap(/^Table 1/, 120); await tap(/^Send to Table( 1)?$/i, 400);
+    expect(invoked('posCreateOrder').filter(a => !a.warmup).map(a => a.order_number)).toEqual(['P-010']);
+  }, 40000);
+
   it('the internet comes back while the Tables screen is open: the till notices and sends everything', async () => {
     setCase('tables tab'); setup(); await openTill(); await tap(/^Tables$/, 200); online(false); await flush(80, 2);
     await act(async () => { await keep([dosai]); }); await flush(150, 3); expect(shown()).toContain('OFFLINE'); expect(tile('Table 1').textContent).toMatch(/1 order/);

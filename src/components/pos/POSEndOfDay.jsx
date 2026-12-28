@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { format, startOfDay, endOfDay } from 'date-fns';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
-import { dayTakings } from '@/lib/day-takings';
+import { dayTakings, voidReasonText } from '@/lib/day-takings';
 import { ordersSince, saleTime } from '@/lib/salesHistory';
 import POSReportNotice, { useReportConnection } from './POSReportNotice';
 
@@ -251,7 +251,7 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                                         {o.order_number || `#${o.id.slice(-6)}`}
                                     </span>
                                     {o.rejection_reason && (
-                                        <p className={`${t.textMuted} text-xs mt-0.5`}>{o.rejection_reason}</p>
+                                        <p className={`${t.textMuted} text-xs mt-0.5`}>{voidReasonText(o.rejection_reason)}</p>
                                     )}
                                 </div>
                                 <div className="text-right">

@@ -71,3 +71,11 @@ describe('the same rule everywhere', () => {
         expect(cashTakenForOrder(online({ total: 8, status: 'collected', payment_status: 'payment_confirmed' })).cash).toBe(8);
     });
 });
+
+describe('why an order was voided, in words', () => {
+    it('no codes on the report', async () => {
+        const { voidReasonText } = await import('../day-takings.js');
+        expect(voidReasonText('[VOID] operator_error')).toBe('Voided: operator error'); expect(voidReasonText('[VOID] other: rang twice')).toBe('Voided: other (rang twice)');
+        expect(voidReasonText('Out of stock')).toBe('Out of stock'); expect(voidReasonText(undefined)).toBe(undefined);
+    });
+});

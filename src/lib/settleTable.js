@@ -86,6 +86,6 @@ export async function settleTableBill({ restaurantId, table, tables = null, term
         await free();
         return { offline: true, degraded: true, fault: !!e.fault };
     }
-    await free();
+    free();   // not waited for: the till is ready for the next sale, and shows the table freed already
     return { offline: false };
 }

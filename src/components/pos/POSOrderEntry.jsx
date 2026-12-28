@@ -47,6 +47,7 @@ import { useMoney } from '@/lib/MoneyContext';
 import { menuThumb, precacheMenuImages } from '@/lib/menuImages';
 import { settleTableBill } from '@/lib/settleTable';
 import { loadTables, refreshTillTables, saveTable, useTableBills } from '@/lib/tillTables';
+import { noteTillNumbers, readyTillNumbers, takeTillNumber } from '@/lib/tillNumbers';
 import { itemColor } from '@/lib/posTileColors';
 import { useTillOption } from '@/lib/tillOptions';
 import { staffErrorMessage } from '@/lib/function-errors';
@@ -519,12 +520,19 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         setEditingCartItem(null);
     };
 
+    useEffect(() => { if (restaurant) readyTillNumbers({ restaurant, restaurantId, terminal }); }, [restaurant?.id, restaurantId, terminal]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => { if (restaurant) noteTillNumbers({ restaurant, restaurantId, terminal, orders: openOrders }); }, [openOrders]); // eslint-disable-line react-hooks/exhaustive-deps
+
     const handleAddToTable = async (table) => {
         if (optimisticCart.length === 0) { toast.error('Cart is empty'); return; }
         if (isAddingToTable) return;
         setIsAddingToTable(true);
         try {
+            // From the till's own count, as a counter sale's: the server's was the next sale's too.
+            const numbered = { restaurant, restaurantId, terminal };
+            if (navigator.onLine) await Promise.race([readyTillNumbers(numbered), new Promise(r => setTimeout(r, 2000))]);
             const orderData = {
+                order_number: takeTillNumber(numbered),
                 restaurant_id: restaurantId,
                 restaurant_name: restaurant?.name || 'POS Order',
                 items: optimisticCart.map(item => ({ menu_item_id: item.menu_item_id || item.id, name: item.name, price: item.price, quantity: item.quantity, customizations: item.customizations || {}, ...(item.specialInstructions ? { specialInstructions: item.specialInstructions } : {}) })),
@@ -543,7 +551,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                 const { printed, failed } = await printKitchenTicket({
                     ...orderData,
                     id: saved?.id || orderData.offline_id,
-                    order_number: saved?.order_number,
+                    order_number: saved?.order_number || orderData.order_number,
                     created_date: new Date().toISOString(),
                     items: orderData.items.map(i => ({ ...i, category: categories.get(i.menu_item_id) })),
                 }, restaurant);

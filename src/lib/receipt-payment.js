@@ -51,3 +51,13 @@ export function paidByText(order, money) {
         : `Paid by ${(order.payment_method || 'cash').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}`;
     return tip > 0 ? `${how}, including a ${money(tip)} tip` : how;
 }
+
+/**
+ * What to tell the cashier when a receipt did not print. On a computer, QZ
+ * Tray needs the server to sign every job, so with no internet nothing prints
+ * there; the Android app prints straight to the printer.
+ */
+export function receiptFailedText({ online, inApp }) {
+    if (!online && !inApp) return "This computer can't print without the internet. Reprint the receipt once you're back online.";
+    return 'Receipt did not print — use Reprint button to retry';
+}

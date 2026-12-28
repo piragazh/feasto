@@ -186,6 +186,11 @@ db.Order = [{ id: 'k', restaurant_id: 'lk', order_source: 'kiosk', payment_metho
 await run('confirmKioskPayment', { order_id: 'k', tender: 'cash', terminal: 1 });
 ck('the audit log says Rs for a Sri Lankan kiosk order', /Took Rs 850\.00 by cash/.test(db.PosAuditLog[0]?.detail || ''), db.PosAuditLog[0]?.detail);
 
+// ── Order numbers: the till counts its own; the server never uses the till's ────
+reset(); { const make = (over) => run('posCreateOrder', { restaurant_id: 'uk', items: [line('p', 'Pizza', 12.99)], order_type: 'dine_in', table_id: 't1', table_number: '1', payment_method: null, status: 'preparing', ...over });
+  const n1 = (await make({ order_number: 'P-001' })).order?.order_number, a = (await make()).order?.order_number, n2 = (await make({ order_number: 'P-002' })).order?.order_number, b = (await make()).order?.order_number;
+  ck("REGRESSION: a waiter's order never takes a number the till is about to use", new Set([n1, a, n2, b]).size === 4 && n1 === 'P-001' && n2 === 'P-002' && a === 'W-001' && b === 'W-002', JSON.stringify([n1, a, n2, b])); }
+
 const good = results.filter(Boolean).length;
 console.log(`${good}/${results.length} offline-sale, discount and coupon checks correct`);
 process.exit(good === results.length ? 0 : 1);

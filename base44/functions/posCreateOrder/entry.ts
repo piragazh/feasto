@@ -247,18 +247,14 @@ function overManagerPct(discount, subtotal, maxPct, restaurant) {
 // Till order numbers - server side of src/lib/pos-order-number.js. The till
 // makes the number (P-023, P2-023 on till 2) so it is on the receipt that
 // prints before this save finishes; a valid one is kept as sent. An order with
-// no number (table orders, older tills) is numbered here from the day's orders.
+// no number (the waiter's phone, an older till) is numbered here, W-001 upwards:
+// numbered as P- it took one the till was about to give to its next sale.
 const TILL_NUMBER_RE = /^P(\d{0,2})-(\d{3,4})$/;
-function tillPrefix(terminal) {
-    const t = Number(terminal);
-    return Number.isInteger(t) && t > 1 && t < 100 ? `P${t}` : 'P';
-}
 function dayOn(iso, timeZone) {
     try { return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso)); }
     catch (_) { return new Date(iso).toISOString().slice(0, 10); }
 }
-async function serverTillNumber(base44, restaurantId, terminal, timeZone) {
-    const prefix = tillPrefix(terminal);
+async function serverNumber(base44, restaurantId, timeZone) {
     const today = dayOn(new Date().toISOString(), timeZone);
     let max = 0;
     try {
@@ -266,11 +262,11 @@ async function serverTillNumber(base44, restaurantId, terminal, timeZone) {
         for (const o of rows || []) {
             const raw = String(o.created_date || '');
             if (dayOn(/Z|[+-]\d\d:?\d\d$/.test(raw) ? raw : `${raw}Z`, timeZone) !== today) continue;
-            const m = TILL_NUMBER_RE.exec(String(o.order_number || ''));
-            if (m && `P${m[1]}` === prefix) max = Math.max(max, Number(m[2]));
+            const m = /^W-(\d{3,4})$/.exec(String(o.order_number || ''));
+            if (m) max = Math.max(max, Number(m[1]));
         }
     } catch (_) { /* numbering must never stop a sale */ }
-    return `${prefix}-${String(max + 1).padStart(3, '0')}`;
+    return `W-${String(max + 1).padStart(3, '0')}`;
 }
 
 /**
@@ -844,7 +840,7 @@ Deno.serve(async (req) => {
 
         const orderNumber = TILL_NUMBER_RE.test(String(orderData.order_number || ''))
             ? String(orderData.order_number)
-            : await serverTillNumber(base44, orderData.restaurant_id, orderData.terminal, posTz);
+            : await serverNumber(base44, orderData.restaurant_id, posTz);
 
         const order = await base44.asServiceRole.entities.Order.create({
             ...safeOrderData,

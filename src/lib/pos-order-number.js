@@ -13,8 +13,9 @@
  * sequence (the till number is in the prefix), so two tills never clash. The
  * count is kept on the device and topped up from the day's saved orders when
  * the till starts, so a reload or a cleared browser does not restart at 001.
- * posCreateOrder keeps a valid number as sent and numbers any order that
- * arrives without one (table orders, older tills).
+ * An order sent to a table takes its number here too (tillNumbers.js).
+ * posCreateOrder keeps a valid number as sent; an order that arrives without one
+ * (the waiter's phone, an older till) gets W-001 upwards, never one of a till's.
  */
 import { dayIn } from './pos-report-logic.js';
 

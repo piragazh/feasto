@@ -60,3 +60,9 @@ export function dayTakings(orders = []) {
         refunded: orders.filter(o => ['refunded', 'refund_requested'].includes(o.status)),
     };
 }
+
+/** "[VOID] operator_error: rang twice" as people say it: "Voided: operator error (rang twice)". */
+export function voidReasonText(reason) {
+    const m = /^\[VOID\]\s*([a-z_]+)(?::\s*(.*))?$/s.exec(String(reason || ''));
+    return m ? `Voided: ${m[1].replace(/_/g, ' ')}${m[2] ? ` (${m[2]})` : ''}` : reason;
+}

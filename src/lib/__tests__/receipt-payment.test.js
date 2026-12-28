@@ -53,3 +53,12 @@ describe('"Paid by" in History', () => {
         expect(paidByText({ status: 'preparing', order_type: 'dine_in', payment_status: 'pending_payment', payment_method: 'cash' }, money)).toBe('Not paid yet');
     });
 });
+
+describe('when the receipt did not print', () => {
+    it('says a computer till needs the internet to print, and keeps the usual words otherwise', async () => {
+        const { receiptFailedText } = await import('../receipt-payment.js');
+        expect(receiptFailedText({ online: false, inApp: false })).toMatch(/can't print without the internet/);
+        // The Android app prints straight to the printer, so offline is not the reason there.
+        for (const c of [{ online: false, inApp: true }, { online: true, inApp: false }, { online: true, inApp: true }]) expect(receiptFailedText(c)).toBe('Receipt did not print — use Reprint button to retry');
+    });
+});

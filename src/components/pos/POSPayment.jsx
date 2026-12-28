@@ -19,7 +19,8 @@ import { POS_RADIUS, POS_TEXT, POS_TOUCH, POS_FOCUS, POS_TRANSITION } from '@/li
 import { playSuccess, playError, playAlert } from '@/lib/posSound';
 import { staffErrorMessage } from '@/lib/function-errors';
 import { warmPosBackend, notePosBackendUsed } from '@/lib/posWarmup';
-import { paidByText } from '@/lib/receipt-payment';
+import { paidByText, receiptFailedText } from '@/lib/receipt-payment';
+import { isNativePrintApp } from '@/lib/nativePrint';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { useTillOption } from '@/lib/tillOptions';
 import { PosButton, PosSectionLabel, PosTotalRow } from './POSUIKit';
@@ -30,13 +31,9 @@ import {
     AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useMoney } from '@/lib/MoneyContext';
-import { hasCardPayments, getRestaurantTimeZone, getRegion } from '@/lib/region';
-import { nextTillNumber, seedTillNumber } from '@/lib/pos-order-number';
+import { hasCardPayments, getRegion } from '@/lib/region';
+import { readyTillNumbers, takeTillNumber } from '@/lib/tillNumbers';
 import { optionsText } from '@/lib/item-options-text';
-
-// Till order numbers are topped up from the day's saved orders once per till
-// per session, not on every sale (see src/lib/pos-order-number.js).
-const seededTills = new Set();
 
 /**
  * The payment screen in the new POS design - the same keys as the classic t,
@@ -194,12 +191,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
     const saleIdRef = useRef(null);
     useEffect(() => {
         if (skipOrderCreation || !restaurantId) return;
-        const key = `${restaurantId}:${terminal ?? 1}`;
-        if (seededTills.has(key)) return;
-        seededTills.add(key);
-        base44.entities.Order.filter({ restaurant_id: restaurantId, order_source: 'pos' }, '-created_date', 100)
-            .then(rows => seedTillNumber({ restaurantId, terminal, timeZone: getRestaurantTimeZone(restaurant), orders: rows }))
-            .catch(() => { seededTills.delete(key); });
+        readyTillNumbers({ restaurant, restaurantId, terminal });
     }, [restaurantId, terminal, skipOrderCreation]); // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => { loyaltyRewardRef.current = coupon?.loyalty ? coupon : null; }, [coupon]);
     useEffect(() => () => {
@@ -534,11 +526,11 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             // No printer set up at all is a choice, not a fault to report on every sale.
             if (result.printed.length === 0 && (result.failed.length > 0 || restaurant?.printer_config?.centralized_printers?.length > 0)) {
                 console.error('[POS-PRINT] Receipt auto-print failed after payment:', result.failed, { restaurantId, orderTotal: effectiveTotal });
-                toast.error('Receipt did not print — use Reprint button to retry', { duration: 6000 });
+                toast.error(receiptFailedText({ online: navigator.onLine, inApp: isNativePrintApp() }), { duration: 6000 });
             }
         } catch (e) {
             console.error('[POS-PRINT] Receipt auto-print failed after payment:', e?.message || e, { restaurantId, orderTotal: effectiveTotal });
-            toast.error('Receipt did not print — use Reprint button to retry', { duration: 6000 });
+            toast.error(receiptFailedText({ online: navigator.onLine, inApp: isNativePrintApp() }), { duration: 6000 });
             result = { printed: [], failed: [e?.message || 'error'], drawerOpened: false };
         }
         if (openDrawer && !result.drawerOpened) {
@@ -607,7 +599,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
 
         // This sale's number, on the receipt AND the saved order.
         // Taken again after a refusal, it is still the same sale: same number, same id.
-        if (!skipOrderCreation && !orderNumberRef.current) orderNumberRef.current = nextTillNumber({ restaurantId, terminal, timeZone: getRestaurantTimeZone(restaurant) });
+        if (!skipOrderCreation && !orderNumberRef.current) orderNumberRef.current = takeTillNumber({ restaurant, restaurantId, terminal });
         if (!saleIdRef.current) saleIdRef.current = newOfflineId();
         setNotSaved(null);
         if (skipOrderCreation) {
