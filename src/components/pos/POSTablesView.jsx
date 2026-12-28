@@ -16,7 +16,10 @@ import OrderEditDialog from './OrderEditDialog';
 import VoidOrderDialog from './VoidOrderDialog';
 import POSPayment from './POSPayment';
 import { useMoney } from '@/lib/MoneyContext';
-import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue, joinedTables, joinedName, joinedBill, minutesSeated, seatedTone, formatSeated, floorSummary } from '@/lib/pos-table-logic';
+import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue, joinedTables, joinedName, joinedBill, minutesSeated, seatedTone, formatSeated, floorSummary, wantsBill } from '@/lib/pos-table-logic';
+import { waitingToBeServed } from '@/lib/kds-board';
+import WantsBill from './WantsBill';
+import { printForKitchen } from '@/lib/waiterSend';
 import SeatTableDialog from './SeatTableDialog';
 import { usePosStaff } from '@/lib/PosStaffContext';
 import usePermissionGate from '@/lib/usePermissionGate';
@@ -102,6 +105,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
         networkMode: 'always',   // offline: the copy on this till (see POSOrderEntry)
         queryFn: () => loadTables(restaurantId),
         enabled: !!restaurantId,
+        refetchInterval: 10000,   // seated, cleaned and "wants the bill" from the waiters' phones (BillCalls brings most at once)
     });
 
     const { data: openOrders = NO_ORDERS, refetch: refetchTableOrders } = useQuery({
@@ -204,6 +208,9 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
             if (data?.error) throw new Error(data.error);
             await refetchTableOrders();
             toast.success(`${COURSE_LABELS[course]} sent to the kitchen`);
+            // A kitchen with a printer and no screen was never told.
+            printForKitchen({ ...order, items: (order.items || []).filter(i => courseOf(i) === course && i.fired !== true) }, restaurant, null, { starting: true })
+                .then((problem) => { if (problem) toast.error(`The kitchen ticket did not print: ${problem}. Tell the kitchen.`, { duration: 10000 }); });
         } catch (e) {
             // Deliberately explicit: a waiter must never be left assuming a
             // course went when it didn't.
@@ -259,7 +266,8 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     const getTableOrders = (tableId) => tableOrders.filter(o => o.table_id === tableId);
     // What a bill still OWES is tableAmountDue: an order already paid at the counter
     // stays on the table until served, but is never charged a second time.
-    const hasReadyFood = (tableId) => getTableOrders(tableId).some(o => o.status === 'ready_for_collection');
+    const hasReadyFood = (tableId) => getTableOrders(tableId).some(waitingToBeServed);
+    const billAsked = (table) => wantsBill(tables, tables.find(tb => tb.id === table.id) || table, partyOrders(table));
     // Tables joined together are one party with one bill, whichever is tapped.
     const partyTables = (table) => joinedTables(tables, tables.find(tb => tb.id === table.id) || table);
     const partyOrders = (table) => joinedBill(tables, tables.find(tb => tb.id === table.id) || table, tableOrders);
@@ -394,7 +402,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                     {order.order_number ? `#${order.order_number}` : order.kept_on_till ? 'New order' : `#${order.id.slice(-6)}`}
                                     {party.length > 1 && <PosBadge>{order.table_number || party.find(tb => tb.id === order.table_id)?.table_number}</PosBadge>}
                                     {order.kept_on_till && <PosBadge tone="warning">Waiting to sync</PosBadge>}
-                                    {order.status === 'ready_for_collection' && <PosBadge tone="success">Ready to serve</PosBadge>}
+                                    {waitingToBeServed(order) && <PosBadge tone="success">Ready to serve</PosBadge>}
                                     {!isUnpaid(order) && <PosBadge tone="info">Paid</PosBadge>}
                                 </span>
                                 <span className={`${t.text} font-bold tabular-nums`}>{money(Number(order.total || 0))}</span>
@@ -738,10 +746,16 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                         const total = tableAmountDue(orders);
                         const hasOrders = orders.length > 0;
                         const w = (table.shape === 'rect') ? 130 : TABLE_W;
-                        // A 90px tile holds the name and three lines above the gear button. What
-                        // it owes comes first: the seat count and "2 orders" give way to it.
+                        // A 90px tile holds the name and three lines above the gear button. What it
+                        // owes comes first, then what staff must do; who looks after it, the seats
+                        // and "2 orders" give way (the waiter's name is on most since the phones).
                         const joined = joinedTo(table).length > 0;
-                        const showSeats = minutesSeated(table, now) != null || (!hasOrders && table.status !== 'needs_cleaning');
+                        const bill = billAsked(table), foodReady = hasReadyFood(table.id);
+                        const seated = minutesSeated(table, now) != null;
+                        const fits = new Set([
+                            joined && 'joined', 'state', bill && 'bill', hasOrders && foodReady && 'ready', seated && 'seats',
+                            table.assigned_server && 'server', hasOrders && !joined && 'orders', !hasOrders && table.status !== 'needs_cleaning' && 'seats',
+                        ].filter(Boolean).slice(0, 3));
 
                         return (
                             <div
@@ -773,21 +787,22 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
 
                                 <p className={`${t.text} ${v2 ? 'text-lg font-extrabold' : 'font-bold text-sm'} text-center leading-tight px-1`}>{table.table_number}</p>
                                 {joined && <JoinedLine others={joinedTo(table)} v2={v2} short />}
-                                {table.assigned_server && (
+                                {fits.has('server') && (
                                     <div className={`flex items-center gap-0.5 ${v2 ? 'text-pos-muted text-sm font-semibold' : 'text-indigo-300 text-[11px]'} mt-0.5`}>
                                         <Users className="h-3 w-3" /><span className="truncate max-w-[70px]">{table.assigned_server}</span>
                                     </div>
                                 )}
                                 {hasOrders ? (
                                     <>
-                                        {!joined && <p className={`${v2 ? 'pos-tile-ink text-sm font-bold' : 'text-accent-300 text-[11px]'} mt-0.5`}>{orders.length} order{orders.length !== 1 ? 's' : ''}</p>}
+                                        {fits.has('bill') && <WantsBill small />}
+                                        {fits.has('orders') && <p className={`${v2 ? 'pos-tile-ink text-sm font-bold' : 'text-accent-300 text-[11px]'} mt-0.5`}>{orders.length} order{orders.length !== 1 ? 's' : ''}</p>}
                                         <p className={`${t.text} font-bold text-sm`}>{money(total)}</p>
-                                        {hasReadyFood(table.id) && <p className="text-[11px] font-bold pos-tone-text-success text-green-500">Food ready</p>}
+                                        {fits.has('ready') && <p className="text-[11px] font-bold pos-tone-text-success text-green-500">Food ready</p>}
                                     </>
                                 ) : (
                                     <p className={`${v2 ? 'pos-tile-ink text-xs font-bold' : `${t.textSub} text-[11px]`} capitalize text-center leading-tight mt-0.5`}>{table.status?.replace('_', ' ')}</p>
                                 )}
-                                {showSeats && <SeatedLine table={table} />}
+                                {fits.has('seats') && <SeatedLine table={table} />}
                             </div>
                         );
                     })}
@@ -837,7 +852,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                         )}
                                         {hasOrders ? (
                                             <>
-                                                <p className={v2 ? 'pos-tile-ink text-base font-bold' : 'text-accent-400 text-[11px]'}>{orders.length} order{orders.length !== 1 ? 's' : ''}</p>
+                                                {billAsked(table) ? <WantsBill /> : <p className={v2 ? 'pos-tile-ink text-base font-bold' : 'text-accent-400 text-[11px]'}>{orders.length} order{orders.length !== 1 ? 's' : ''}</p>}
                                                 <p className={`${t.text} font-bold ${v2 ? 'text-2xl tabular-nums' : 'text-sm'}`}>{money(total)}</p>
                                                 {hasReadyFood(table.id) && <p className="text-[11px] font-bold pos-tone-text-success text-green-500">Food ready</p>}
                                             </>

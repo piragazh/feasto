@@ -5,7 +5,8 @@ import POSTableTileV2 from './POSTableTileV2';
 import { PosButton } from './POSUIKit';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
-import { tableAmountDue, joinedBill, joinedTables } from '@/lib/pos-table-logic';
+import { tableAmountDue, joinedBill, joinedTables, wantsBill } from '@/lib/pos-table-logic';
+import WantsBill from './WantsBill';
 
 export default function POSTablesGrid({
     t, isDark, tables, tableOrders,
@@ -57,7 +58,7 @@ export default function POSTablesGrid({
             {v2 ? (
                 <div className="flex-1 min-h-0 overflow-y-auto p-0.5 grid content-start grid-cols-[repeat(auto-fill,minmax(170px,1fr))] auto-rows-[170px] gap-3">
                     {tables.map(table => (
-                        <POSTableTileV2 key={table.id} table={table} orderCount={partyOrders(table).length} total={tableAmountDue(partyOrders(table))} joinedTo={joinedTo(table)}
+                        <POSTableTileV2 key={table.id} table={table} orderCount={partyOrders(table).length} total={tableAmountDue(partyOrders(table))} joinedTo={joinedTo(table)} billAsked={wantsBill(tables, table, partyOrders(table))}
                             onPay={() => onTablePay(table)} onActions={() => openActions(table)} />
                     ))}
                 </div>
@@ -96,7 +97,7 @@ export default function POSTablesGrid({
                                     )}
                                     {hasOrders ? (
                                         <>
-                                            <p className="text-accent-400 text-[11px]">{orders.length} order{orders.length !== 1 ? 's' : ''}</p>
+                                            {wantsBill(tables, table, orders) ? <WantsBill small /> : <p className="text-accent-400 text-[11px]">{orders.length} order{orders.length !== 1 ? 's' : ''}</p>}
                                             <p className={`${isDark ? 'text-white' : 'text-gray-900'} font-bold text-sm`}>{money(total)}</p>
                                         </>
                                     ) : (

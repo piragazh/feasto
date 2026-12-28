@@ -347,6 +347,8 @@ html.pos-active:not([data-pos-v2]):is([data-pos-palette="teal"], [data-pos-palet
    on a message takes a tap. */
 html.pos-active [data-sonner-toaster][data-y-position="top"] { top: 136px !important; }
 html[data-pos-v2].pos-active [data-sonner-toaster][data-y-position="top"] { top: 72px !important; }
+/* The waiter's phone: over the title, not over the tables or the kinds of food. */
+html[data-waiter].pos-active [data-sonner-toaster][data-y-position="top"] { top: max(8px, env(safe-area-inset-top)) !important; }
 html.pos-active [data-sonner-toaster], html.pos-active [data-sonner-toast] { pointer-events: none !important; }
 html.pos-active [data-sonner-toast] :is(button, a) { pointer-events: auto !important; }
 

@@ -271,7 +271,17 @@ export async function getStuckOrders(restaurantId) {
 
 export async function getRetryableTableOrders() {
     const all = await getAllPendingTableOrders();
-    return all.filter(o => (o.syncAttempts || 0) < MAX_SYNC_ATTEMPTS);
+    // sending_until: the waiter's phone is sending this one itself right now. Two
+    // requests at once would both find no such order yet, and make the food twice.
+    return all.filter(o => (o.syncAttempts || 0) < MAX_SYNC_ATTEMPTS && !(o.sending_until > Date.now()));
+}
+
+/** The phone's own try did not get an answer: the sync may have the order now. */
+export async function releasePendingTableOrder(offline_id) {
+    const db = await openDB();
+    const store = txStore(db, STORES.PENDING_TABLE_ORDERS, 'readwrite');
+    const record = await promisify(store.get(offline_id));
+    if (record) await promisify(store.put({ ...record, sending_until: null }));
 }
 
 export async function getStuckTableOrders(restaurantId) {

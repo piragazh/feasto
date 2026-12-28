@@ -89,6 +89,11 @@
       "type": "string",
       "description": "Waitlist entry the current party came from"
     },
+    "bill_requested_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the waiter's phone said this table wants the bill. Shown on the till's tables; cleared when it is paid, when more food is ordered and when the table is reset."
+    },
     "is_active": {
       "type": "boolean",
       "default": true,

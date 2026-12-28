@@ -209,6 +209,9 @@ export function isServedLine(order, item, record = order?.kitchen) {
     return !!done && String(item.fired_at) <= done;
 }
 
+/** Made, and not yet taken to the table. The order's own status stays "ready" after that. */
+export const waitingToBeServed = (order) => kitchenStage(order) === 'ready' && kitchenStateOf(order)?.stage !== 'bumped';
+
 /** Which column the ticket belongs in: 'new' | 'preparing' | 'ready'. */
 export function kitchenStage(order) {
     const k = kitchenStateOf(order);
@@ -412,10 +415,13 @@ export function mentionsAllergy(text) {
     return /allerg|anaphyla|coeliac|celiac|intoleran|epi-?pen|(gluten|nut|dairy|lactose|egg|sesame)[- ]free|\bno nuts?\b/i.test(String(text || ''));
 }
 
-/** Is this line waiting for its course to be fired? */
+/**
+ * Is this line waiting for its course to be fired? With one course there is
+ * nothing to wait for, unless the waiter said so: fired is then false, not absent.
+ */
 export function isHeldItem(order, item) {
     const coursed = new Set((order?.items || []).map(courseOf)).size > 1;
-    return coursed && item?.fired !== true;
+    return item?.fired !== true && (coursed || item?.fired === false);
 }
 
 /**

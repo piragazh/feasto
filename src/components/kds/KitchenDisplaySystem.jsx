@@ -718,7 +718,7 @@ export default function KitchenDisplaySystem({ restaurant, onSignOut = null }) {
             )}
 
             <KDSPanels
-                mode={panel}
+                mode={panel === 'station' ? null : panel}
                 onClose={() => setPanel(null)}
                 allDay={allDay}
                 recall={recall.rows}

@@ -110,7 +110,7 @@ const send = (name, payload) => withTimeout(base44.functions.invoke(name, payloa
 async function sendTableOrder(record) {
     // offline_id is forwarded as the idempotency key (see posCreateOrder), so a
     // retry returns the existing order instead of creating a duplicate.
-    const { synced: _s, syncStatus: _ss, syncError: _se, syncAttempts: _sa, created_at, void: voided, ...orderData } = record;
+    const { synced: _s, syncStatus: _ss, syncError: _se, syncAttempts: _sa, sending_until: _su, created_at, void: voided, ...orderData } = record;
     const result = await send('posCreateOrder', { ...orderData, offline_created_at: created_at });
     const order = result?.data?.order;
     if (!order) throw new Error(result?.data?.error || 'Unknown error');

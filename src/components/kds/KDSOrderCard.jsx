@@ -66,7 +66,8 @@ export default function KDSOrderCard({
     const [expanded, setExpanded] = useState(true);
     const items = order?.items || [];
     const courseGroups = groupByCourse(items);
-    const coursed = courseGroups.length > 1;
+    // One course is worth a heading too when it is being held.
+    const coursed = courseGroups.length > 1 || items.some(i => isHeldItem(order, i));
     const allHeld = coursed && items.every(i => isHeldItem(order, i));
 
     // Ready tickets time how long food has waited on the pass; the others how

@@ -3,9 +3,10 @@ import { Settings, Users } from 'lucide-react';
 import { useMoney } from '@/lib/MoneyContext';
 import { POS_FOCUS } from '@/lib/posDesign';
 import { tableTint } from '@/lib/posTileColors';
+import WantsBill from './WantsBill';
 
 /** One table on the sales screen's table view: its state by colour, and what it owes. */
-export default function POSTableTileV2({ table, orderCount, total, joinedTo = '', onPay, onActions }) {
+export default function POSTableTileV2({ table, orderCount, total, joinedTo = '', billAsked = false, onPay, onActions }) {
     const { money } = useMoney();
     const owes = orderCount > 0;
     return (
@@ -15,7 +16,7 @@ export default function POSTableTileV2({ table, orderCount, total, joinedTo = ''
                 {joinedTo && <span className="text-sm font-bold pos-tile-ink line-clamp-1">with {joinedTo}</span>}
                 {table.assigned_server && <span className="flex items-center gap-1 text-sm font-semibold text-pos-muted"><Users className="h-4 w-4" aria-hidden="true" />{table.assigned_server}</span>}
                 {owes
-                    ? <><span className="text-sm font-bold pos-tile-ink">{orderCount} {orderCount === 1 ? 'order' : 'orders'}</span><span className="text-2xl font-extrabold tabular-nums">{money(total)}</span></>
+                    ? <>{billAsked ? <WantsBill /> : <span className="text-sm font-bold pos-tile-ink">{orderCount} {orderCount === 1 ? 'order' : 'orders'}</span>}<span className="text-2xl font-extrabold tabular-nums">{money(total)}</span></>
                     : <span className="text-base font-bold pos-tile-ink capitalize">{(table.status || 'available').replace('_', ' ')}</span>}
             </button>
             <button type="button" onClick={onActions} aria-label={`Actions for ${table.table_number}`}

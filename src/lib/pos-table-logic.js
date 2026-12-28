@@ -112,6 +112,10 @@ export function joinedBill(tables, table, orders) {
     return (orders || []).filter(o => ids.has(o.table_id));
 }
 
+/** Has this party asked for its bill (on the waiter's phone), with something still to pay? */
+export const wantsBill = (tables, table, bill) =>
+    (bill || []).some(isUnpaid) && joinedTables(tables, table).some(t => t.bill_requested_at);
+
 /** The amount still owed on a table (paid orders on it are not charged again). */
 export function tableAmountDue(orders) {
     const due = (orders || []).filter(isUnpaid).reduce((s, o) => s + (Number(o.total) || 0), 0);
@@ -165,7 +169,7 @@ export function clampTablePosition(x, y, { width, height, tileW = 90, tileH = 90
 // ─── Seating ──────────────────────────────────────────────────────────────────
 
 /** Fields that describe the party sat at a table now; cleared when it is reset. */
-export const SEATING_RESET = { seated_at: null, party_size: null, guest_name: '', waitlist_entry_id: '' };
+export const SEATING_RESET = { seated_at: null, party_size: null, guest_name: '', waitlist_entry_id: '', bill_requested_at: null };
 
 /** Table patch for seating a party (walk-in or from the waitlist). */
 export function seatPatch({ partySize, guestName = '', waitlistEntryId = '' } = {}, now = new Date()) {

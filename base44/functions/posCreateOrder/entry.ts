@@ -270,6 +270,27 @@ async function serverNumber(base44, restaurantId, timeZone) {
 }
 
 /**
+ * Two phones sending in the same second both read W-007 as the last and both took
+ * W-008. The one saved second moves on to the next. It must never stop an order.
+ */
+async function ownNumber(base44, order, timeZone) {
+    let mine = order;
+    try {
+        for (let tries = 0; tries < 3; tries++) {
+            const today = dayOn(new Date().toISOString(), timeZone);
+            const same = await base44.asServiceRole.entities.Order.filter({ restaurant_id: mine.restaurant_id, order_number: mine.order_number }, '-created_date', 20);
+            const before = (o) => String(o.created_date) < String(mine.created_date) || (o.created_date === mine.created_date && String(o.id) < String(mine.id));
+            const day = (o) => dayOn(/Z|[+-]\d\d:?\d\d$/.test(String(o.created_date)) ? o.created_date : `${o.created_date}Z`, timeZone);
+            if (!(same || []).some((o) => o.id !== mine.id && day(o) === today && before(o))) return mine;
+            const order_number = await serverNumber(base44, mine.restaurant_id, timeZone);
+            await base44.asServiceRole.entities.Order.update(mine.id, { order_number });
+            mine = { ...mine, order_number };
+        }
+    } catch (_) { /* two orders with one number is better than no order */ }
+    return mine;
+}
+
+/**
  * When a sale kept on a till with no connection was really taken, or null for
  * an ordinary one. Never in the future, and never older than 31 days: a tablet
  * with a wrong clock must not put today's sale in another month.
@@ -519,6 +540,15 @@ Deno.serve(async (req) => {
             // Name from the menu, not the request - receipts and kitchen tickets
             // should show what was actually sold.
             verifiedItems.push({ ...item, name: menuItem.name, price: claimed, quantity: qty });
+        }
+
+        // Food to be cooked now, on an order that also holds some for later (the waiter's
+        // phone). Stamped here, not with the phone's clock: the kitchen screen takes a
+        // LATER stamp as the next course being started, so a phone running fast would
+        // have hidden the mains from the kitchen when they were started.
+        for (const item of verifiedItems) {
+            if (item.fired === true) item.fired_at = now.toISOString();
+            else delete item.fired_at;
         }
 
         const serverSubtotal = verifiedItems.reduce((sum, i) => sum + (i.price * i.quantity), 0);
@@ -847,11 +877,12 @@ Deno.serve(async (req) => {
             }
             : undefined;
 
-        const orderNumber = TILL_NUMBER_RE.test(String(orderData.order_number || ''))
+        const numberedByTill = TILL_NUMBER_RE.test(String(orderData.order_number || ''));
+        const orderNumber = numberedByTill
             ? String(orderData.order_number)
             : await serverNumber(base44, orderData.restaurant_id, posTz);
 
-        const order = await base44.asServiceRole.entities.Order.create({
+        const created = await base44.asServiceRole.entities.Order.create({
             ...safeOrderData,
             order_number: orderNumber,
             ...(takenAt ? {
@@ -912,6 +943,7 @@ Deno.serve(async (req) => {
             payment_method: payOn ? 'cash' : orderData.payment_method ?? undefined,
             order_type: orderData.order_type || 'collection'
         });
+        const order = numberedByTill ? created : await ownNumber(base44, created, posTz);
 
         // Increment usage_count per coupon server-side
         for (let i = 0; i < approvedCouponIds.length; i++) {

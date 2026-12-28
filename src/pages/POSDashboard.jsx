@@ -39,6 +39,8 @@ import POSTimeClock from '@/components/pos/POSTimeClock.jsx';
 import POSLabourReport from '@/components/pos/POSLabourReport.jsx';
 import POSThemeSettings from '@/components/pos/POSThemeSettings.jsx';
 import POSNewOrderAlert from '@/components/pos/POSNewOrderAlert.jsx';
+import BillCalls from '@/components/pos/BillCalls';
+import POSWaiterPhonesSettings from '@/components/pos/POSWaiterPhonesSettings';
 import POSMessageAlert from '@/components/pos/POSMessageAlert.jsx';
 import POSMessages from '@/components/pos/POSMessages.jsx';
 import { useUnreadOrderMessages } from '@/hooks/useUnreadOrderMessages';
@@ -803,6 +805,7 @@ export default function POSDashboard() {
             {/* Mounted at the POS root so an incoming order is caught whichever
                 tab the cashier is on, not only when Queue is already open. Between the
                 menu and the screen, so they never cover a button of either. */}
+            {tabAccess.has('tables') && <BillCalls restaurantId={restaurant.id} onOpen={() => goToTab('tables')} />}
             <POSNewOrderAlert
                 restaurantId={restaurant.id}
                 onGoToQueue={() => setActiveTab('queue')}
@@ -910,6 +913,7 @@ export default function POSDashboard() {
                             <POSQuickSaleSettings restaurantId={restaurant.id} restaurant={restaurant} />
                             <POSPermissionSettings restaurantId={restaurant.id} restaurant={restaurant} />
                             <POSTimeClockSettings restaurantId={restaurant.id} restaurant={restaurant} onSaved={(patch) => setRestaurant(r => ({ ...r, ...patch }))} />
+                            <POSWaiterPhonesSettings restaurantId={restaurant.id} />
                             <POSStaffMaintenance restaurantId={restaurant.id} />
                             <POSPrinterSettings restaurantId={restaurant.id} />
                             <POSKitchenStationSettings restaurantId={restaurant.id} restaurant={restaurant} />

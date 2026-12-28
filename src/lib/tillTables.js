@@ -14,9 +14,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { base44 } from '@/api/base44Client';
 import { updateRecord } from '@/lib/restaurantData';
 import { SAVE_TIMEOUT_MS, isConnectionProblem, withTimeout } from '@/lib/tillOffline';
-import { SEATING_RESET, inTableOrder, tableBills } from '@/lib/pos-table-logic';
+import { OPEN_TABLE_STATUSES, SEATING_RESET, inTableOrder, isOpenTableOrder, tableBills } from '@/lib/pos-table-logic';
 import {
-    cacheTables, dropTableChange, getAllPendingTableOrders, getPendingPhoneOrders, getCachedTables, getPendingSettlements, getTableChanges, keepTableChange,
+    cacheOpenTableOrders, cacheTables, dropTableChange, getCachedOpenTableOrders, getAllPendingTableOrders, getPendingPhoneOrders, getCachedTables, getPendingSettlements, getTableChanges, keepTableChange,
 } from '@/components/pos/POSOfflineDB';
 
 // ── Orders and paid bills waiting on this till ───────────────────────────────
@@ -102,6 +102,18 @@ export async function loadTables(restaurantId) {
         const { at: _at, ...change } = changes[t.id] || {};
         return { ...t, ...change, ...freeing.get(t.id) };
     });
+}
+
+/** Every order still on a table, or this device's copy with no connection. */
+export async function loadOpenTableOrders(restaurantId) {
+    try {
+        const rows = (await base44.entities.Order.filter({ restaurant_id: restaurantId, order_type: 'dine_in', status: { $in: OPEN_TABLE_STATUSES } }) || []).filter(isOpenTableOrder);
+        cacheOpenTableOrders(restaurantId, rows).catch(() => {});
+        return rows;
+    } catch (e) {
+        if (!isConnectionProblem(e)) throw e;
+        return getCachedOpenTableOrders(restaurantId);
+    }
 }
 
 // Being freed right now: shown as freed at once, while the save (1 to 2 seconds) goes on.
