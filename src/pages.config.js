@@ -29,7 +29,6 @@ const Checkout = lazyWithRetry(loadCheckoutPage);
 const CookiesPolicy = lazyWithRetry(() => import('./pages/CookiesPolicy'));
 const CustomerDisplay = lazyWithRetry(() => import('./pages/CustomerDisplay'));
 const CustomerProfile = lazyWithRetry(() => import('./pages/CustomerProfile'));
-const DriverApp = lazyWithRetry(() => import('./pages/DriverApp'));
 const DriverDashboard = lazyWithRetry(() => import('./pages/DriverDashboard'));
 const Favorites = lazyWithRetry(() => import('./pages/Favorites'));
 const GoogleMenu = lazyWithRetry(() => import('./pages/GoogleMenu'));
@@ -73,7 +72,6 @@ export const Pages = {
   "CookiesPolicy": CookiesPolicy,
   "CustomerDisplay": CustomerDisplay,
   "CustomerProfile": CustomerProfile,
-  "DriverApp": DriverApp,
   "DriverDashboard": DriverDashboard,
   "Favorites": Favorites,
   "GoogleMenu": GoogleMenu,

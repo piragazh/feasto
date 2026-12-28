@@ -3,12 +3,13 @@ import { base44 } from '@/api/base44Client';
 import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Navigation, MapPin, Clock, Phone, Bike, Star, Zap } from 'lucide-react';
+import { Navigation, MapPin, Clock, Phone, Bike, Star } from 'lucide-react';
 import { useRealtimeETA } from '@/components/tracking/ETACalculator';
+import { distanceText } from '@/lib/driver-logic';
 import DriverLocationMap from '@/components/driver/DriverLocationMap';
 import 'leaflet/dist/leaflet.css';
 
-export default function LiveDriverTracking({ order }) {
+export default function LiveDriverTracking({ order, country }) {
     const [lastNotified, setLastNotified] = useState({});
 
     // Fetch driver data and live location
@@ -23,30 +24,17 @@ export default function LiveDriverTracking({ order }) {
         },
         enabled: !!order.driver_id && order.status === 'out_for_delivery',
         staleTime: 8000, // 8s cache
-        refetchInterval: 12000, // Update every 12 seconds instead of 5
+        // The driver's phone sends its place every 20 seconds: asking more often shows nothing new,
+        // and each time is a server function run (credits).
+        refetchInterval: 20000,
+        refetchIntervalInBackground: false,
     });
 
-    // Fetch live order updates (includes driver location)
-    const { data: liveOrder } = useQuery({
-        queryKey: ['live-order', order.id],
-        queryFn: async () => {
-            const orders = await base44.entities.Order.filter({ id: order.id });
-            return orders[0] || order;
-        },
-        enabled: order.status === 'out_for_delivery',
-        staleTime: 8000, // 8s cache
-        refetchInterval: 12000, // Update every 12 seconds instead of 5
-    });
-
-    const driverLocation = liveOrder?.driver_location || driver?.current_location;
+    // Only a place sent in the last 10 minutes (getOrderDriver): never an old one shown as live.
+    const driverLocation = driver?.current_location || null;
     const deliveryCoords = order.delivery_coordinates;
 
-    // Real-time ETA with traffic awareness
-    const { eta, distance, loading: etaLoading } = useRealtimeETA(
-        driverLocation,
-        deliveryCoords,
-        order.id
-    );
+    const { eta, distance } = useRealtimeETA(driverLocation, deliveryCoords, driver?.vehicle_type);
 
     // Calculate distance and check for proximity notifications
     useEffect(() => {
@@ -72,14 +60,14 @@ export default function LiveDriverTracking({ order }) {
                 
                 if ('Notification' in window && Notification.permission === 'granted') {
                     new Notification('Driver Arriving Soon! 📍', {
-                        body: `Your driver will arrive in approximately ${Math.ceil(distance * 3)} minutes.`,
+                        body: `Your driver will be there in about ${eta} minute${eta === 1 ? '' : 's'}.`,
                         icon: '/icon-192.png',
                         tag: 'driver-arriving'
                     });
                 }
             }
         }
-    }, [driverLocation, deliveryCoords, lastNotified, distance]);
+    }, [driverLocation, deliveryCoords, lastNotified, distance, eta]);
 
     if (!driver || !driverLocation || !deliveryCoords || !deliveryCoords.lat) {
         return (
@@ -87,7 +75,7 @@ export default function LiveDriverTracking({ order }) {
                 <CardContent className="text-center py-8">
                     <Navigation className="h-12 w-12 text-gray-300 mx-auto mb-3" />
                     <p className="text-gray-600 text-sm">
-                        Driver tracking will appear once your order is out for delivery
+                        {driver ? `${driver.full_name} is on the way. The map appears when their phone shares where they are.` : 'Your order is on the way.'}
                     </p>
                 </CardContent>
             </Card>
@@ -146,13 +134,11 @@ export default function LiveDriverTracking({ order }) {
                     <div className="bg-blue-50 rounded-lg p-3 border border-blue-200">
                         <div className="flex items-center gap-2 text-blue-700 mb-1">
                             <Clock className="h-4 w-4" />
-                            <span className="text-xs font-medium">Live ETA</span>
-                            {etaLoading && <Zap className="h-3 w-3 animate-pulse" />}
+                            <span className="text-xs font-medium">Arriving in</span>
                         </div>
                         <p className="text-lg font-bold text-blue-900">
-                            {eta ? `${eta} min${eta !== 1 ? 's' : ''}` : 'Calculating...'}
+                            {eta ? `about ${eta} min${eta !== 1 ? 's' : ''}` : '–'}
                         </p>
-                        <p className="text-[10px] text-blue-600 mt-0.5">Traffic-aware</p>
                     </div>
                     <div className="bg-green-50 rounded-lg p-3 border border-green-200">
                         <div className="flex items-center gap-2 text-green-700 mb-1">
@@ -160,9 +146,8 @@ export default function LiveDriverTracking({ order }) {
                             <span className="text-xs font-medium">Distance</span>
                         </div>
                         <p className="text-lg font-bold text-green-900">
-                            {distance ? `${distance} km` : 'Calculating...'}
+                            {distance ? distanceText(distance, country) : '–'}
                         </p>
-                        <p className="text-[10px] text-green-600 mt-0.5">Real-time route</p>
                     </div>
                 </div>
 

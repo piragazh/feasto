@@ -12,11 +12,11 @@
  *   2. Enforce restaurant scope:
  *      - Every order must belong to the user's restaurant
  *      - Driver must belong to the same restaurant
- *   3. Validate order state: only 'preparing' orders with no driver can receive one
+ *   3. Validate order state: only delivery orders being prepared, or already sent out, with no driver
  *   4. Validate driver state: must be active and available
  *   5. Calculate ETA server-side from distance, vehicle and time of day (no AI call)
- *   6. Re-read driver and orders immediately before writing, so a driver or order
- *      taken in the meantime is refused instead of overwritten
+ *   6. Re-read driver and orders immediately before writing, and claim each order only if it
+ *      still has no driver, so one taken in the meantime is refused instead of overwritten
  *   7. Update Orders and Driver, rolling the orders back if a later write fails
  *   8. Audit the change with actor, timestamp, old/new driver
  *   9. Send customer notification
@@ -28,7 +28,9 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 
 // Valid order statuses for driver assignment
-const ASSIGNABLE_ORDER_STATUSES = ['preparing'];
+// out_for_delivery without a driver: marked as sent before anyone was picked, or brought
+// back by a driver who could not deliver it.
+const ASSIGNABLE_ORDER_STATUSES = ['preparing', 'out_for_delivery'];
 
 // Most orders one driver can be given in a single batch
 const MAX_BATCH_SIZE = 10;
@@ -157,11 +159,16 @@ Deno.serve(async (req) => {
                 }, { status: 403 }) };
             }
 
+            // A table's order and a collection are "preparing" too: they have nowhere to be driven to.
+            if ((o.order_type || 'delivery') !== 'delivery') {
+                return { error: Response.json({ error: 'This is not a delivery order', success: false }, { status: 400 }) };
+            }
+
             // Verify order is in an assignable state
             if (!ASSIGNABLE_ORDER_STATUSES.includes(o.status)) {
                 console.error(`[ASSIGN-DRIVER] Cannot assign driver to order in status=${o.status}`);
                 return { error: Response.json({
-                    error: `Driver can only be assigned to orders in 'preparing' state. Current state: '${o.status}'`,
+                    error: o.status === 'pending' || o.status === 'confirmed' ? 'Start preparing the order before giving it to a driver' : `This order is already ${String(o.status).replace(/_/g, ' ')}`,
                     success: false
                 }, { status: 400 }) };
             }
@@ -219,7 +226,7 @@ Deno.serve(async (req) => {
             if (d.current_order_id) {
                 const live = await base44.asServiceRole.entities.Order.filter({
                     driver_id: driverId,
-                    status: 'out_for_delivery',
+                    status: { $in: ['preparing', 'out_for_delivery'] },
                 });
                 if (live?.length) {
                     console.error(`[ASSIGN-DRIVER] Driver ${driverId} already assigned to order ${d.current_order_id}`);
@@ -261,13 +268,14 @@ Deno.serve(async (req) => {
         // ── Update Orders ─────────────────────────────────────────────────────
         const nowIso = new Date().toISOString();
         const batchNote = orderIds.length > 1
-            ? `Batch assigned to ${driver.full_name}`
-            : `Assigned to ${driver.full_name}`;
+            ? `On its way with ${String(driver.full_name || '').trim().split(/\s+/)[0]}, with other orders`
+            : `On its way with ${String(driver.full_name || '').trim().split(/\s+/)[0]}`;   // customers read this: first name only
 
         const rollbackOrders = async (done: any[]) => {
             for (const original of done) {
                 await base44.asServiceRole.entities.Order.update(original.id, {
                     driver_id: original.driver_id || null,
+                    driver_name: original.driver_name || null,
                     status: original.status,
                     status_history: original.status_history || [],
                 }).catch((e: unknown) => console.error('[ASSIGN-DRIVER] Rollback failed:', e));
@@ -279,8 +287,20 @@ Deno.serve(async (req) => {
         for (const original of freshOrders) {
             let updated = null;
             try {
+                // Only if nobody took it since it was read: checked and written in one step.
+                if (!original.driver_id) {
+                    await base44.asServiceRole.entities.Order.updateMany({ id: original.id, driver_id: null, status: original.status }, { $set: { driver_id: driverId } });
+                    const now = (await base44.asServiceRole.entities.Order.filter({ id: original.id }))?.[0];
+                    if (now?.driver_id !== driverId) {
+                        await rollbackOrders(writtenOriginals);
+                        return Response.json({ error: 'This order has already been given to another driver', success: false }, { status: 409 });
+                    }
+                }
                 updated = await base44.asServiceRole.entities.Order.update(original.id, {
                     driver_id: driverId,
+                    driver_name: String(driver.full_name || '').trim().split(/\s+/)[0] || 'Driver',
+                    picked_up_at: nowIso,
+                    ...(original.delivery_problem ? { delivery_problem: null } : {}),
                     estimated_delivery: eta,
                     status: 'out_for_delivery',
                     status_history: [
@@ -293,7 +313,7 @@ Deno.serve(async (req) => {
             }
 
             if (!updated?.id) {
-                await rollbackOrders(writtenOriginals);
+                await rollbackOrders([...writtenOriginals, original]);
                 console.error(`[ASSIGN-DRIVER] Order update failed for ${original.id}`);
                 return Response.json({ error: 'Failed to update order', success: false }, { status: 500 });
             }
@@ -324,6 +344,10 @@ Deno.serve(async (req) => {
             try {
                 await base44.asServiceRole.functions.invoke('auditLog', {
                     action: 'assign_driver',
+                    // auditLog refuses a call without these: no assignment was ever recorded.
+                    resourceType: 'Order',
+                    resourceId: original.id,
+                    details: { restaurant_id: restaurantId, old_driver_id: original.driver_id || null, new_driver_id: driverId, driver_name: driver.full_name, by: user.email },
                     actor_email: user.email,
                     actor_role: user.role,
                     restaurant_id: restaurantId,

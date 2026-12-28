@@ -156,11 +156,12 @@ Deno.serve(async (req) => {
         try {
           const live = await base44.asServiceRole.entities.Order.filter({
             driver_id: order.driver_id,
-            status: 'out_for_delivery',
+            status: { $in: ['preparing', 'out_for_delivery'] },
           });
+          const driver = (await base44.asServiceRole.entities.Driver.filter({ id: order.driver_id }))?.[0];
           const others = (live || []).filter((o) => o.id !== order_id);
           await base44.asServiceRole.entities.Driver.update(order.driver_id, others.length === 0
-            ? { current_order_id: null, is_available: true }
+            ? { current_order_id: null, is_available: driver?.on_shift !== false }
             : { current_order_id: others[0].id, is_available: false });
         } catch (e) {
           console.error('[REJECT] Driver release failed for order', order_id, e?.message || e);

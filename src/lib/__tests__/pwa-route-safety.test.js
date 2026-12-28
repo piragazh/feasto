@@ -19,6 +19,7 @@ describe('isActiveTransactionalRoute', () => {
     '/TabletDashboard',
     '/KitchenDisplay',
     '/CustomerDisplay',
+    '/DriverApp',
   ];
 
   blocked.forEach((path) => {
@@ -41,7 +42,6 @@ describe('isActiveTransactionalRoute', () => {
     '/MediaScreen',
     '/Messages',
     '/Favorites',
-    '/DriverApp',
     '/DriverDashboard',
   ];
 

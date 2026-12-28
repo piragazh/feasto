@@ -35,14 +35,15 @@ async function releaseDriverForOrder(base44, order, newStatus) {
     const Driver = base44.asServiceRole.entities.Driver;
     const live = await base44.asServiceRole.entities.Order.filter({
       driver_id: order.driver_id,
-      status: 'out_for_delivery',
+      status: { $in: ['preparing', 'out_for_delivery'] },
     });
     const others = (live || []).filter((o) => o.id !== order.id);
     const driver = (await Driver.filter({ id: order.driver_id }))?.[0];
     if (!driver) return;
     await Driver.update(driver.id, {
       ...(others.length === 0
-        ? { current_order_id: null, is_available: true }
+        // Free, unless they have stopped work (on_shift, set in the driver app).
+        ? { current_order_id: null, is_available: driver.on_shift !== false }
         : { current_order_id: others[0].id, is_available: false }),
       ...(newStatus === 'delivered' && order.status === 'out_for_delivery'
         ? { total_deliveries: (driver.total_deliveries || 0) + 1 }

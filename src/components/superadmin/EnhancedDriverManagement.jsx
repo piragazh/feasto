@@ -209,7 +209,7 @@ export default function EnhancedDriverManagement() {
     const toggleAvailability = (driver) => {
         updateDriverMutation.mutate({
             id: driver.id,
-            data: { is_available: !driver.is_available }
+            data: { is_available: !driver.is_available, on_shift: !driver.is_available }
         });
     };
 

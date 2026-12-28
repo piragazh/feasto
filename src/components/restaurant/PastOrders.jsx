@@ -127,6 +127,10 @@ export default function PastOrders({ restaurantId }) {
                                 <p><strong>Customer:</strong> {order.guest_name || order.customer_name || 'Guest'}</p>
                                 <p><strong>Contact:</strong> {order.phone} {order.guest_email || order.customer_email ? `• ${order.guest_email || order.customer_email}` : ''}</p>
                                 <p><strong>Address:</strong> {order.delivery_address}</p>
+                                {order.driver_name && order.actual_delivery_time && (
+                                    <p><strong>Delivered by:</strong> {order.driver_name}{order.delivered_how === 'left' ? `, left there${order.delivery_note ? ` (${order.delivery_note.toLowerCase()})` : ''}` : order.delivered_how === 'handed' ? ', handed over' : ''}</p>
+                                )}
+                                {order.proof_of_delivery && <p><a href={order.proof_of_delivery} target="_blank" rel="noreferrer" className="font-semibold text-blue-700 underline">See the delivery photo</a></p>}
                                 <p><strong>Items:</strong> {order.items?.length || 0} items</p>
                                 <p><strong>Payment:</strong> {order.payment_method || 'N/A'}</p>
                                 <p><strong>Order Type:</strong> {order.order_type === 'collection' ? '🏪 Collection' : '🚚 Delivery'}</p>

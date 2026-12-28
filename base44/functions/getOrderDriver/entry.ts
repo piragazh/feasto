@@ -58,7 +58,11 @@ Deno.serve(async (req) => {
         }
 
         const firstName = String(d.full_name || '').trim().split(/\s+/)[0] || 'Your driver';
-        const loc = order.driver_location?.lat != null ? order.driver_location : d.current_location;
+        // Only where the driver is NOW. The last place saved could be days old (or their home),
+        // and was shown to the customer as "Live".
+        const seen = new Date(d.location_at || 0).getTime();
+        const fresh = Number.isFinite(seen) && Date.now() - seen < 10 * 60 * 1000;
+        const loc = fresh ? d.current_location : null;
 
         return Response.json({
             success: true,
@@ -70,6 +74,7 @@ Deno.serve(async (req) => {
                 total_deliveries: d.total_deliveries || 0,
                 phone: d.phone || null,
                 current_location: loc?.lat != null && loc?.lng != null ? { lat: loc.lat, lng: loc.lng } : null,
+                located_at: loc ? d.location_at : null,
             },
         });
 

@@ -17,8 +17,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ROOT = new URL('..', import.meta.url).pathname;
-const DIRS = ['src/components/pos', 'src/components/kds', 'src/components/waiter'];
-const FILES = ['src/pages/POSDashboard.jsx', 'src/pages/WaiterApp.jsx'];
+const DIRS = ['src/components/pos', 'src/components/kds', 'src/components/waiter', 'src/components/driver'];
+const FILES = ['src/pages/POSDashboard.jsx', 'src/pages/WaiterApp.jsx', 'src/pages/DriverApp.jsx'];
 for (const d of DIRS) for (const f of fs.readdirSync(path.join(ROOT, d))) if (/\.jsx$/.test(f)) FILES.push(`${d}/${f}`);
 
 import { maskComments, stringMask, tappableTags, RADIUS_RE, TEXT_RE, SMALL_H_RE } from './lib/pos-design-scan.mjs';
