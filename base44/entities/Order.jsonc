@@ -195,9 +195,56 @@
       "type": "string",
       "description": "Assigned driver ID"
     },
+    "driver_name": {
+      "type": "string",
+      "description": "The driver's first name, for the shop's and the customer's screens. Set server-side with driver_id."
+    },
+    "driver_accepted_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the driver took the order. The food may still be cooking: status stays 'preparing' until they collect it."
+    },
+    "picked_up_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the driver collected the food (or the shop sent them out with it)."
+    },
     "proof_of_delivery": {
       "type": "string",
       "description": "URL of the proof-of-delivery photo. Set server-side by driverAction."
+    },
+    "delivered_how": {
+      "type": "string",
+      "enum": [
+        "handed",
+        "left"
+      ],
+      "description": "Handed to someone, or left at the door (with a photo). Set server-side by driverAction."
+    },
+    "delivery_note": {
+      "type": "string",
+      "description": "Where the driver left it, in their words."
+    },
+    "delivery_problem": {
+      "type": "object",
+      "description": "The driver could not deliver and brought the food back. status stays out_for_delivery until the shop decides. Cleared when it is sent out again or delivered.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "driver_id": {
+          "type": "string"
+        },
+        "driver_name": {
+          "type": "string"
+        }
+      }
     },
     "driver_location": {
       "type": "object",

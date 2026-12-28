@@ -288,7 +288,7 @@ export default function TrackOrder() {
                 </Card>
 
                 {/* Live Driver Tracking */}
-                {order.status === 'out_for_delivery' && <LiveDriverTracking order={order} />}
+                {order.status === 'out_for_delivery' && <LiveDriverTracking order={order} country={restaurant?.country} />}
 
                 {/* Restaurant Info */}
                 {restaurant && (

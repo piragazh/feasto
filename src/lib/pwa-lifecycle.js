@@ -13,6 +13,7 @@
  *   - /Checkout          real-money flow in progress
  *   - /POSDashboard      order entry in progress
  *   - /WaiterApp         an order being taken at the table
+ *   - /DriverApp         a delivery being finished at the door
  *   - /KioskDashboard    customer-facing kiosk mid-order
  *   - /TabletDashboard   tablet POS mid-order
  *   - /KitchenDisplay    kitchen display (reload would lose current view)
@@ -35,6 +36,7 @@ const SAFE_TO_RELOAD_BLOCKLIST = [
   /^\/Checkout/i,
   /^\/POSDashboard/i,
   /^\/WaiterApp/i,
+  /^\/DriverApp/i,
   /^\/KioskDashboard/i,
   /^\/TabletDashboard/i,
   /^\/KitchenDisplay/i,

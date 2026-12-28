@@ -31,6 +31,7 @@ const AdminRestaurants = lazyWithRetry(() => import('./pages/AdminRestaurants'))
 const KioskDashboard = lazyWithRetry(() => import('./pages/KioskDashboard'));
 const POSDashboard = lazyWithRetry(() => import('./pages/POSDashboard'));
 const WaiterApp = lazyWithRetry(() => import('./pages/WaiterApp'));
+const DriverApp = lazyWithRetry(() => import('./pages/DriverApp'));
 const TabletDashboard = lazyWithRetry(() => import('./pages/TabletDashboard'));
 import Unsubscribe from './pages/Unsubscribe';
 import { preloadRestaurantPage } from '@/lib/route-preload';
@@ -58,7 +59,8 @@ if (/^\/restaurant\/?$/i.test(window.location.pathname) || (window.location.path
 const isPublicPage = (pathname) => /^\/(home|restaurant)?\/?$/i.test(pathname);
 // The till checks the sign-in itself, and with no connection opens from the copy on
 // the device (src/lib/tillOffline.js) - waiting here first could take minutes.
-const isTillPage = (pathname) => /^\/posdashboard\/?$/i.test(pathname);
+// The driver app does the same (src/lib/useDriverStart.js).
+const isTillPage = (pathname) => /^\/(posdashboard|driverapp)\/?$/i.test(pathname);
 
 const StudioPage = Pages.MediaScreenManagement || (() => <Navigate to="/MediaScreenManagement" replace />);
 
@@ -388,6 +390,7 @@ const AuthenticatedApp = ({ customDomainRestaurantId }) => {
           <Route path="/KioskDashboard" element={<Suspense fallback={<RouteLoadingFallback />}><KioskDashboard /></Suspense>} />
           <Route path="/POSDashboard" element={<Suspense fallback={<RouteLoadingFallback />}><POSDashboard /></Suspense>} />
           <Route path="/WaiterApp" element={<Suspense fallback={<RouteLoadingFallback />}><WaiterApp /></Suspense>} />
+          <Route path="/DriverApp" element={<Suspense fallback={<RouteLoadingFallback />}><DriverApp /></Suspense>} />
           <Route path="/TabletDashboard" element={<Suspense fallback={<RouteLoadingFallback />}><TabletDashboard /></Suspense>} />
           {/* Short address for Screen Studio (also its installed-app start page). Paths are case-insensitive. */}
           <Route path="/studio" element={

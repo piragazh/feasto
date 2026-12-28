@@ -22,7 +22,7 @@ L.Icon.Default.mergeOptions({
 export default function DriverLocationMap({ driverLocation, deliveryCoords, height = '192px' }) {
     if (!driverLocation?.lat || !driverLocation?.lng) {
         return (
-            <div className="rounded-lg bg-gray-100 flex items-center justify-center text-gray-400 text-xs gap-2" style={{ height }}>
+            <div className="rounded-xl bg-gray-100 flex items-center justify-center text-gray-400 text-xs gap-2" style={{ height }}>
                 <Navigation className="h-4 w-4" />
                 Waiting for driver GPS…
             </div>
@@ -33,7 +33,7 @@ export default function DriverLocationMap({ driverLocation, deliveryCoords, heig
     const hasDestination = deliveryCoords?.lat && deliveryCoords?.lng;
 
     return (
-        <div className="rounded-lg overflow-hidden border" style={{ height, position: 'relative', zIndex: 0 }}>
+        <div className="rounded-xl overflow-hidden border" style={{ height, position: 'relative', zIndex: 0 }}>
             <MapContainer
                 center={center}
                 zoom={14}

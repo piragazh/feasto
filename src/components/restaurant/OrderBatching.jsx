@@ -22,9 +22,10 @@ export default function OrderBatching({ restaurantId }) {
         queryFn: () => base44.entities.Order.filter({ 
             restaurant_id: restaurantId, 
             status: 'preparing',
+            order_type: 'delivery',          // table orders and collections are "preparing" too
             driver_id: null
         }, '-created_date'),
-        refetchInterval: 5000,
+        refetchInterval: 8000,
     });
 
     const { data: availableDrivers = [] } = useQuery({
@@ -35,7 +36,8 @@ export default function OrderBatching({ restaurantId }) {
             const mine = (response?.data || response)?.drivers || [];
             return mine.filter(d => d.is_available && !d.current_order_id);
         },
-        refetchInterval: 5000,
+        // Each check is a server function run (credits).
+        refetchInterval: 30000,
     });
 
     const assignBatchMutation = useMutation({
@@ -50,8 +52,8 @@ export default function OrderBatching({ restaurantId }) {
             return { orderIds, driverId };
         },
         onSuccess: ({ orderIds }) => {
-            queryClient.invalidateQueries(['preparing-orders']);
-            queryClient.invalidateQueries(['available-drivers']);
+            queryClient.invalidateQueries({ queryKey: ['preparing-orders'] });
+            queryClient.invalidateQueries({ queryKey: ['available-drivers'] });
             toast.success(`Batch of ${orderIds.length} orders assigned successfully!`);
             setSelectedOrders([]);
             setSelectedDriver('');

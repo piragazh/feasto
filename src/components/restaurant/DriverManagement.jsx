@@ -74,7 +74,7 @@ export default function DriverManagement({ restaurantId }) {
             toast.error(staffErrorMessage(error, 'Failed to add driver'));
         },
         onSuccess: () => {
-            queryClient.invalidateQueries(['drivers']);
+            queryClient.invalidateQueries({ queryKey: ['drivers'] });
             toast.success('Driver added to your restaurant');
             setIsAddDialogOpen(false);
             resetForm();
@@ -103,7 +103,7 @@ export default function DriverManagement({ restaurantId }) {
             toast.error(staffErrorMessage(error, 'Failed to update driver'));
         },
         onSuccess: () => {
-            queryClient.invalidateQueries(['drivers']);
+            queryClient.invalidateQueries({ queryKey: ['drivers'] });
             toast.success('Driver updated successfully');
             setEditingDriver(null);
             resetForm();
@@ -125,7 +125,7 @@ export default function DriverManagement({ restaurantId }) {
             toast.error(staffErrorMessage(error, 'Failed to remove driver'));
         },
         onSuccess: () => {
-            queryClient.invalidateQueries(['drivers']);
+            queryClient.invalidateQueries({ queryKey: ['drivers'] });
             toast.success('Driver removed from your restaurant');
         },
     });
@@ -164,10 +164,11 @@ export default function DriverManagement({ restaurantId }) {
             phone: driver.phone,
             email: driver.email || '',
             vehicle_type: driver.vehicle_type,
-            is_available: driver.is_available,
-            hourly_rate: paymentConfig.hourly_rate || 12,
-            per_mile_rate: paymentConfig.per_mile_rate || 1.5,
-            per_delivery_fee: paymentConfig.per_delivery_fee || 5,
+            is_available: driver.on_shift ?? driver.is_available,
+            // A rate of 0 is a rate: it came back as 12 / 1.50 / 5 and was saved that way.
+            hourly_rate: paymentConfig.hourly_rate ?? 12,
+            per_mile_rate: paymentConfig.per_mile_rate ?? 1.5,
+            per_delivery_fee: paymentConfig.per_delivery_fee ?? 5,
             payment_config: driver.payment_config
         });
     };
@@ -229,8 +230,8 @@ export default function DriverManagement({ restaurantId }) {
                                         <div>
                                             <CardTitle className="text-lg">{driver.full_name}</CardTitle>
                                             <div className="flex items-center gap-2 mt-1">
-                                                <Badge variant={driver.is_available ? 'default' : 'secondary'} className={driver.is_available ? 'bg-green-500' : 'bg-gray-400'}>
-                                                    {driver.is_available ? 'Available' : 'Busy'}
+                                                <Badge className={driver.current_order_id ? 'bg-orange-700' : driver.is_available ? 'bg-green-700' : 'bg-gray-600'}>
+                                                    {driver.current_order_id ? 'Out delivering' : driver.is_available ? 'Free' : 'Not at work'}
                                                 </Badge>
                                                 <Badge variant="outline" className="capitalize">
                                                     {driver.vehicle_type}
@@ -382,7 +383,7 @@ export default function DriverManagement({ restaurantId }) {
                             </Select>
                         </div>
                         <div className="flex items-center justify-between">
-                            <Label htmlFor="is_available">Available for Deliveries</Label>
+                            <Label htmlFor="is_available">At work</Label>
                             <Switch
                                 id="is_available"
                                 checked={formData.is_available}
@@ -392,7 +393,7 @@ export default function DriverManagement({ restaurantId }) {
 
                         <div className="border-t pt-4 space-y-4">
                             <h3 className="font-semibold text-sm">Payment Configuration</h3>
-                            <p className="text-xs text-gray-500">Set all rates - driver will see earnings calculated for each method</p>
+                            <p className="text-xs text-gray-500">The driver sees the fee per delivery added up for the day. Hours and miles are for your own records.</p>
                             
                             <div>
                                 <Label htmlFor="per_delivery_fee">Per Delivery Fee ({symbol})</Label>

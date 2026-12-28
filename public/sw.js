@@ -12,7 +12,7 @@
  *   - /api/*              — all backend API calls
  *   - /getManifest        — dynamic PWA manifest
  *   - checkout routes     — real-money flows must be fresh
- *   - POS routes          — always from the network; /POSDashboard and /WaiterApp have a copy
+ *   - POS routes          — always from the network; /POSDashboard, /WaiterApp and /DriverApp have a copy
  *                           for when there is no connection (see TILL below)
  *   - admin/kitchen routes — operational, must be fresh
  *
@@ -25,7 +25,7 @@
  * OFFLINE SUPPORT:
  *   - Partial: app shell / menu browsing only
  *   - Payment / order submission / admin will fail offline — this is correct
- *   - TILL: the page and code of /POSDashboard (and /WaiterApp) are kept on the device, so a tablet
+ *   - TILL: the page and code of /POSDashboard (/WaiterApp, /DriverApp) are kept on the device, so a tablet
  *     that restarts during an outage can still open the till (it opens from its own
  *     saved data - src/lib/tillOffline.js). The network is always tried first.
  *   - Media screens: the players send the list of images/videos they are showing
@@ -73,6 +73,7 @@ const NEVER_CACHE_PATTERNS = [
   /^\/Checkout/i,
   /^\/POSDashboard/i,
   /^\/WaiterApp/i,
+  /^\/DriverApp/i,
   /^\/KioskDashboard/i,
   /^\/KitchenDisplay/i,
   /^\/TabletDashboard/i,
@@ -88,8 +89,8 @@ const isNeverCache = (url) => {
   return NEVER_CACHE_PATTERNS.some((p) => p.test(path));
 };
 
-// The waiters' phones too: one page (index.html) opens both, whichever address asked for it.
-const isTillPage = (url) => /^\/(POSDashboard|WaiterApp)\/?$/i.test(new URL(url).pathname);
+// The waiters' and drivers' phones too: one page (index.html) opens all three, whichever address asked for it.
+const isTillPage = (url) => /^\/(POSDashboard|WaiterApp|DriverApp)\/?$/i.test(new URL(url).pathname);
 
 const isVersionedAsset = (url) => {
   // Vite outputs hashed filenames: /assets/index-Abc123.js

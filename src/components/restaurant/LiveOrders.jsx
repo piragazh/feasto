@@ -113,7 +113,10 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
     });
 
     const { data: availableDrivers = [] } = useQuery({
-        queryKey: ['available-drivers'],
+        queryKey: ['available-drivers', restaurantId],
+        // Only while there is a delivery to give away. It ran every 30 seconds all day, on
+        // every open screen, also in shops with no drivers - and each run costs credits.
+        enabled: allOrders.some(o => o.order_type === 'delivery' && !o.driver_id && ['preparing', 'out_for_delivery'].includes(o.status)),
         queryFn: async () => {
             // This restaurant's available drivers only, via the server
             try {
@@ -123,7 +126,13 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
                 return [];
             }
         },
-        refetchInterval: 30000,
+        refetchInterval: 60000,
+    });
+    // A driver has taken it but not collected it: put it back for someone else.
+    const takeOffDriverMutation = useMutation({
+        mutationFn: async (orderId) => base44.functions.invoke('manageDrivers', { action: 'takeOffDriver', restaurantId, orderId }),
+        onError: (error) => toast.error(staffErrorMessage(error, 'That did not work. Please try again.')),
+        onSettled: () => { queryClient.invalidateQueries({ queryKey: ['live-orders', restaurantId] }); queryClient.invalidateQueries({ queryKey: ['available-drivers', restaurantId] }); },
     });
 
     // ── Auto-print new orders ──────────────────────────────────────────────
@@ -435,7 +444,7 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
         const statusLabels = {
             confirmed: 'Order accepted',
             preparing: 'Preparing order',
-            out_for_delivery: 'Order dispatched - Driver assigned',
+            out_for_delivery: 'Order sent out',
             ready_for_collection: 'Order ready for collection',
             ready: 'Order ready for collection',
             delivered: 'Order delivered',
@@ -1133,7 +1142,12 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
                                                         </Button>
                                                     ) : (
                                                         <>
-                                                            {availableDrivers.length > 0 ? (
+                                                            {order.driver_id ? (
+                                                                <div className="flex-1 basis-40 flex flex-wrap items-center gap-2 rounded-md bg-green-50 border border-green-200 px-3 py-2">
+                                                                    <span className="text-sm font-semibold text-green-900">{order.driver_name || 'A driver'} is collecting this</span>
+                                                                    <Button size="sm" variant="outline" className="ml-auto" disabled={takeOffDriverMutation.isPending} onClick={() => takeOffDriverMutation.mutate(order.id)}>Give to someone else</Button>
+                                                                </div>
+                                                            ) : availableDrivers.length > 0 ? (
                                                                 <Select onValueChange={(driverId) => assignDriverMutation.mutate({ orderId: order.id, driverId })}>
                                                                     <SelectTrigger className="flex-1">
                                                                         <SelectValue placeholder="Assign Driver & Dispatch" />
@@ -1162,6 +1176,17 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
                                                 </>
                                             )}
 
+                                            {order.delivery_problem && order.status === 'out_for_delivery' && (
+                                                <div role="alert" className="w-full rounded-md bg-red-50 border border-red-200 px-3 py-2 space-y-2">
+                                                    <p className="text-sm font-semibold text-red-900">{order.delivery_problem.driver_name || 'The driver'} could not deliver this and is bringing it back: {order.delivery_problem.reason}{order.delivery_problem.note ? `. ${order.delivery_problem.note}` : ''}</p>
+                                                    {!order.driver_id && availableDrivers.length > 0 && (
+                                                        <Select onValueChange={(driverId) => assignDriverMutation.mutate({ orderId: order.id, driverId })}>
+                                                            <SelectTrigger className="bg-white"><SelectValue placeholder="Send it out again with…" /></SelectTrigger>
+                                                            <SelectContent>{availableDrivers.map(driver => <SelectItem key={driver.id} value={driver.id}>{driver.full_name} ({driver.vehicle_type})</SelectItem>)}</SelectContent>
+                                                        </Select>
+                                                    )}
+                                                </div>
+                                            )}
                                             {order.status === 'out_for_delivery' && (
                                                 <Button
                                                     onClick={() => handleStatusChange(order.id, 'delivered')}

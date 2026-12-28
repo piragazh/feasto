@@ -37,5 +37,21 @@
     "restaurant_id",
     "sender_type",
     "message"
-  ]
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        { "user_condition": { "role": "admin" } },
+        {
+          "$and": [
+            { "data.driver_id": "{{user.data.driver_record_id}}" },
+            { "data.driver_id": { "$ne": null } }
+          ]
+        }
+      ]
+    },
+    "create": { "user_condition": { "role": "admin" } },
+    "update": { "user_condition": { "role": "admin" } },
+    "delete": { "user_condition": { "role": "admin" } }
+  }
 }

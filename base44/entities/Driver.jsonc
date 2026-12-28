@@ -57,9 +57,19 @@
         }
       }
     },
+    "location_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When current_location was sent. A position older than 10 minutes is not shown to customers."
+    },
     "is_available": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "Can be given an order now: at work (on_shift) with nothing in the bag. Worked out by the server."
+    },
+    "on_shift": {
+      "type": "boolean",
+      "description": "The driver has started work. Set by the driver (driver app) or the restaurant; stays on during a delivery."
     },
     "current_order_id": {
       "type": "string",

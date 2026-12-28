@@ -15,10 +15,11 @@
  *   list                                        -> { drivers }
  *   addDriver     { data }                      -> { driver, created }   created=false: an existing driver was linked
  *   updateDriver  { driverId, data }            -> { driver }
- *   removeDriver  { driverId }                  -> { removed: 'unlinked' | 'deleted' }
+ *   removeDriver  { driverId }                  -> { removed: 'unlinked' }   the record is kept: past deliveries point at it
  *   ratings                                     -> { ratings }
  *   messages      { driverId, orderId? }        -> { messages }
  *   sendMessage   { driverId, orderId, message }-> { message }
+ *   takeOffDriver { orderId }                   -> { success }   the driver has it but has not collected it: give it to someone else
  *   releaseDriver { orderId }                   -> { success }   frees the order's driver if nothing else is in the bag
  */
 
@@ -44,6 +45,9 @@ function shape(d: any, restaurantId: string) {
         vehicle_type: d.vehicle_type,
         current_location: d.current_location || null,
         is_available: d.is_available === true,
+        // At work, whether or not they are out on a delivery. Older records only had is_available.
+        on_shift: d.on_shift ?? (d.is_available === true || !!d.current_order_id),
+        location_at: d.location_at || null,
         current_order_id: d.current_order_id || null,
         total_deliveries: d.total_deliveries || 0,
         rating: d.rating,
@@ -52,6 +56,22 @@ function shape(d: any, restaurantId: string) {
         restaurant_ids: [restaurantId],
         payment_config: { [restaurantId]: d.payment_config?.[restaurantId] || {} },
     };
+}
+
+/**
+ * The order read rule trusts the restaurants copied onto the driver's account. Copy them
+ * straight away: a new driver sees orders the moment they sign in, and one who was removed
+ * stops seeing customers' names and addresses the same minute.
+ */
+async function syncDriverAccess(base44: any, driver: any) {
+    try {
+        const User = base44.asServiceRole.entities.User;
+        const email = String(driver?.email || '').trim();
+        const account = (await User.filter({ email }))?.[0] || (await User.filter({ email: email.toLowerCase() }))?.[0];
+        if (account) await User.update(account.id, { driver_record_id: driver.id, driver_restaurant_ids: [...new Set(driver.restaurant_ids || [])].sort() });
+    } catch (e) {
+        console.warn('[MANAGE-DRIVERS] access not updated, done at their next sign-in:', e);
+    }
 }
 
 async function driversOf(base44: any, restaurantId: string) {
@@ -76,11 +96,13 @@ async function releaseDriverForOrder(base44: any, order: any) {
     if (!order?.driver_id) return;
     const live = await base44.asServiceRole.entities.Order.filter({
         driver_id: order.driver_id,
-        status: 'out_for_delivery',
+        status: { $in: ['preparing', 'out_for_delivery'] },
     });
+    const driver = (await base44.asServiceRole.entities.Driver.filter({ id: order.driver_id }))?.[0];
+    if (!driver) return;
     const others = (live || []).filter((o: any) => o.id !== order.id);
     await base44.asServiceRole.entities.Driver.update(order.driver_id, others.length === 0
-        ? { current_order_id: null, is_available: true }
+        ? { current_order_id: null, is_available: driver.on_shift !== false }
         : { current_order_id: others[0].id, is_available: false });
 }
 
@@ -158,6 +180,7 @@ Deno.serve(async (req) => {
                     restaurant_ids: [...(existing.restaurant_ids || []), restaurantId],
                     payment_config: { ...(existing.payment_config || {}), [restaurantId]: cfg },
                 });
+                await syncDriverAccess(base44, updated);
                 console.log(`[MANAGE-DRIVERS] ${user.email} linked driver ${existing.id} to restaurant ${restaurantId}`);
                 return Response.json({ success: true, created: false, driver: shape(updated, restaurantId) });
             }
@@ -168,9 +191,11 @@ Deno.serve(async (req) => {
                 email,
                 vehicle_type: VEHICLES.includes(data.vehicle_type) ? data.vehicle_type : 'bike',
                 is_available: data.is_available === true,
+                on_shift: data.is_available === true,
                 restaurant_ids: [restaurantId],
                 payment_config: { [restaurantId]: cfg },
             });
+            await syncDriverAccess(base44, created);
             console.log(`[MANAGE-DRIVERS] ${user.email} created driver ${created.id} for restaurant ${restaurantId}`);
             return Response.json({ success: true, created: true, driver: shape(created, restaurantId) });
         }
@@ -185,7 +210,13 @@ Deno.serve(async (req) => {
             if (typeof data.full_name === 'string' && data.full_name.trim()) patch.full_name = data.full_name.trim();
             if (typeof data.phone === 'string' && data.phone.trim()) patch.phone = data.phone.trim();
             if (VEHICLES.includes(data.vehicle_type)) patch.vehicle_type = data.vehicle_type;
-            if (typeof data.is_available === 'boolean') patch.is_available = data.is_available;
+            // The form's switch is "at work". Saving a new phone number for a driver who is out
+            // must not mark them free, so it counts only when it was changed.
+            const atWork = driver.on_shift ?? (driver.is_available === true || !!driver.current_order_id);
+            if (typeof data.is_available === 'boolean' && data.is_available !== atWork) {
+                patch.on_shift = data.is_available;
+                patch.is_available = data.is_available && !driver.current_order_id;
+            }
 
             // Pay rates: change THIS restaurant's entry on the latest server copy, so
             // another restaurant's rates can never be overwritten from here.
@@ -213,21 +244,20 @@ Deno.serve(async (req) => {
             const live = await base44.asServiceRole.entities.Order.filter({
                 driver_id: driver.id,
                 restaurant_id: restaurantId,
-                status: 'out_for_delivery',
+                status: { $in: ['preparing', 'out_for_delivery'] },
             });
             if (live?.length) {
                 return fail(409, 'This driver has a delivery in progress. Remove them once it is finished.');
             }
 
             const remaining = (driver.restaurant_ids || []).filter((r: string) => r !== restaurantId);
-            if (remaining.length === 0) {
-                await Driver.delete(driver.id);
-                console.log(`[MANAGE-DRIVERS] ${user.email} deleted driver ${driver.id} (last restaurant ${restaurantId})`);
-                return Response.json({ success: true, removed: 'deleted' });
-            }
             const cfg = { ...(driver.payment_config || {}) };
             delete cfg[restaurantId];
-            await Driver.update(driver.id, { restaurant_ids: remaining, payment_config: cfg });
+            const unlinked = await Driver.update(driver.id, {
+                restaurant_ids: remaining, payment_config: cfg,
+                ...(remaining.length === 0 ? { is_available: false, on_shift: false, current_location: null } : {}),
+            });
+            await syncDriverAccess(base44, unlinked);
             console.log(`[MANAGE-DRIVERS] ${user.email} unlinked driver ${driver.id} from restaurant ${restaurantId}`);
             return Response.json({ success: true, removed: 'unlinked' });
         }
@@ -271,6 +301,20 @@ Deno.serve(async (req) => {
                 is_read: false,
             });
             return Response.json({ success: true, message: created });
+        }
+
+        // ── takeOffDriver ─────────────────────────────────────────────────────
+        if (action === 'takeOffDriver') {
+            const orderId = String(body.orderId || '');
+            if (!orderId) return fail(400, 'orderId is required');
+            const order = (await base44.asServiceRole.entities.Order.filter({ id: orderId }))?.[0];
+            if (!order || order.restaurant_id !== restaurantId) return fail(404, 'Order not found for this restaurant');
+            if (order.driver_id && order.status !== 'preparing') return fail(409, 'The driver has already collected this order');
+            if (order.driver_id) {
+                await base44.asServiceRole.entities.Order.update(orderId, { driver_id: null, driver_name: null, driver_accepted_at: null });
+                await releaseDriverForOrder(base44, order);
+            }
+            return Response.json({ success: true });
         }
 
         // ── releaseDriver ─────────────────────────────────────────────────────

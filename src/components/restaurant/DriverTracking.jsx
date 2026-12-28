@@ -27,18 +27,20 @@ export default function DriverTracking({ restaurantId }) {
         queryKey: ['active-deliveries', restaurantId],
         queryFn: () => base44.entities.Order.filter({ 
             restaurant_id: restaurantId,
+            order_type: 'delivery',
             status: 'out_for_delivery'
         }),
-        refetchInterval: 3000,
+        refetchInterval: 8000,
     });
 
     const { data: preparingOrders = [] } = useQuery({
         queryKey: ['preparing-orders', restaurantId],
         queryFn: () => base44.entities.Order.filter({ 
             restaurant_id: restaurantId,
+            order_type: 'delivery',          // table orders and collections are "preparing" too
             status: 'preparing'
         }),
-        refetchInterval: 3000,
+        refetchInterval: 8000,
     });
 
     const { data: drivers = [] } = useQuery({
@@ -48,7 +50,8 @@ export default function DriverTracking({ restaurantId }) {
             const response = await base44.functions.invoke('manageDrivers', { action: 'list', restaurantId });
             return (response?.data || response)?.drivers || [];
         },
-        refetchInterval: 5000,
+        // Each check is a server function run (credits).
+        refetchInterval: 20000,
     });
 
     const { data: driverMessages = [] } = useQuery({
@@ -80,9 +83,9 @@ export default function DriverTracking({ restaurantId }) {
             toast.error(staffErrorMessage(error, 'Failed to assign driver'));
         },
         onSuccess: () => {
-            queryClient.invalidateQueries(['preparing-orders']);
-            queryClient.invalidateQueries(['active-deliveries']);
-            queryClient.invalidateQueries(['drivers-status']);
+            queryClient.invalidateQueries({ queryKey: ['preparing-orders'] });
+            queryClient.invalidateQueries({ queryKey: ['active-deliveries'] });
+            queryClient.invalidateQueries({ queryKey: ['drivers-status'] });
             toast.success('Driver assigned successfully');
             setAssigningOrder(null);
             setSelectedDriver('');
@@ -104,7 +107,7 @@ export default function DriverTracking({ restaurantId }) {
             toast.error(staffErrorMessage(error, 'Message not sent. Please try again.'));
         },
         onSuccess: () => {
-            queryClient.invalidateQueries(['driver-messages']);
+            queryClient.invalidateQueries({ queryKey: ['driver-messages'] });
             setMessageText('');
             toast.success('Message sent');
         },
@@ -142,7 +145,7 @@ export default function DriverTracking({ restaurantId }) {
                     <CardHeader>
                         <CardTitle className="flex items-center gap-2">
                             <AlertCircle className="h-5 w-5 text-orange-500" />
-                            Orders Ready for Pickup
+                            Orders waiting to go out
                             <Badge className="ml-auto bg-orange-500">
                                 {preparingOrders.length} Waiting
                             </Badge>
@@ -157,13 +160,17 @@ export default function DriverTracking({ restaurantId }) {
                                         <p className="text-sm text-gray-600">{order.delivery_address}</p>
                                         <p className="text-xs text-gray-500">Total: {money(order.total)}</p>
                                     </div>
-                                    <Button 
-                                        onClick={() => setAssigningOrder(order)}
-                                        className="bg-orange-500 hover:bg-orange-600"
-                                    >
-                                        <User className="h-4 w-4 mr-2" />
-                                        Assign Driver
-                                    </Button>
+                                    {order.driver_id ? (
+                                        <Badge className="bg-green-700 text-white">{order.driver_name || 'A driver'} is collecting it</Badge>
+                                    ) : (
+                                        <Button 
+                                            onClick={() => setAssigningOrder(order)}
+                                            className="bg-orange-500 hover:bg-orange-600"
+                                        >
+                                            <User className="h-4 w-4 mr-2" />
+                                            Assign Driver
+                                        </Button>
+                                    )}
                                 </div>
                             ))}
                         </div>
@@ -259,8 +266,8 @@ export default function DriverTracking({ restaurantId }) {
                                                     </div>
                                                 </div>
                                                 <div className="text-right space-y-2">
-                                                    <Badge className="bg-orange-100 text-orange-700">
-                                                        En Route
+                                                    <Badge className={order.delivery_problem ? 'bg-red-700 text-white' : 'bg-orange-100 text-orange-700'}>
+                                                        {order.delivery_problem ? 'Coming back' : 'En Route'}
                                                     </Badge>
                                                     {driver?.phone && (
                                                         <a href={`tel:${driver.phone}`} className="text-xs text-blue-600 block">
@@ -279,6 +286,9 @@ export default function DriverTracking({ restaurantId }) {
                                                     </Button>
                                                 </div>
                                             </div>
+                                            {order.delivery_problem && (
+                                                <p className="text-sm font-semibold text-red-700 mt-2">Not delivered: {order.delivery_problem.reason}{order.delivery_problem.note ? `. ${order.delivery_problem.note}` : ''}</p>
+                                            )}
                                             {order.estimated_delivery && (
                                                 <p className="text-xs text-gray-500 mt-2">
                                                     ETA: {order.estimated_delivery}
