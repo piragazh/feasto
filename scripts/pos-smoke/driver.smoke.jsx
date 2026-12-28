@@ -16,7 +16,7 @@ vi.mock('@/api/base44Client', async () => {
   const net = () => { if (fx.down) throw new TypeError('Failed to fetch'); };
   const functions = { invoke: async (name, args) => { net(); fx.calls.push(['invoke', name, structuredClone(args)]); const r = await fx.server(name, args); if (fx.loseReply) { fx.loseReply = false; throw new TypeError('Failed to fetch'); } if (r.status >= 400) { const e = new Error(`Request failed with status code ${r.status}`); e.status = r.status; e.data = r.body; throw e; } return { data: r.body }; } };
   const entities = new Proxy({}, { get: (_, n) => ({
-    filter: async (...a) => { net(); fx.calls.push(['read', n, a[0]]); return fx.visible(n, await fx.table(n).filter(...a)); }, get: async (id) => { net(); return fx.visible(n, await fx.table(n).filter({ id }))[0] || null; },
+    filter: async (...a) => { net(); fx.calls.push(['read', n, a[0]]); const rows = fx.visible(n, await fx.table(n).filter(...a)); return fx.stale ? fx.stale(n, rows, a[0]) : rows; }, get: async (id) => { net(); return fx.visible(n, await fx.table(n).filter({ id }))[0] || null; },
     subscribe: (fn) => { live[n] ||= new Set(); live[n].add(fn); return () => live[n].delete(fn); }, }) });
   const auth = { me: async () => { net(); if (!fx.user) { const e = new Error('Unauthorized'); e.status = 401; throw e; } return structuredClone(fx.user); }, redirectToLogin: (to) => fx.calls.push(['login', to]), logout: () => fx.calls.push(['logout']) };
   const integrations = { Core: { UploadFile: async ({ file }) => { net(); fx.calls.push(['upload', file.name, file.size]); return { file_url: 'https://files.test/door.jpg' }; } } };
@@ -69,7 +69,7 @@ const ago = (m) => new Date(Date.now() - m * 60000).toISOString();
 const order = (id, o = {}) => ({ id, order_number: `C-${id}`, restaurant_id: 'r1', restaurant_name: 'Tilbury Chicken', status: 'preparing', order_type: 'delivery', driver_id: null, items: [{ name: 'Wings', quantity: 2, price: 5 }], total: 20, payment_method: 'card', payment_status: 'payment_confirmed', delivery_address: `${id} High Street, RM18 8AB`, guest_name: `Customer ${id}`, phone: `07700900${id}`, created_date: ago(12), status_history: [], ...o });
 const mine = (id, km, o = {}) => order(id, { status: 'out_for_delivery', driver_id: 'd1', delivery_coordinates: { lat: 51.46 + km / 111, lng: 0.36 }, ...o });
 const setup = async ({ orders = [], driver = {}, shop = {}, shops, user = {}, location = true } = {}) => {
-  cleanup(); fx.down = false; fx.loseReply = false; fx.calls.length = 0; toasts.length = 0; buzzes = 0; live.Order.clear();
+  cleanup(); fx.down = false; fx.loseReply = false; fx.stale = null; fx.calls.length = 0; toasts.length = 0; buzzes = 0; live.Order.clear();
   Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
   localStorage.clear(); window.history.replaceState({}, '', '/DriverApp');
   fx.user = user && { id: 'u1', email: 'sam@x.com', role: 'user', ...user };
@@ -125,7 +125,7 @@ describe('taking an order', () => {
   });
   it('tells the customer nothing until the food is in the bag', async () => {
     await start({ orders: [order('1', { kitchen: { stage: 'started', cycle: '' } })] });
-    expect(shown()).toContain('Cooking'); await tap(/^Take C-1$/, 120);
+    expect(shown()).toContain('Being made'); await tap(/^Take C-1$/, 120); expect(shown()).not.toContain('Take another one?');
     expect(O('1')).toMatchObject({ status: 'preparing', driver_id: 'd1', driver_name: 'Sam' }); expect(D().is_available).toBe(false);
     expect(shown()).toContain('Collect from Tilbury Chicken'); await tap(/^I have the food, go$/, 150);
     expect(O('1').status).toBe('out_for_delivery'); expect(O('1').estimated_delivery).toMatch(/^\d+-\d+ min$/); expect(O('1').status_history.at(-1).note).toBe('Sam has collected your order');
@@ -133,6 +133,17 @@ describe('taking an order', () => {
   it('is told when another driver was quicker', async () => {
     await start({ orders: [order('1')] }); O('1').driver_id = 'other'; await tap(/^Take C-1$/, 120);
     expect(toasts.join()).toContain('Another driver has already taken this order'); expect(O('1').driver_id).toBe('other'); expect(D().is_available).toBe(true);
+  });
+  it('never says "not started" of an order the shop is preparing: many shops have no kitchen screen', async () => {
+    await start({ orders: [order('1'), order('2', { kitchen: { stage: 'ready', cycle: '' } })] }); expect(shown()).toContain('Being made'); expect(shown()).toContain('Food is ready'); expect(shown()).not.toMatch(/not started/i);
+  });
+  it('does not offer an order it already has, while the two lists are read', async () => {
+    await start({ orders: [order('1'), order('2')] }); const mineToo = { ...O('1') }; await tap(/^Take C-1$/, 120);
+    fx.stale = (n, rows, q) => (n === 'Order' && q.driver_id === null ? [...rows, mineToo] : rows); await news(); expect(shown()).toContain('Collect from'); expect(all(/^Take C-1$/).length).toBe(0); expect(all(/^Take C-2$/).length).toBe(1);
+  });
+  it('collects in the order of the drops, so the customers are told the right times', async () => {
+    await start({ orders: [order('1', { delivery_coordinates: { lat: 51.46 + 5 / 111, lng: 0.36 } }), order('2', { delivery_coordinates: { lat: 51.46 + 1 / 111, lng: 0.36 } })] });
+    await tap(/^Take C-1$/, 120); await tap(/^Take C-2$/, 120); await tap(/^I have 2 orders, go$/, 150); expect(invoked('pickUp')[0].orderIds).toEqual(['2', '1']);
   });
   it('can take two, leave with one, and give one back', async () => {
     await start({ orders: [order('1'), order('2'), order('3')] });
@@ -158,7 +169,7 @@ describe('delivering', () => {
   it('says how much cash to collect, and will not finish without it', async () => {
     await start({ orders: [mine('1', 1, { payment_method: 'cash', payment_status: 'pending_payment', total: 22.5 })] });
     expect(shown()).toContain('Collect £22.50'); await tap(/^Open this delivery$/); expect(shown()).toContain('Collect cash£22.50'); await tap(/^Delivered$/);
-    expect(all(/Left there/)[0].disabled).toBe(true); await tap(/Handed over/); expect(button(/^Finish$/)).toBeFalsy(); expect(shown()).toContain('Tick when you have the cash');
+    expect(all(/Left there/)[0].disabled).toBe(true); expect(button(/^Finish$/)).toBeFalsy(); expect(shown()).toContain('Tick when you have the cash');
     await tap(/I have the cash/); await tap(/^Finish$/, 150);
     expect(O('1')).toMatchObject({ status: 'delivered', payment_status: 'payment_confirmed', payment_confirmed_by: 'Driver: Sam Driver', delivered_how: 'handed' });
   });
@@ -174,7 +185,7 @@ describe('delivering', () => {
   });
   it('no signal at the door: kept through a restart, sent once, at the time it happened', async () => {
     await start({ orders: [mine('1', 1), mine('2', 2)] }); await online(false); await tap(/^Next stop$/); await finish(); const at = Date.now();
-    expect(O('1').status).toBe('out_for_delivery'); expect(shown()).toContain('Saved on this phone'); expect(shown()).toContain('2 High Street'); expect(shown()).not.toContain('1 High Street');
+    expect(O('1').status).toBe('out_for_delivery'); expect(shown()).toContain('Saved on this phone'); expect(shown()).toContain('C-1 delivered'); expect(shown()).toContain('2 High Street'); expect(shown()).not.toContain('1 High Street');
     await reopen(); expect(shown()).toContain('Saved on this phone'); await new Promise(r => setTimeout(r, 1200)); await online(true); await flush(200, 4);
     expect(O('1').status).toBe('delivered'); expect(at - new Date(O('1').actual_delivery_time)).toBeLessThan(1000); expect(D().total_deliveries).toBe(5); expect(invoked('completeDelivery').length).toBe(1); expect(shown()).not.toContain('Saved on this phone');
   });
@@ -197,7 +208,7 @@ describe('delivering', () => {
     const again = await fx.server('assignOrderDriver', { orderId: '1', driverId: 'd1', restaurantId: 'r1' }, { email: 'm@x', role: 'user' }); expect(again.status).toBe(200); expect(O('1').delivery_problem).toBe(null);
   });
   it('a driver who stops work stays off after the last delivery', async () => {
-    await start({ orders: [mine('1', 1)] }); await tap(/^No more orders after these$/, 120); await tap(/^Open this delivery$/); await finish(); await flush(100, 2);
+    await start({ orders: [mine('1', 1)] }); await tap(/^Stop work after these$/, 120); await tap(/^Open this delivery$/); await finish(); await flush(100, 2);
     expect(D()).toMatchObject({ on_shift: false, is_available: false }); expect(shown()).toContain('You are not at work'); await tap(/^Start work$/, 120); expect(D()).toMatchObject({ on_shift: true, is_available: true });
   });
   it('opens the map by the address, in the order of the stops', async () => {

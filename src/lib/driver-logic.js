@@ -22,11 +22,9 @@ export function toCollect(order) {
     return { kind: 'ask', amount: Number(order?.total) || 0 };
 }
 
-/** 'ready' on the pass, 'cooking', or 'waiting' for the kitchen to start. */
-export function foodState(order) {
-    const stage = kitchenStage(order);
-    return stage === 'ready' ? 'ready' : order?.kitchen?.stage ? 'cooking' : 'waiting';
-}
+/** 'ready' on the pass, or being made. A shop without a kitchen screen never records a
+ *  stage, so "not started" can't be told from "nobody pressed anything": it said so for ever. */
+export const foodState = (order) => (kitchenStage(order) === 'ready' ? 'ready' : 'cooking');
 
 // ── Where ────────────────────────────────────────────────────────────────────
 const valid = (p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lng) && !(p.lat === 0 && p.lng === 0);

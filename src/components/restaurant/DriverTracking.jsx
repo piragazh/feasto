@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { base44 } from '@/api/base44Client';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,6 +13,8 @@ import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { staffErrorMessage } from '@/lib/function-errors';
 import { useMoney } from '@/lib/MoneyContext';
+import { useDriverCalls } from '@/components/driver/DriverCalls';
+import { orderNumber } from '@/lib/driver-logic';
 import 'leaflet/dist/leaflet.css';
 
 export default function DriverTracking({ restaurantId }) {
@@ -55,19 +57,19 @@ export default function DriverTracking({ restaurantId }) {
     });
 
     const { data: driverMessages = [] } = useQuery({
-        queryKey: ['driver-messages', restaurantId, messagingDriver?.id],
-        queryFn: async () => {
-            const response = await base44.functions.invoke('manageDrivers', {
-                action: 'messages',
-                restaurantId,
-                driverId: messagingDriver?.id,
-                orderId: messagingDriver?.orderId,
-            });
-            return (response?.data || response)?.messages || [];
-        },
-        enabled: !!messagingDriver,
-        refetchInterval: 3000,
+        queryKey: ['driver-messages', restaurantId, messagingDriver?.id, messagingDriver?.orderId],
+        // A plain read: this ran a server function every 3 seconds while the chat was open.
+        queryFn: () => base44.entities.DriverMessage.filter({ restaurant_id: restaurantId, driver_id: messagingDriver.id, order_id: messagingDriver.orderId }, 'created_date', 200),
+        enabled: !!messagingDriver?.id,
+        refetchInterval: 4000,
     });
+    // Reading it here stops the alert on the till and the dashboard.
+    const { calls: unread, refetch: readCalls } = useDriverCalls(restaurantId);
+    const openOrder = messagingDriver?.orderId;
+    const isNew = unread.some(m => m.order_id === openOrder);
+    useEffect(() => {
+        if (isNew) base44.functions.invoke('manageDrivers', { action: 'readMessages', restaurantId, orderId: openOrder }).then(() => readCalls()).catch(() => { /* it goes on ringing */ });
+    }, [isNew, openOrder, restaurantId, readCalls]);
 
     const assignDriverMutation = useMutation({
         mutationFn: async ({ orderId, driverId }) => {
@@ -156,7 +158,7 @@ export default function DriverTracking({ restaurantId }) {
                             {preparingOrders.map(order => (
                                 <div key={order.id} className="border rounded-lg p-4 flex items-center justify-between">
                                     <div>
-                                        <p className="font-semibold">Order #{order.id.slice(-6)}</p>
+                                        <p className="font-semibold">{orderNumber(order)}</p>
                                         <p className="text-sm text-gray-600">{order.delivery_address}</p>
                                         <p className="text-xs text-gray-500">Total: {money(order.total)}</p>
                                     </div>
@@ -198,7 +200,7 @@ export default function DriverTracking({ restaurantId }) {
                         </div>
                     ) : (
                         <>
-                            <div className="h-96 rounded-lg overflow-hidden border mb-4">
+                            <div className="h-96 rounded-lg overflow-hidden border mb-4 relative isolate">
                                 <MapContainer 
                                     center={activeDeliveries[0]?.driver_location ? 
                                         [activeDeliveries[0].driver_location.lat, activeDeliveries[0].driver_location.lng] : 
@@ -218,7 +220,7 @@ export default function DriverTracking({ restaurantId }) {
                                                     <Popup>
                                                         <div className="text-sm">
                                                             <p className="font-semibold">{driver?.full_name || 'Driver'}</p>
-                                                            <p>Order #{order.id.slice(-6)}</p>
+                                                            <p>{orderNumber(order)}</p>
                                                         </div>
                                                     </Popup>
                                                 </Marker>
@@ -259,7 +261,7 @@ export default function DriverTracking({ restaurantId }) {
                                                             ⭐ {driver?.rating || 5.0}
                                                         </Badge>
                                                     </div>
-                                                    <p className="text-sm text-gray-600">Order #{order.id.slice(-6)}</p>
+                                                    <p className="text-sm text-gray-600">{orderNumber(order)}</p>
                                                     <div className="flex items-start gap-1 mt-1">
                                                         <MapPin className="h-3 w-3 text-gray-400 mt-0.5" />
                                                         <p className="text-xs text-gray-500">{order.delivery_address}</p>
@@ -282,7 +284,7 @@ export default function DriverTracking({ restaurantId }) {
                                                         onClick={() => setMessagingDriver({ ...driver, orderId: order.id })}
                                                     >
                                                         <MessageSquare className="h-3 w-3 mr-1" />
-                                                        Message
+                                                        {unread.some(m => m.order_id === order.id) ? 'New message' : 'Message'}
                                                     </Button>
                                                 </div>
                                             </div>
@@ -402,7 +404,7 @@ export default function DriverTracking({ restaurantId }) {
             <Dialog open={!!messagingDriver} onOpenChange={() => setMessagingDriver(null)}>
                 <DialogContent className="max-w-md">
                     <DialogHeader>
-                        <DialogTitle>Chat with {messagingDriver?.full_name}</DialogTitle>
+                        <DialogTitle>Chat with {messagingDriver?.full_name || 'the driver'}</DialogTitle>
                     </DialogHeader>
                     <div className="space-y-4">
                         <div className="h-64 overflow-y-auto border rounded p-3 space-y-2">
@@ -431,6 +433,8 @@ export default function DriverTracking({ restaurantId }) {
                                 placeholder="Type a message..."
                                 value={messageText}
                                 onChange={(e) => setMessageText(e.target.value)}
+                                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!sendMessageMutation.isPending) handleSendMessage(); } }}
+                                aria-label="Message to the driver"
                                 rows={2}
                             />
                             <Button

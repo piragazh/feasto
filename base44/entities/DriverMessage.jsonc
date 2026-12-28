@@ -29,6 +29,22 @@
     "is_read": {
       "type": "boolean",
       "default": false
+    },
+    "driver_name": {
+      "type": "string",
+      "description": "The driver's first name when a driver wrote it, for the shop's alert."
+    },
+    "order_label": {
+      "type": "string",
+      "description": "The order's number as on the ticket (P-016 or #B98ADF), for the shop's alert."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "message",
+        "not_delivered"
+      ],
+      "description": "not_delivered: written by the server when a driver brings the food back."
     }
   },
   "required": [
@@ -46,6 +62,12 @@
           "$and": [
             { "data.driver_id": "{{user.data.driver_record_id}}" },
             { "data.driver_id": { "$ne": null } }
+          ]
+        },
+        {
+          "$and": [
+            { "data.restaurant_id": { "$in": "{{user.data.restaurant_ids}}" } },
+            { "data.restaurant_id": { "$ne": null } }
           ]
         }
       ]

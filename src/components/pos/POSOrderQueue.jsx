@@ -37,6 +37,10 @@ import { updateRecord } from '@/lib/restaurantData';
 const NO_ORDERS = [];
 const newestFirst = (orders) => [...(orders || [])].sort((a, b) => byPlacedTime(b, a));
 
+/** Food a driver could not deliver: say so on its card, not "out for delivery" as if all were well. */
+const comingBack = (order) => (order.status === 'out_for_delivery' && order.delivery_problem && !order.driver_id
+    ? `Not delivered, coming back: ${order.delivery_problem.reason}${order.delivery_problem.note ? `. ${order.delivery_problem.note}` : ''}` : '');
+
 export default function POSOrderQueue({ restaurantId, posTheme = 'dark', restaurant, activeStaffMember, terminal = null }) {
     const isDark = posTheme === 'dark';
     const t = {
@@ -431,6 +435,7 @@ function SourceBadge({ order }) {
                         <span className="text-xs font-bold text-pos-muted truncate">{TYPE_LABEL[order.order_type] || ''}{order.payment_status === 'pending_payment' && !order.pay_on ? ' · Unpaid' : ''}</span>
                         <span className="text-base font-extrabold tabular-nums text-pos-text">{formatMoney(order.total, restaurant)}</span>
                     </div>
+                    {comingBack(order) && <p className="mx-3 mb-2 rounded-xl pos-tone-danger px-3 py-2 text-sm font-bold leading-snug">{comingBack(order)}</p>}
                     {(paysLater(order) || order.kept_on_till || order.refunds?.length > 0) && (
                         <div className="px-3 pb-2 flex flex-wrap gap-1.5">
                             {paysLater(order) && <PosBadge tone="warning">To pay on {order.pay_on}</PosBadge>}
@@ -706,6 +711,7 @@ function SourceBadge({ order }) {
                                         </div>
 
                                         <p className="text-accent-500 font-bold mb-3">{formatMoney(order.total, restaurant)}</p>
+                                        {comingBack(order) && <p className={`mb-3 text-sm font-bold ${isDark ? 'text-red-300' : 'text-red-700'}`}>{comingBack(order)}</p>}
                                         {(paysLater(order) || order.kept_on_till || order.refunds?.length > 0) && (
                                             <p className={`mb-3 text-sm font-bold ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>
                                                 {[paysLater(order) && `To pay on ${order.pay_on}`, order.kept_on_till && 'Waiting to sync', order.refunds?.length > 0 && `${formatMoney(refundedSoFar(order).amount, restaurant)} refunded`].filter(Boolean).join(' · ')}

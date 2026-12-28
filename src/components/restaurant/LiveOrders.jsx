@@ -34,6 +34,8 @@ const getOrderOperationalStatus = (order) => {
     return order.status || 'unknown';
 };
 
+const BULK_DONE = { confirmed: 'accepted', preparing: 'being prepared', out_for_delivery: 'sent out', ready_for_collection: 'ready for collection', delivered: 'delivered', collected: 'collected', cancelled: 'cancelled' };
+
 export default function LiveOrders({ restaurantId, onOrderUpdate }) {
     const { money } = useMoney();
     const restaurantTimeZone = useRestaurantTimeZone(restaurantId);
@@ -112,22 +114,26 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
         refetchInterval: 15000,
     });
 
+    const needDriver = allOrders.filter(o => o.order_type === 'delivery' && !o.driver_id && ['preparing', 'out_for_delivery'].includes(o.status)).map(o => o.id).join();
     const { data: availableDrivers = [] } = useQuery({
         queryKey: ['available-drivers', restaurantId],
         // Only while there is a delivery to give away. It ran every 30 seconds all day, on
         // every open screen, also in shops with no drivers - and each run costs credits.
-        enabled: allOrders.some(o => o.order_type === 'delivery' && !o.driver_id && ['preparing', 'out_for_delivery'].includes(o.status)),
+        enabled: !!needDriver,
         queryFn: async () => {
-            // This restaurant's available drivers only, via the server
-            try {
-                const response = await base44.functions.invoke('manageDrivers', { action: 'list', restaurantId });
-                return ((response?.data || response)?.drivers || []).filter(d => d.is_available);
-            } catch {
-                return [];
-            }
+            // This restaurant's drivers only, via the server
+            const response = await base44.functions.invoke('manageDrivers', { action: 'list', restaurantId });
+            return (response?.data || response)?.drivers || [];
         },
-        refetchInterval: 60000,
+        select: (all) => all.filter(d => d.is_available),
+        // A shop with no drivers has nothing to wait for.
+        refetchInterval: (query) => (query.state.data?.length === 0 ? false : 60000),
+        retry: false,
     });
+    // Another order to give away: who is free may have changed since the last look.
+    useEffect(() => {
+        if (needDriver && queryClient.getQueryData(['available-drivers', restaurantId])?.length) queryClient.invalidateQueries({ queryKey: ['available-drivers', restaurantId] });
+    }, [needDriver, restaurantId, queryClient]);
     // A driver has taken it but not collected it: put it back for someone else.
     const takeOffDriverMutation = useMutation({
         mutationFn: async (orderId) => base44.functions.invoke('manageDrivers', { action: 'takeOffDriver', restaurantId, orderId }),
@@ -304,7 +310,7 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
             queryClient.invalidateQueries(['live-orders']);
             // Customer updates are sent server-side by the status-change workflow (notifyDispatch).
 
-            toast.success(`${data.updated_count} orders updated to ${newStatus}`);
+            toast.success(`${data.updated_count} orders: ${BULK_DONE[newStatus] || 'updated'}`);
             setSelectedOrders([]);
             if (onOrderUpdate) onOrderUpdate();
         },
@@ -728,6 +734,7 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
                         {sortedOrders.map((order) => (
                             <motion.div
                                 key={order.id}
+                                id={`live-order-${order.id}`}
                                 initial={{ opacity: 0 }}
                                 animate={{ opacity: 1 }}
                                 transition={{ duration: 0.15 }}
@@ -751,7 +758,7 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
                                                 <div>
                                                    <div className="flex items-center gap-2 flex-wrap">
                                                        <CardTitle className="flex items-center gap-0">
-                                                           {order.order_type === 'collection' && order.order_number ? (
+                                                           {order.order_number ? (
                                                                <span className="text-lg font-bold text-gray-900">{order.order_number}</span>
                                                            ) : (
                                                                <span className="text-lg font-bold text-gray-900">Order #{order.id.slice(-6)}</span>
@@ -794,6 +801,7 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
                                                            <Badge className={`text-xs ${getStatusColor(getOrderOperationalStatus(order))}`} size="sm">
                                                                {(() => {
                                                                    const status = getOrderOperationalStatus(order);
+                                                                   if (status === 'out_for_delivery' && order.delivery_problem && !order.driver_id) return 'Coming back';
                                                                    const labels = {
                                                                        'pending': 'New', 'confirmed': 'Confirmed', 'preparing': 'Preparing',
                                                                        'out_for_delivery': 'On its way', 'ready_for_collection': 'Ready',
@@ -993,7 +1001,7 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
                                         </div>
 
                                         {/* Live driver map for out_for_delivery orders */}
-                                        {order.status === 'out_for_delivery' && (
+                                        {order.status === 'out_for_delivery' && order.driver_id && (
                                             <div className="mt-2">
                                                 <p className="text-xs font-medium text-gray-500 mb-1 flex items-center gap-1">
                                                     <span className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-pulse inline-block" />
@@ -1147,8 +1155,8 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
                                                                     <span className="text-sm font-semibold text-green-900">{order.driver_name || 'A driver'} is collecting this</span>
                                                                     <Button size="sm" variant="outline" className="ml-auto" disabled={takeOffDriverMutation.isPending} onClick={() => takeOffDriverMutation.mutate(order.id)}>Give to someone else</Button>
                                                                 </div>
-                                                            ) : availableDrivers.length > 0 ? (
-                                                                <Select onValueChange={(driverId) => assignDriverMutation.mutate({ orderId: order.id, driverId })}>
+                                                            ) : order.order_type === 'delivery' && availableDrivers.length > 0 ? (
+                                                                <Select value="" disabled={assignDriverMutation.isPending} onValueChange={(driverId) => assignDriverMutation.mutate({ orderId: order.id, driverId })}>
                                                                     <SelectTrigger className="flex-1">
                                                                         <SelectValue placeholder="Assign Driver & Dispatch" />
                                                                     </SelectTrigger>
@@ -1176,21 +1184,23 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
                                                 </>
                                             )}
 
-                                            {order.delivery_problem && order.status === 'out_for_delivery' && (
+                                            {order.delivery_problem && !order.driver_id && order.status === 'out_for_delivery' && (
                                                 <div role="alert" className="w-full rounded-md bg-red-50 border border-red-200 px-3 py-2 space-y-2">
                                                     <p className="text-sm font-semibold text-red-900">{order.delivery_problem.driver_name || 'The driver'} could not deliver this and is bringing it back: {order.delivery_problem.reason}{order.delivery_problem.note ? `. ${order.delivery_problem.note}` : ''}</p>
-                                                    {!order.driver_id && availableDrivers.length > 0 && (
-                                                        <Select onValueChange={(driverId) => assignDriverMutation.mutate({ orderId: order.id, driverId })}>
+                                                    {availableDrivers.length > 0 ? (
+                                                        <Select value="" disabled={assignDriverMutation.isPending} onValueChange={(driverId) => assignDriverMutation.mutate({ orderId: order.id, driverId })}>
                                                             <SelectTrigger className="bg-white"><SelectValue placeholder="Send it out again with…" /></SelectTrigger>
                                                             <SelectContent>{availableDrivers.map(driver => <SelectItem key={driver.id} value={driver.id}>{driver.full_name} ({driver.vehicle_type})</SelectItem>)}</SelectContent>
                                                         </Select>
-                                                    )}
+                                                    ) : <p className="text-sm text-red-900">No driver is free to take it out again.</p>}
+                                                    <Button variant="outline" className="w-full bg-white" onClick={() => setRejectingOrder(order)}>Cancel this order</Button>
                                                 </div>
                                             )}
                                             {order.status === 'out_for_delivery' && (
                                                 <Button
                                                     onClick={() => handleStatusChange(order.id, 'delivered')}
-                                                    className="flex-1 basis-40 bg-green-700 hover:bg-green-800"
+                                                    variant={order.delivery_problem && !order.driver_id ? 'outline' : 'default'}
+                                                    className={`flex-1 basis-40 ${order.delivery_problem && !order.driver_id ? '' : 'bg-green-700 hover:bg-green-800'}`}
                                                 >
                                                     Mark as Delivered
                                                 </Button>
@@ -1253,7 +1263,10 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
                 open={!!rejectingOrder}
                 onClose={() => setRejectingOrder(null)}
                 onReject={(reason) => handleReject(rejectingOrder.id, reason)}
-                orderNumber={rejectingOrder?.id.slice(-6)}
+                orderNumber={rejectingOrder?.order_number || rejectingOrder?.id.slice(-6)}
+                paymentMethod={rejectingOrder?.payment_method}
+                paymentIntentId={rejectingOrder?.payment_intent_id}
+                notDelivered={rejectingOrder?.delivery_problem && !rejectingOrder.driver_id ? rejectingOrder.delivery_problem.reason : ''}
             />
 
             <PrintFallbackDialog

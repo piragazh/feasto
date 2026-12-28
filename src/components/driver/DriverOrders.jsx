@@ -108,7 +108,7 @@ export default function DriverOrders({ work, shops, location, account, tabs, onO
 
                 {atWork && !stops.length && (
                     <section aria-label="Waiting for a driver" className="space-y-3">
-                        {(waiting.length > 0 || collecting.length > 0) && <Heading right={waiting.length > 0 && <PosBadge tone="accent">{waiting.length}</PosBadge>}>{collecting.length ? 'Take another one?' : 'Waiting for a driver'}</Heading>}
+                        {waiting.length > 0 && <Heading right={<PosBadge tone="accent">{waiting.length}</PosBadge>}>{collecting.length ? 'Take another one?' : 'Waiting for a driver'}</Heading>}
                         {waiting.map((o) => <WaitingCard key={o.id} order={o} shop={shopOf(o)} manyShops={manyShops} busy={busy} onTake={work.take} />)}
                         {!waiting.length && (collecting.length
                             ? <p className="text-base font-semibold text-pos-muted">Nothing else is waiting right now.</p>
@@ -120,10 +120,10 @@ export default function DriverOrders({ work, shops, location, account, tabs, onO
                 )}
                 {atWork && (
                     <button type="button" disabled={!!busy} onClick={() => work.setAtWork(false)} className={cx(TAP, 'w-full h-14 rounded-2xl border-2 border-pos-line text-lg font-extrabold disabled:opacity-40')}>
-                        {work.jobs.length ? 'No more orders after these' : 'Stop work'}
+                        {work.jobs.length ? 'Stop work after these' : 'Stop work'}
                     </button>
                 )}
-                {!atWork && work.jobs.length > 0 && <p className="text-center text-base font-semibold text-pos-muted">You get no more orders after these. <button type="button" onClick={() => work.setAtWork(true)} className={cx(TAP, 'h-12 px-2 rounded-xl font-extrabold text-pos-text underline')}>Undo</button></p>}
+                {!atWork && work.jobs.length > 0 && <p className="text-center text-base font-semibold text-pos-muted">You stop work after these. <button type="button" onClick={() => work.setAtWork(true)} className={cx(TAP, 'h-12 px-2 rounded-xl font-extrabold text-pos-text underline')}>Undo</button></p>}
             </div>
         </WaiterScreen>
     );

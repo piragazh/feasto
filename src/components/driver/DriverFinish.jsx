@@ -27,7 +27,9 @@ export function DeliverSheet({ open, order, onClose, onDone }) {
     const [making, setMaking] = useState(false);
     const [error, setError] = useState('');
     const input = useRef(null);
-    useEffect(() => { if (open) { setHow(''); setCashTaken(false); setPhoto(null); setNote(''); setError(''); } }, [open, order?.id]);
+    // With cash to collect there is only one way: it is chosen already.
+    const cashOnly = toCollect(order).kind === 'cash';
+    useEffect(() => { if (open) { setHow(cashOnly ? 'handed' : ''); setCashTaken(false); setPhoto(null); setNote(''); setError(''); } }, [open, order?.id, cashOnly]);
     if (!order) return null;
     const due = toCollect(order);
     const block = finishBlock({ how, photo, money: due, cashTaken });

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,10 +15,14 @@ const REJECTION_REASONS = [
   "Other (specify below)"
 ];
 
-export default function RejectOrderDialog({ open, onClose, onReject, orderNumber, paymentMethod, paymentIntentId }) {
+export default function RejectOrderDialog({ open, onClose, onReject, orderNumber, paymentMethod, paymentIntentId, notDelivered = '' }) {
     const [selectedReason, setSelectedReason] = useState(REJECTION_REASONS[0]);
     const [customReason, setCustomReason] = useState('');
     const isCardPayment = paymentMethod === 'card' && !!paymentIntentId;
+    // Food that came back: the customer reads the driver's reason, not "too busy".
+    const reasons = notDelivered ? [`We could not deliver your order: ${notDelivered.charAt(0).toLowerCase()}${notDelivered.slice(1)}`, REJECTION_REASONS[REJECTION_REASONS.length - 1]] : REJECTION_REASONS;
+    const first = reasons[0];
+    useEffect(() => { if (open) { setSelectedReason(first); setCustomReason(''); } }, [open, first]);
 
     const handleReject = () => {
         const finalReason = selectedReason === "Other (specify below)" 
@@ -37,10 +41,10 @@ export default function RejectOrderDialog({ open, onClose, onReject, orderNumber
                 <DialogHeader>
                     <DialogTitle className="flex items-center gap-2">
                         <AlertCircle className="h-5 w-5 text-red-500" />
-                        Reject Order #{orderNumber}
+                        {notDelivered ? 'Cancel' : 'Reject'} order #{orderNumber}
                     </DialogTitle>
                     <DialogDescription>
-                        Please select a reason for rejecting this order. The customer will be notified.
+                        {notDelivered ? 'Choose what the customer is told. They get a message.' : 'Please select a reason for rejecting this order. The customer will be notified.'}
                     </DialogDescription>
                 </DialogHeader>
                 <div className="space-y-4">
@@ -57,7 +61,7 @@ export default function RejectOrderDialog({ open, onClose, onReject, orderNumber
                     )}
                     
                     <RadioGroup value={selectedReason} onValueChange={setSelectedReason}>
-                        {REJECTION_REASONS.map((reason) => (
+                        {reasons.map((reason) => (
                             <div key={reason} className="flex items-center space-x-2">
                                 <RadioGroupItem value={reason} id={reason} />
                                 <Label htmlFor={reason} className="cursor-pointer">{reason}</Label>
@@ -76,14 +80,14 @@ export default function RejectOrderDialog({ open, onClose, onReject, orderNumber
 
                     <div className="flex gap-3 justify-end pt-4">
                         <Button variant="outline" onClick={onClose}>
-                            Cancel
+                            {notDelivered ? 'Go back' : 'Cancel'}
                         </Button>
                         <Button
                             variant="destructive"
                             onClick={handleReject}
                             disabled={selectedReason === "Other (specify below)" && !customReason.trim()}
                         >
-                            Reject Order
+                            {notDelivered ? 'Cancel order' : 'Reject Order'}
                         </Button>
                     </div>
                 </div>
