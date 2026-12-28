@@ -35,7 +35,7 @@ describe('Live Orders', () => {
 describe('food that comes back', () => {
   const open = async (over = {}, all = drivers) => { fx.fn.manageDrivers = () => ({ success: true, drivers: all }); fx.data.Order = [o('51', { order_number: 'P-051', status: 'out_for_delivery', delivery_problem: { reason: 'Nobody answers', driver_name: 'Sam Driver' }, payment_intent_id: 'pi_1', ...over })]; const { default: C } = await import('@/components/restaurant/LiveOrders.jsx'); await show(<C restaurantId="r1" />); };
   it('has no empty map, and can be cancelled with the real reason', async () => {
-    await open(); expect(shown()).not.toContain('Live Driver Location'); expect(shown()).toContain('P-051'); fireEvent.click(button(/^Cancel this order$/)); await flush(80, 2);
+    await open(); expect(shown()).not.toContain('Live Driver Location'); expect(shown()).toContain('Coming back'); expect(shown()).not.toContain('On its way'); expect(shown()).toContain('P-051'); fireEvent.click(button(/^Cancel this order$/)); await flush(80, 2);
     expect(shown()).toContain('Cancel order #P-051'); expect(shown()).toContain('Auto-Refund Enabled'); expect(shown()).not.toContain('too busy');
     fireEvent.click([...document.querySelectorAll('[role=dialog] button')].find(b => /reject|cancel order|refund/i.test(b.textContent) && !/^Cancel$/.test(b.textContent.trim()))); await flush(80, 2);
     expect(fx.calls.find(c => c[1] === 'rejectOrderWithRefund')[2]).toMatchObject({ order_id: o('51').id, rejection_reason: 'We could not deliver your order: nobody answers' });
