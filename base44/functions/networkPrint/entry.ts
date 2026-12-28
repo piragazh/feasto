@@ -104,6 +104,37 @@ function printerTextWidth(str) {
 }
 // ── END PRINTER TEXT ─────────────────────────────────────────────────────────
 
+// ── RECEIPT PAYMENT (shared - keep identical in every copy) ──────────────────
+/**
+ * Lines for the bottom of a receipt: [label, amount, bold]. No amount = the
+ * label is the whole line. From the till: cash_tendered / change_due. From a
+ * saved order: cash_amount / card_amount, which include any tip.
+ * A bill printed before it is paid carries to_pay (and paid_so_far) instead.
+ */
+function receiptPaymentLines(order, showCash = true) {
+    const n = (v) => Math.round(Number(v || 0) * 100) / 100;
+    const by = (method) => (method === 'cash' ? 'Paid in cash:' : 'Paid by card:');
+    const lines = [];
+    const tip = n(order.tip_amount), card = n(order.card_amount), cash = n(order.cash_amount);
+    const tendered = showCash ? n(order.cash_tendered) : 0;
+    if (tip > 0) lines.push(['Tip:', tip], ['Total with tip:', n(n(order.total) + tip), true]);
+    if (order.to_pay != null) {
+        for (const p of order.paid_so_far || []) lines.push([by(p.method), n(p.amount)]);
+        return [...lines, ['TO PAY:', n(order.to_pay), true]];
+    }
+    if (card > 0 && cash > 0) {
+        lines.push([by('card'), card]);
+        if (!(tendered > 0)) lines.push([by('cash'), cash]);
+    } else {
+        lines.push([`Payment: ${(order.payment_method || 'N/A').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}`]);
+    }
+    // The change matters for cash trade: the customer can check it on the spot,
+    // and the paper shows it when the till is counted.
+    if (tendered > 0) lines.push(['---'], ['Cash Tendered:', tendered], ['Change Due:', n(order.change_due), true]);
+    return lines;
+}
+// ── END RECEIPT PAYMENT ──────────────────────────────────────────────────────
+
 // Receipt text is printed as code page 437 (one byte per character), not
 // UTF-8 - see the PRINTER TEXT block. Widths are counted the same way.
 const encoder = { encode: (s) => encodePrinterText(s) };
@@ -389,21 +420,12 @@ function buildReceiptBytes(order, restaurant, config, openCashDrawer = false) {
         add(cmd.normal, cmd.boldOff, cmd.alignLeft);
 
         if (!isMinimal) {
-            const payLabel = (order.payment_method || 'N/A').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-            add(`Payment: ${payLabel}\n`);
-
-            // Cash tendered / change. Printing these matters for cash trade: it
-            // lets the customer verify the change on the spot and gives staff a
-            // paper record when reconciling the till at end of day. Only shown
-            // when cash was actually handed over, so card-only receipts stay clean.
-            if (config.show_cash_details !== false && order.cash_tendered > 0) {
-                line('-');
-                const tendered = `${regionMoney(Number(order.cash_tendered), restaurant)}`;
-                add(`${rPad('Cash Tendered:', tendered, W)}\n`);
-                const change = `${regionMoney(Number(order.change_due || 0), restaurant)}`;
-                add(cmd.boldOn);
-                add(`${rPad('Change Due:', change, W)}\n`);
-                add(cmd.boldOff);
+            // How it was paid: both parts of a split, the tip, the change (receipt-payment.js).
+            for (const [label, amount, bold] of receiptPaymentLines(order, config.show_cash_details !== false)) {
+                if (label === '---') { line('-'); continue; }
+                if (bold) add(cmd.boldOn);
+                add(amount == null ? `${label}\n` : `${rPad(label, regionMoney(amount, restaurant), W)}\n`);
+                if (bold) add(cmd.boldOff);
             }
         }
     }

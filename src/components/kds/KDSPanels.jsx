@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Minus, Plus, RotateCcw } from 'lucide-react';
 import { KDS_DEFAULTS } from '@/lib/kds-settings';
+import { tableLabel } from '@/lib/pos-table-logic';
 
 const hhmm = (t) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
@@ -62,7 +63,7 @@ function Recall({ rows, loading, onRecall }) {
                 <li key={o.id} className="flex items-center justify-between gap-3 bg-gray-800 rounded-xl px-3 py-2">
                     <div className="min-w-0">
                         <p className="text-white font-bold text-lg">{o.order_number || `#${String(o.id).slice(-6).toUpperCase()}`}
-                            {o.table_number ? <span className="ml-2 text-teal-300 text-base">T{o.table_number}</span> : null}</p>
+                            {o.table_number ? <span className="ml-2 text-teal-300 text-base">{tableLabel(o.table_number, true)}</span> : null}</p>
                         <p className="text-gray-400 text-sm truncate">
                             Bumped {hhmm(o.kitchen.bumped_at)} · {(o.items || []).reduce((n, i) => n + (Number(i.quantity) || 1), 0)} items
                         </p>

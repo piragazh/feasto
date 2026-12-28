@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Switch } from '@/components/ui/switch';
 import { HandCoins } from 'lucide-react';
 import { toast } from 'sonner';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 /**
  * When the payment screen asks for a tip. It asked on every dine-in sale with no
@@ -24,7 +25,7 @@ export default function POSTipSettings({ restaurantId, restaurant }) {
             toast.success('Tip setting saved');
         } catch (e) {
             set(!value);
-            toast.error('Could not save: ' + (e?.message || 'unknown error'));
+            toast.error('Could not save: ' + staffErrorMessage(e, 'try again'));
         } finally {
             setSaving(false);
         }

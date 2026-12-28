@@ -28,6 +28,7 @@ import { toast } from 'sonner';
 import { Tag, Loader2, XCircle, AlertCircle } from 'lucide-react';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 const MAX_COUPONS = 3;
 
@@ -88,14 +89,15 @@ export default function ApplyPromotionDialog({
                 return;
             }
 
-            toast.success(`Coupon ${result.coupon_code} applied — ${money(result.discount_amount)} off`);
-            onApplyCoupon(result);
+            // On an order already placed this saves it, and may be refused.
+            await onApplyCoupon(result);
+            toast.success(`Coupon ${result.coupon_code} applied: ${money(result.discount_amount)} off`);
             setManualCode('');
             setError(null);
             onClose();
 
         } catch (err) {
-            const msg = err?.message || 'Failed to validate coupon';
+            const msg = staffErrorMessage(err, 'The coupon could not be checked. Check the connection and try again.');
             setError(msg);
             toast.error(msg);
         } finally {

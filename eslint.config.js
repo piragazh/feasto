@@ -57,4 +57,15 @@ export default [
       "react-hooks/rules-of-hooks": "error",
     },
   },
+  // A name that is used but never imported breaks only when that line runs: a table
+  // order said "saveTable is not defined" after the food had gone to the kitchen.
+  {
+    files: ["src/**/*.{js,jsx}"],
+    plugins: { react: pluginReact },
+    languageOptions: {
+      globals: { ...globals.browser, ...globals.es2021, ...globals.serviceworker },
+      parserOptions: { ecmaVersion: 2022, sourceType: "module", ecmaFeatures: { jsx: true } },
+    },
+    rules: { "no-undef": "error", "react/jsx-no-undef": "error" },
+  },
 ];

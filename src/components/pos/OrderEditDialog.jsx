@@ -19,6 +19,10 @@ import {
 import { useMoney } from '@/lib/MoneyContext';
 import { staffErrorMessage } from '@/lib/function-errors';
 import { withUsableOptions } from '@/lib/option-groups';
+import { menuAsSoldNow } from '@/lib/pos-schedule-logic';
+import { getRestaurantTimeZone } from '@/lib/region';
+import { isUnpaid } from '@/lib/pos-table-logic';
+import { optionsText } from '@/lib/item-options-text';
 import { changePendingTableOrder, getCachedMenuItems } from './POSOfflineDB';
 import POSItemCustomization from './POSItemCustomization';
 import POSItemOptionsPanel from './POSItemOptionsPanel';
@@ -36,10 +40,8 @@ const DISCOUNT_REASON_CODES = [
     { value: 'other', label: 'Other' },
 ];
 
-const withOptions = (items) => (items || []).map(withUsableOptions);
-
-export default function OrderEditDialog({ order, open, onClose, onUpdate, restaurantId }) {
-    const { money, symbol } = useMoney();
+export default function OrderEditDialog({ order, open, onClose, onUpdate, restaurantId, restaurant = null }) {
+    const { money, symbol, country } = useMoney();
     const [items, setItems] = useState(order?.items || []);
     const [discount, setDiscount] = useState(order?.discount || 0);
     const [discountReasonCode, setDiscountReasonCode] = useState('');
@@ -51,6 +53,10 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
     const [choosing, setChoosing] = useState(null);   // an item whose size or options are being picked
     // Taken with no connection and not sent yet: it is changed here, on the till.
     const kept = !!order?.kept_on_till;
+    // Paid at the till or online: the money taken is what it is, so the total has
+    // to stay too (posUpdateOrder refuses anything else).
+    const paid = !!order && !kept && !isUnpaid(order);
+    const timeZone = getRestaurantTimeZone(restaurant || { country });
 
     // Reset state when a different order is opened
     useEffect(() => {
@@ -72,7 +78,9 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
             try { return await base44.entities.MenuItem.filter({ restaurant_id: restaurantId, is_available: true }); }
             catch { return getCachedMenuItems(restaurantId); }
         },
-        select: withOptions,
+        // The prices and items of this hour, like the sales screen: a timed offer
+        // was shown, and charged, at the full price here.
+        select: (rows) => menuAsSoldNow((rows || []).map(withUsableOptions), new Date(), timeZone).filter(m => m.is_available !== false),
         enabled: !!restaurantId,
     });
 
@@ -102,14 +110,17 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
             setChoosing(menuItem.pos_price != null ? { ...menuItem, price: menuItem.pos_price } : menuItem);
             return;
         }
-        const existing = items.find(i => i.menu_item_id === menuItem.id && !Object.keys(i.customizations || {}).length && !i.specialInstructions);
+        // The same thing at the same price goes on the same line. One ordered in an
+        // offer that has ended keeps its price, and one more is a line of its own.
+        const price = menuItem.pos_price != null ? menuItem.pos_price : menuItem.price;
+        const existing = items.find(i => i.menu_item_id === menuItem.id && Math.abs(i.price - price) < 0.005 && !Object.keys(i.customizations || {}).length && !i.specialInstructions);
         if (existing) {
             updateQuantity(items.indexOf(existing), existing.quantity + 1);
         } else {
             setItems([...items, {
                 menu_item_id: menuItem.id,
                 name: menuItem.name,
-                price: menuItem.pos_price != null ? menuItem.pos_price : menuItem.price,
+                price,
                 quantity: 1
             }]);
         }
@@ -126,11 +137,14 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
     };
 
     const subtotal = items.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-    const total = Math.max(0, subtotal - discount);
+    // Delivery and small-order charges are part of the bill, as the server adds them.
+    const charges = Number(order?.delivery_fee || 0) + Number(order?.small_order_surcharge || 0);
+    const total = Math.max(0, subtotal + charges - discount);
+    const paidChange = paid ? Math.round((total - Number(order?.total || 0)) * 100) / 100 : 0;
 
     // Discount changed from the original value → reason code required
     const discountChanged = Math.abs((discount || 0) - (order?.discount || 0)) > 0.001;
-    const canSave = !saving && (!discountChanged || !!discountReasonCode) && (!kept || items.length > 0);
+    const canSave = !saving && (!discountChanged || !!discountReasonCode) && (!kept || items.length > 0) && paidChange === 0;
 
     const handleSaveConfirmed = async () => {
         setConfirmSave(false);
@@ -163,7 +177,12 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                 throw new Error(res.data.error);
             }
 
-            toast.success('Order updated successfully');
+            // The server has the last word on prices. If one changed since this menu
+            // was loaded, say what the order now comes to.
+            const savedTotal = Number(res?.data?.order?.total);
+            if (Number.isFinite(savedTotal) && Math.abs(savedTotal - total) > 0.005) {
+                toast.warning(`Order updated. It now comes to ${money(savedTotal)}, not ${money(total)}: a price on the menu has changed.`, { duration: 12000 });
+            } else toast.success('Order updated');
             onUpdate();
             onClose();
         } catch (error) {
@@ -173,6 +192,14 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
         }
     };
 
+    const paidNotice = paid && (
+        <div role="status" className={`${paidChange ? 'pos-tone-danger' : 'pos-tone-warning'} ${v2 ? 'px-6 py-3' : 'rounded-xl px-4 py-3'} text-sm font-semibold`}>
+            <p className="font-extrabold">Already paid: {money(order.total)}</p>
+            <p>{paidChange > 0 ? `This is ${money(paidChange)} more. Ring up the extra as a new sale.`
+                : paidChange < 0 ? `This is ${money(-paidChange)} less. To take something off, void the order, give the money back and ring it up again.`
+                    : 'You can swap items for others at the same price. Anything extra is a new sale.'}</p>
+        </div>
+    );
     const orderLabel = order?.order_number || (kept ? 'new order' : order?.id?.slice(0, 8));
     const q = addSearch.trim().toLowerCase();
     const addable = q ? menuItems.filter(m => String(m.name || '').toLowerCase().includes(q)) : menuItems;
@@ -186,6 +213,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                         <DialogTitle className="text-2xl font-extrabold">Edit {kept ? '' : 'order #'}{orderLabel}</DialogTitle>
                         <p className="text-sm font-semibold text-pos-muted">{kept ? 'Not sent yet: this changes the order on this till.' : 'Changes update the live order and the kitchen copy.'}</p>
                     </DialogHeader>
+                    {paidNotice}
                     {choosing ? (
                         <div className="flex-1 min-h-0 h-[60dvh] p-4">
                             <POSItemOptionsPanel key={choosing.id} item={choosing} color="green" onClose={() => setChoosing(null)} onConfirm={addChosen} />
@@ -200,6 +228,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                                     <li key={idx} className="py-3 flex items-center gap-3">
                                         <div className="flex-1 min-w-0">
                                             <p className="text-base font-bold truncate">{item.name}</p>
+                                            {optionsText(item.customizations) && <p className="text-sm font-medium text-pos-muted">{optionsText(item.customizations)}</p>}
                                             <p className="text-sm font-semibold text-pos-muted tabular-nums">{money(item.price)} each</p>
                                         </div>
                                         <div className="flex items-center gap-1">
@@ -217,7 +246,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                             <div className="px-6 py-4 border-t border-pos-line space-y-3">
                                 <div className="flex items-end gap-3">
                                     <div className="flex-1">
-                                        {kept ? <p className="text-sm font-semibold text-pos-muted">Discounts need the internet.</p> : (<>
+                                        {kept || paid ? <p className="text-sm font-semibold text-pos-muted">{kept ? 'Discounts need the internet.' : ''}</p> : (<>
                                         <Label className="text-sm font-bold text-pos-muted">Discount ({symbol})</Label>
                                         <Input type="number" inputMode="decimal" value={discount} min="0" step="0.01"
                                             onChange={(e) => setDiscount(parseFloat(e.target.value) || 0)}
@@ -226,6 +255,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                                     </div>
                                     <div className="text-right">
                                         <p className="text-sm font-semibold text-pos-muted tabular-nums">Subtotal {money(subtotal)}</p>
+                                        {charges > 0 && <p className="text-sm font-semibold text-pos-muted tabular-nums">Delivery and charges {money(charges)}</p>}
                                         <p className="text-3xl font-extrabold tabular-nums">{money(total)}</p>
                                     </div>
                                 </div>
@@ -250,11 +280,11 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                                         className="pl-10 bg-pos-ground border-pos-line text-pos-text" />
                                 </div>
                             </div>
-                            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-3 grid grid-cols-2 gap-2 content-start">
+                            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-3 grid grid-cols-2 auto-rows-max gap-2 content-start">
                                 {addable.map(m => (
                                     <button key={m.id} type="button" onClick={() => addItem(m)}
-                                        className="pos-key min-h-[64px] px-3 py-2 rounded-xl border border-pos-line bg-pos-raised text-left">
-                                        <span className="block text-sm font-bold leading-tight line-clamp-2">{m.name}</span>
+                                        className="min-h-[64px] px-3 py-2 rounded-xl border border-pos-line bg-pos-raised text-pos-text text-left">
+                                        <span className="text-sm font-bold leading-tight line-clamp-2">{m.name}</span>
                                         <span className="block text-sm font-semibold text-pos-muted tabular-nums">{money(m.pos_price ?? m.price)}</span>
                                     </button>
                                 ))}
@@ -276,6 +306,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                         <DialogTitle className="text-white text-lg">Edit {kept ? '' : 'Order #'}{orderLabel}</DialogTitle>
                     </DialogHeader>
 
+                    {paidNotice}
                     <div className="grid grid-cols-2 gap-4">
                         {/* Items Section */}
                         <div className="col-span-2">
@@ -285,6 +316,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                                     <div key={idx} className="flex items-center gap-2 bg-gray-600 p-2 rounded-xl">
                                         <div className="flex-1">
                                             <p className="text-white text-sm font-medium">{item.name}</p>
+                                            {optionsText(item.customizations) && <p className="text-gray-300 text-xs">{optionsText(item.customizations)}</p>}
                                             <p className="text-gray-400 text-xs">{money(item.price)}</p>
                                         </div>
                                         <div className="flex items-center gap-1">
@@ -322,13 +354,13 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                         {/* Add Items Section */}
                         <div className="col-span-2">
                             <Label className="text-white mb-2">Add Items</Label>
-                            <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto">
+                            <div className="grid grid-cols-2 auto-rows-max gap-2 max-h-40 overflow-y-auto">
                                 {menuItems.map(item => (
                                     <Button
                                         key={item.id}
                                         onClick={() => addItem(item)}
                                         variant="outline"
-                                        className="bg-gray-700 border-gray-600 text-white hover:bg-gray-600 text-xs h-11"
+                                        className="bg-gray-700 border-gray-600 text-white hover:bg-gray-600 text-xs min-h-11 h-auto py-2 whitespace-normal"
                                     >
                                         {item.name}
                                     </Button>
@@ -337,7 +369,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                         </div>
 
                         {/* Discount: on a bill not sent yet, given at payment instead */}
-                        {kept ? <p className="text-gray-400 text-xs self-end">Discounts need the internet.</p> : <div>
+                        {kept || paid ? <p className="text-gray-400 text-xs self-end">{kept ? 'Discounts need the internet.' : ''}</p> : <div>
                             <Label className="text-white text-sm">Discount ({symbol})</Label>
                             <Input
                                 type="number"
@@ -368,7 +400,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
                         <div className="space-y-2">
                             <div>
                                 <p className="text-gray-400 text-xs">Subtotal</p>
-                                <p className="text-white font-bold">{money(subtotal)}</p>
+                                <p className="text-white font-bold">{money(subtotal)}{charges > 0 ? ` + ${money(charges)} delivery and charges` : ''}</p>
                             </div>
                             <div>
                                 <p className="text-gray-400 text-xs">Total</p>

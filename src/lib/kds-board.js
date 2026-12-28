@@ -185,6 +185,28 @@ export function kitchenStateOf(order) {
     return (k.cycle || '') === kitchenCycle(order) ? k : null;
 }
 
+/**
+ * The newest course round already sent out of the kitchen, '' if none. When the
+ * next course is fired the ticket comes back as new; this is how it knows which
+ * of its lines have gone. record: order.kitchen, or one station's own record.
+ */
+export function finishedCycle(record, cycle) {
+    if (!record || typeof record !== 'object') return '';
+    const earlier = (record.cycle || '') !== cycle && ['ready', 'bumped'].includes(record.stage);
+    return (earlier && record.cycle) || record.done_cycle || '';
+}
+
+/**
+ * Has this line already gone out, in an earlier course? Firing the mains listed
+ * the starters again beside them with nothing to say they were served. Starters
+ * still being cooked when the mains are fired are not out: they stay on the ticket.
+ */
+export function isServedLine(order, item, record = order?.kitchen) {
+    if (item?.fired !== true || !item.fired_at) return false;
+    const done = finishedCycle(record, kitchenCycle(order));
+    return !!done && String(item.fired_at) <= done;
+}
+
 /** Which column the ticket belongs in: 'new' | 'preparing' | 'ready'. */
 export function kitchenStage(order) {
     const k = kitchenStateOf(order);
@@ -234,7 +256,7 @@ export function kitchenAction(order, action, { now = new Date(), by } = {}) {
     const k = kitchenStateOf(order) || {};
     const kiosk = order.order_source === 'kiosk';
     const s = displayStatus(order);
-    const base = { cycle, started_at: k.started_at, ready_at: k.ready_at };
+    const base = { cycle, started_at: k.started_at, ready_at: k.ready_at, done_cycle: finishedCycle(order.kitchen, cycle) };
 
     if (action === 'start') {
         const status = s === 'preparing' ? {}
@@ -394,14 +416,14 @@ export function isHeldItem(order, item) {
 /**
  * "All day": how many of each item the kitchen still has to make, across the
  * tickets given (pass New + Preparing). Held lines are left out - they are not
- * cooking yet. Items with different options are counted together by name, as
+ * cooking yet - and so are courses already sent. Items with different options are counted together by name, as
  * a cook reads it ("8 × Chicken Burger").
  */
 export function allDaySummary(orders = []) {
     const totals = new Map();
     for (const o of orders) {
         for (const it of o?.items || []) {
-            if (isHeldItem(o, it)) continue;
+            if (isHeldItem(o, it) || (it.__served ?? isServedLine(o, it))) continue;
             const name = String(it?.name || 'Item').trim();
             const qty = Number(it?.quantity) || 1;
             totals.set(name, (totals.get(name) || 0) + qty);

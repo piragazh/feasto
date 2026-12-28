@@ -4,6 +4,7 @@ import { AlertTriangle, Info, Loader2 } from 'lucide-react';
 import { tipsByStaff } from '@/lib/pos-money-logic';
 import { useMoney } from '@/lib/MoneyContext';
 import { ordersSince, saleTime } from '@/lib/salesHistory';
+import { useReportConnection } from './POSReportNotice';
 
 /**
  * Tip distribution report.
@@ -53,12 +54,14 @@ export default function POSTipReport({ restaurantId, posTheme = 'dark' }) {
 
     const [range, setRange] = useState('week');
 
-    const { data: orders = [], isLoading, isError } = useQuery({
+    const ordersQuery = useQuery({
         queryKey: ['pos-tip-orders', restaurantId, range],
         queryFn: () => ordersSince(restaurantId, startOf(range)),
         enabled: !!restaurantId,
         refetchInterval: 120000,
     });
+    const { data: orders = [], isLoading, isError } = ordersQuery;
+    const { offline } = useReportConnection(ordersQuery);
 
     const rows = useMemo(() => {
         const start = startOf(range);
@@ -71,6 +74,8 @@ export default function POSTipReport({ restaurantId, posTheme = 'dark' }) {
         { cash: 0, card: 0, total: 0 },
     );
 
+    // With no internet the notice at the top of Reports says so; "none" here would be untrue.
+    if (offline) return null;
     return (
         <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">

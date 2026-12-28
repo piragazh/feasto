@@ -320,6 +320,11 @@
 [data-pos-v2="light"] .text-accent-400 { color: rgb(var(--pos-accent-800, 154 52 18) / var(--tw-text-opacity, 1)); }
 [data-pos-v2="dark"] .text-accent-500 { color: rgb(var(--pos-accent-400, 251 146 60) / var(--tw-text-opacity, 1)); }
 
+/* The classic design keeps its own look, but on the three palest palettes white
+   text on a button was 2.1 to 2.5:1. Those take the darker shade there as well. */
+html.pos-active:not([data-pos-v2]):is([data-pos-palette="teal"], [data-pos-palette="green"], [data-pos-palette="amber"]) .bg-accent-500 { background-color: rgb(var(--pos-accent-700) / var(--tw-bg-opacity, 1)); }
+html.pos-active:not([data-pos-v2]):is([data-pos-palette="teal"], [data-pos-palette="green"], [data-pos-palette="amber"]) .hover\:bg-accent-600:hover { background-color: rgb(var(--pos-accent-800) / var(--tw-bg-opacity, 1)); }
+
 /* ── New POS design (stage 2b): every screen and dialog in the palette ────────
    The POS's 62 files paint surfaces with four hard-coded darks (74 uses) and
    greys that fail contrast (text-gray-400 on white is 2.5:1, text-gray-500 on
@@ -335,6 +340,24 @@
 [data-pos-v2="light"] .bg-gray-50 { background-color: rgb(var(--pos-raised)); }
 [data-pos-v2="light"] .border-gray-200, [data-pos-v2="light"] .border-gray-100 { border-color: rgb(var(--pos-line)); }
 [data-pos-v2="light"] .text-gray-400, [data-pos-v2="light"] .text-gray-500 { color: rgb(var(--pos-muted)); }
+
+/* ── Messages on the till ────────────────────────────────────────────────────
+   They came down over the order types and the tabs, and a tap meant for "Dine In"
+   landed on the message instead. They sit below the bars now, and only a button
+   on a message takes a tap. */
+html.pos-active [data-sonner-toaster][data-y-position="top"] { top: 136px !important; }
+html[data-pos-v2].pos-active [data-sonner-toaster][data-y-position="top"] { top: 72px !important; }
+html.pos-active [data-sonner-toaster], html.pos-active [data-sonner-toast] { pointer-events: none !important; }
+html.pos-active [data-sonner-toast] :is(button, a) { pointer-events: auto !important; }
+
+/* ── The till's own keyboard (OnScreenKeyboard.jsx) ──────────────────────────
+   While it is up, a pop-up sits in the room above it, so the box being typed
+   into and the buttons under it stay in view. */
+:root[data-osk] [role="dialog"][data-state="open"] {
+    top: calc((100dvh - var(--osk-h, 0px)) / 2) !important;
+    max-height: calc(100dvh - var(--osk-h, 0px) - 8px) !important;
+    transition: none !important;   /* it slid for 200ms, and the box was scrolled to before it got there */
+}
 
 /* ── New POS design (stage 3): the option sheet ──────────────────────────────
    POSItemCustomization (the default option sheet) built every choice as a
@@ -456,7 +479,7 @@
 [data-pos-v2] button[role="switch"] > span { background-color: #fff; }
 [data-pos-v2="dark"] .bg-gray-50, [data-pos-v2="dark"] .bg-gray-100 { background-color: rgb(var(--pos-raised)); }
 [data-pos-v2="dark"] .border-gray-100, [data-pos-v2="dark"] .border-gray-200, [data-pos-v2="dark"] .border-gray-300 { border-color: rgb(var(--pos-line)); }
-[data-pos-v2="dark"] .text-gray-900, [data-pos-v2="dark"] .text-black { color: rgb(var(--pos-text)); }
+[data-pos-v2="dark"] .text-gray-900, [data-pos-v2="dark"] .text-black:not(:is([class*="bg-amber-"], [class*="bg-yellow-"], [class*="bg-orange-"], [class*="bg-emerald-"], [class*="bg-cyan-"], [class*="bg-gray-200"])) { color: rgb(var(--pos-text)); }   /* but black ON a bright label stays black: "Not accepted" was 1.9:1 */
 [data-pos-v2] .text-muted-foreground { color: rgb(var(--pos-muted)); }
 [data-pos-v2] .bg-popover { border-color: rgb(var(--pos-line)); }
 [data-pos-v2] [data-placeholder], [data-pos-v2] [data-placeholder] > span { color: rgb(var(--pos-muted)) !important; }

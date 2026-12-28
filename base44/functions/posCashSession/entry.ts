@@ -30,11 +30,18 @@ const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 const REVENUE_STATUSES = ['confirmed', 'preparing', 'ready_for_collection', 'out_for_delivery', 'delivered', 'collected'];
 const countsAsRevenue = (o) => REVENUE_STATUSES.includes(o?.status);
 const isUnpaid = (o) => !o?.payment_status || o.payment_status === 'pending_payment' || o.payment_status === 'failed_payment';
+// notPaidYet mirrors src/lib/pos-table-logic.js: a table's bill, or an online / kiosk / QR cash order not handed over yet.
+const HANDED_OVER = ['collected', 'delivered'];
+function notPaidYet(order) {
+    if (!order || !isUnpaid(order) || ['cancelled', 'refunded', 'refund_requested'].includes(order.status)) return false;
+    if (order.order_type === 'dine_in') return true;
+    return !!order.order_source && order.order_source !== 'pos' && !HANDED_OVER.includes(order.status);
+}
 
 function cashTakenForOrder(order) {
     if (!order || !countsAsRevenue(order)) return { cash: 0, legacy_split: false };
-    // A table bill is not cash until it is paid: its 'cash' is only the field's default.
-    if (order.order_type === 'dine_in' && isUnpaid(order)) return { cash: 0, legacy_split: false };
+    // Not cash until it is paid: its 'cash' only says how it will be, or is the field's default.
+    if (notPaidYet(order)) return { cash: 0, legacy_split: false };
     if (order.cash_amount !== undefined && order.cash_amount !== null) {
         return { cash: r2(order.cash_amount), legacy_split: false };
     }
@@ -44,9 +51,10 @@ function cashTakenForOrder(order) {
     return { cash: r2(Number(order.total || 0) + Number(order.tip_amount || 0)), legacy_split: false };
 }
 
-// A table pays after it orders, often in a later session: its payment time decides.
+// A table pays after it orders, and an online cash order when it is handed over,
+// often in a later session: the payment time decides.
 function paidAt(order) {
-    return (order?.order_type === 'dine_in' && order.payment_confirmed_at)
+    return order?.payment_confirmed_at
         || (order?.offline_created && order.offline_created_at) || order?.created_date || null;
 }
 
@@ -188,7 +196,17 @@ Deno.serve(async (req) => {
         // ── status ───────────────────────────────────────────────────────────
         if (action === 'status') {
             const open = await findOpen();
-            return Response.json({ session: open ? blindView(open) : null });
+            // Counts still waiting for a manager, on any till here - for whoever may
+            // sign them off. They used to be on screen only until the person who
+            // counted left it, so the manager who had to sign never saw them.
+            let awaiting = [];
+            const restaurants = staff ? await base44.asServiceRole.entities.Restaurant.filter({ id: restaurant_id }) : [];
+            if (staff && roleHas(restaurants?.[0]?.role_permissions, staff.role, 'eod.run')) {
+                awaiting = (await base44.asServiceRole.entities.CashSession.filter({ restaurant_id, status: 'closed', needs_sign_off: true }, '-closed_at', 10) || [])
+                    .map(c => ({ id: c.id, terminal: c.terminal, closed_at: c.closed_at, closed_by_name: c.closed_by_name, own: !!c.closed_by_staff_id && c.closed_by_staff_id === staff.staff_id,
+                        counted_cash: c.counted_cash, expected_cash: c.expected_cash, variance: c.variance }));
+            }
+            return Response.json({ session: open ? blindView(open) : null, awaiting_sign_off: awaiting });
         }
 
         // ── open ─────────────────────────────────────────────────────────────
@@ -324,14 +342,26 @@ Deno.serve(async (req) => {
             if (s.status !== 'closed') return Response.json({ error: 'Close the session before signing it off' }, { status: 409 });
 
             const restaurants = await base44.asServiceRole.entities.Restaurant.filter({ id: restaurant_id });
-            if (!staff || !roleHas(restaurants?.[0]?.role_permissions, staff.role, 'eod.run')) {
+            const holds = (role) => roleHas(restaurants?.[0]?.role_permissions, role, 'eod.run');
+            const counter = s.closed_by_staff_id || null;
+            // Who is signing: a manager's own number and PIN given on this screen
+            // (posAuthorizeAction, which has checked their role), else whoever is
+            // signed in. A drawer counted with nobody signed in belongs to the
+            // account holder: a shop without staff has no other manager to ask.
+            const given = await verifyStaffSession(body.override, restaurant_id);
+            const byOverride = given?.kind === 'override' && given.permission === 'eod.run' && given.approver_id;
+            let signer = null;
+            if (byOverride) signer = { id: given.approver_id, name: given.approver_name };
+            else if (staff && staff.kind !== 'override' && holds(staff.role)) signer = { id: staff.staff_id, name: staff.staff_name };
+            else if (!staff && !counter) signer = { id: undefined, name: user.full_name || user.email };
+            if (!signer) {
                 return Response.json({
                     error: 'A manager must sign off this variance.',
                     requires_override: true, permission: 'eod.run',
                 }, { status: 403 });
             }
             // Someone must not be able to sign off a variance on their own count.
-            if (s.closed_by_staff_id && s.closed_by_staff_id === staff.staff_id) {
+            if (counter && counter === signer.id) {
                 return Response.json({
                     error: 'A different manager must sign off a variance on your own count.',
                 }, { status: 403 });
@@ -341,13 +371,14 @@ Deno.serve(async (req) => {
             }
             const signed = await base44.asServiceRole.entities.CashSession.update(s.id, {
                 needs_sign_off: false,
-                signed_off_by_staff_id: staff.staff_id,
-                signed_off_by_name: staff.staff_name,
+                signed_off_by_staff_id: signer.id,
+                signed_off_by_name: signer.name,
                 sign_off_note: String(note).trim().slice(0, 500),
                 signed_off_at: new Date().toISOString(),
             });
             await audit(base44, {
                 restaurant_id, action: 'cash.sign_off', outcome: 'allowed', ...who,
+                ...(byOverride ? { authorised_by_staff_id: signer.id, authorised_by_name: signer.name } : {}),
                 amount: s.variance, terminal: String(s.terminal),
                 detail: `Signed off ${P}${Number(s.variance || 0).toFixed(2)} variance: ${String(note).trim().slice(0, 200)}`,
             });

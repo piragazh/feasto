@@ -4,7 +4,7 @@ import * as tested from '../src/lib/pos-schedule-logic.js';
 // Pull the mirrored functions out of the Deno handler and evaluate them.
 // Every backend function that prices by schedule carries its own copy - they
 // are self-contained on this platform. Each copy is checked independently.
-const MIRRORS = ['posCreateOrder', 'syncOfflineOrder'];
+const MIRRORS = ['posCreateOrder', 'syncOfflineOrder', 'posUpdateOrder'];
 const loadMirror = (fn) => {
   const src = fs.readFileSync(new URL(`../base44/functions/${fn}/entry.ts`, import.meta.url), 'utf8');
   const start = src.indexOf("const SCHEDULE_TZ = 'Europe/London';");

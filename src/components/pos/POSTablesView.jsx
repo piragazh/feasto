@@ -3,7 +3,8 @@ import useTableDrag from './useTableDrag';
 import { base44 } from '@/api/base44Client';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from "@/components/ui/button";
-import { Users, Settings, Grid3x3, LayoutGrid, ArrowLeft, UtensilsCrossed, ArrowRightLeft, Ban, Edit2, CreditCard, Move, Check, Plus } from 'lucide-react';
+import { Users, Settings, Grid3x3, LayoutGrid, ArrowLeft, UtensilsCrossed, ArrowRightLeft, Ban, Edit2, CreditCard, Move, Check, Plus, Combine } from 'lucide-react';
+import { optionsText } from '@/lib/item-options-text';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { tableTint } from '@/lib/posTileColors';
 import { PosScreenHeader, PosSegmented, PosButton, PosBadge } from './POSUIKit';
@@ -15,7 +16,7 @@ import OrderEditDialog from './OrderEditDialog';
 import VoidOrderDialog from './VoidOrderDialog';
 import POSPayment from './POSPayment';
 import { useMoney } from '@/lib/MoneyContext';
-import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue, minutesSeated, seatedTone, formatSeated, floorSummary } from '@/lib/pos-table-logic';
+import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue, joinedTables, joinedName, joinedBill, minutesSeated, seatedTone, formatSeated, floorSummary } from '@/lib/pos-table-logic';
 import SeatTableDialog from './SeatTableDialog';
 import { usePosStaff } from '@/lib/PosStaffContext';
 import usePermissionGate from '@/lib/usePermissionGate';
@@ -26,11 +27,21 @@ import { useOfflineSyncState } from './POSOfflineSyncBanner';
 import { isConnectionProblem } from '@/lib/tillOffline';
 import { staffErrorMessage } from '@/lib/function-errors';
 import { settleTableBill } from '@/lib/settleTable';
-import { loadTables, refreshTillTables, releasePaidTable, saveTable, useTableBills } from '@/lib/tillTables';
+import { loadTables, refreshTillTables, saveTable, useTableBills } from '@/lib/tillTables';
 
 const TABLE_W = 90;
 const TABLE_H = 90;
 const NO_ORDERS = [];
+
+/** On a table's tile: which tables it is joined to. The bill shown is for all of them. */
+function JoinedLine({ others, v2, short = false }) {
+    const names = others.map(tb => tb.table_number).join(', ');
+    return (
+        <p className={`flex items-center justify-center gap-1 px-1 text-center leading-tight ${v2 ? 'pos-tile-ink text-xs font-bold' : 'text-accent-300 text-[11px] font-semibold'}`}>
+            {!short && <Combine className="h-3 w-3 flex-shrink-0" aria-hidden="true" />}<span className="truncate">{short ? '+' : 'with'} {names}</span>
+        </p>
+    );
+}
 
 export default function POSTablesView({ restaurantId, posTheme = 'dark', restaurant = null, onStartOrder = null }) {
     const { money } = useMoney();
@@ -136,7 +147,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                 await updateRecord('RestaurantTable', id, { position });
                 await refetchTables();
             } catch (e) {
-                toast.error('Could not save the table position: ' + (e?.message || 'unknown error'));
+                toast.error('Could not save the table position: ' + staffErrorMessage(e, 'try again'));
             }
         },
     });
@@ -246,10 +257,13 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     };
 
     const getTableOrders = (tableId) => tableOrders.filter(o => o.table_id === tableId);
-    // What is still OWED on the table. An order already paid at the counter
+    // What a bill still OWES is tableAmountDue: an order already paid at the counter
     // stays on the table until served, but is never charged a second time.
-    const getTableTotal = (tableId) => tableAmountDue(getTableOrders(tableId));
     const hasReadyFood = (tableId) => getTableOrders(tableId).some(o => o.status === 'ready_for_collection');
+    // Tables joined together are one party with one bill, whichever is tapped.
+    const partyTables = (table) => joinedTables(tables, tables.find(tb => tb.id === table.id) || table);
+    const partyOrders = (table) => joinedBill(tables, tables.find(tb => tb.id === table.id) || table, tableOrders);
+    const joinedTo = (table) => partyTables(table).slice(1);
 
     // New design: a table takes its status colour the way a menu tile takes its
     // category's (pos-tint-*). Free green, in use orange, booked blue, to clean amber.
@@ -280,18 +294,20 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
 
     const shapeClass = (shape) => shape === 'round' ? 'rounded-full' : shape === 'rect' ? 'rounded-xl' : 'rounded-xl';
 
-    // The payment screen has already saved the bill (onSettleBill below). What is
-    // left: finish any order on the table that was paid at the counter earlier,
-    // and free the table.
-    const handlePaymentComplete = async () => {
-        const paidEarlier = tableOrders.filter(o => o.table_id === viewingTable.id && !isUnpaid(o));
+    // Saves the payment and frees the table and any joined to it (settleTableBill), as
+    // it is paid - not on "New sale": the next guests may be sitting there by then.
+    // Also finishes any order on the table that was paid at the counter earlier.
+    const settleBill = async (payment, party) => {
+        const paidEarlier = partyOrders(viewingTable).filter(o => !isUnpaid(o));
+        const result = await settleTableBill({ restaurantId, table: viewingTable, tables: party, terminal, payment, staffId: activeStaffMember?.id });
         for (const order of paidEarlier) {
             try { await updateRecord('Order', order.id, { status: 'delivered' }); }
             catch (e) { console.warn('[POS-TABLE] could not finish paid order', order.id, e?.message || e); }
         }
-        // Free the table — mark as needs_cleaning so staff can reset it
-        try { await releasePaidTable(restaurantId, viewingTable.id); }
-        catch { /* non-blocking — table cleanup can be done manually */ }
+        return result;
+    };
+
+    const handlePaymentComplete = async () => {
         toast.success('Payment completed!');
         setShowPayment(false);
         setViewingTable(null);
@@ -302,14 +318,15 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     // ── Payment View ─────────────────────────────────────────────────────────
     if (showPayment && viewingTable) {
         // Charge only what is unpaid on the table.
-        const ordersForTable = tableOrders.filter(o => o.table_id === viewingTable.id && isUnpaid(o));
+        const party = partyTables(viewingTable);
+        const ordersForTable = partyOrders(viewingTable).filter(isUnpaid);
         const total = tableAmountDue(ordersForTable);
         const allItems = ordersForTable.flatMap(o => o.items || []);
         return (
             <div className="flex flex-col h-full min-h-0">
                 {/* New design: the payment screen has its own title and Edit button. */}
                 {!v2 && <div className="flex items-center justify-between mb-4">
-                    <h2 className={`${t.text} font-bold text-2xl`}>{viewingTable.table_number} – Payment</h2>
+                    <h2 className={`${t.text} font-bold text-2xl`}>{joinedName(party)} – Payment</h2>
                     <Button onClick={() => { setShowPayment(false); setViewingTable(null); }} variant="outline" className={t.backBtn}>Back</Button>
                 </div>}
                 {/* skipOrderCreation is ESSENTIAL here.
@@ -321,12 +338,12 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     existingOrderIds lets the receipt and cash-drawer path
                     reference the real orders. */}
                 <POSPayment
-                    ticketTitle={viewingTable.table_number}
+                    ticketTitle={joinedName(party)}
                     cart={allItems}
                     cartTotal={total}
                     skipOrderCreation
                     existingOrderIds={ordersForTable.map(o => o.id)}
-                    onSettleBill={(payment) => settleTableBill({ restaurantId, table: viewingTable, terminal, payment, staffId: activeStaffMember?.id })}
+                    onSettleBill={(payment) => settleBill(payment, party)}
                     onPaymentComplete={handlePaymentComplete}
                     onBackToCart={() => { setShowPayment(false); setViewingTable(null); }}
                     restaurantId={restaurantId}
@@ -342,8 +359,10 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     // Shows exactly what is on the table before any money is taken, so a wrong
     // table can be spotted and corrected rather than served or voided.
     if (viewingTable && !showPayment) {
-        const ordersForTable = getTableOrders(viewingTable.id);
-        const total = getTableTotal(viewingTable.id);
+        const party = partyTables(viewingTable);
+        const ordersForTable = partyOrders(viewingTable);
+        const total = tableAmountDue(ordersForTable);
+        const seats = party.reduce((n, tb) => n + (Number(tb.capacity) || 0), 0);
         const otherTables = tables.filter(tb => tb.id !== viewingTable.id && tb.is_active !== false);
 
         return (
@@ -351,16 +370,16 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                 {v2 ? (
                     <PosScreenHeader
                         icon={UtensilsCrossed}
-                        title={viewingTable.table_number}
-                        subtitle={`${ordersForTable.length} order${ordersForTable.length !== 1 ? 's' : ''} · ${viewingTable.capacity} seats`}
+                        title={joinedName(party)}
+                        subtitle={`${ordersForTable.length} order${ordersForTable.length !== 1 ? 's' : ''} · ${seats} seats${party.length > 1 ? ' · one bill' : ''}`}
                         actions={<PosButton variant="secondary" size="lg" icon={ArrowLeft} onClick={() => setViewingTable(null)}>All tables</PosButton>}
                     />
                 ) : (
                 <div className="flex items-center justify-between flex-shrink-0">
                     <div>
-                        <h2 className={`${t.text} font-bold text-2xl`}>{viewingTable.table_number}</h2>
+                        <h2 className={`${t.text} font-bold text-2xl`}>{joinedName(party)}</h2>
                         <p className={`${t.textSub} text-xs`}>
-                            {ordersForTable.length} order{ordersForTable.length !== 1 ? 's' : ''} · {viewingTable.capacity} seats
+                            {ordersForTable.length} order{ordersForTable.length !== 1 ? 's' : ''} · {seats} seats{party.length > 1 ? ' · one bill' : ''}
                         </p>
                     </div>
                     <Button onClick={() => setViewingTable(null)} variant="outline" className={`${t.backBtn} h-11 px-4`}>Back</Button>
@@ -373,6 +392,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                             <div className="flex items-center justify-between mb-2">
                                 <span className={`${t.text} ${v2 ? 'font-extrabold text-base' : 'font-semibold text-sm'} flex items-center gap-2`}>
                                     {order.order_number ? `#${order.order_number}` : order.kept_on_till ? 'New order' : `#${order.id.slice(-6)}`}
+                                    {party.length > 1 && <PosBadge>{order.table_number || party.find(tb => tb.id === order.table_id)?.table_number}</PosBadge>}
                                     {order.kept_on_till && <PosBadge tone="warning">Waiting to sync</PosBadge>}
                                     {order.status === 'ready_for_collection' && <PosBadge tone="success">Ready to serve</PosBadge>}
                                     {!isUnpaid(order) && <PosBadge tone="info">Paid</PosBadge>}
@@ -382,9 +402,15 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                             <div className="space-y-1 mb-3">
                                 {(order.items || []).map((it, i) => (
                                     <div key={i} className={`flex items-center justify-between gap-2 ${v2 ? 'text-pos-text text-sm font-semibold py-0.5' : `${t.textSub} text-xs`}`}>
-                                        <span className="truncate pr-1 flex-1 min-w-0">
-                                            {it.quantity}x {it.name}
-                                            {it.fired && <span className="ml-1 text-green-500">✓</span>}
+                                        <span className="pr-1 flex-1 min-w-0">
+                                            <span className="block truncate">
+                                                {it.quantity}x {it.name}
+                                                {it.fired && <span className="ml-1 text-green-500">✓</span>}
+                                            </span>
+                                            {/* Two pizzas on one bill are told apart by what was chosen with them. */}
+                                            {[optionsText(it.customizations), it.specialInstructions].filter(Boolean).map((line, k) => (
+                                                <span key={k} className={`block ${v2 ? 'text-pos-muted text-sm font-medium' : `${t.textMuted} text-[11px]`}`}>{line}</span>
+                                            ))}
                                         </span>
                                         {/* Course and seat, set per line. Changing them
                                             goes through posCourseUpdate, which can only
@@ -407,7 +433,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                             {Array.from({ length: Math.max(Number(viewingTable.capacity) || 0, 8) }, (_, n) => n + 1)
                                                 .map(n => <option key={n} value={n}>Seat {n}</option>)}
                                         </select></>}
-                                        <span className="tabular-nums flex-shrink-0 w-14 text-right">{money((Number(it.price || 0) * (it.quantity || 1)))}</span>
+                                        <span className="tabular-nums flex-shrink-0 min-w-14 whitespace-nowrap text-right">{money((Number(it.price || 0) * (it.quantity || 1)))}</span>
                                     </div>
                                 ))}
 
@@ -520,6 +546,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                         onClose={() => setEditingOrder(null)}
                         onUpdate={async () => { await refreshTillTables(); await refetchAll(); }}
                         restaurantId={restaurantId}
+                        restaurant={restaurant}
                     />
                 )}
 
@@ -535,10 +562,10 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                             await refetchTableOrders();
                             await refetchTables();
                             // If that was the last order, the table is free again.
-                            const left = getTableOrders(viewingTable.id).filter(o => o.id !== voidingOrder.id);
+                            const left = partyOrders(viewingTable).filter(o => o.id !== voidingOrder.id);
                             if (left.length === 0) {
                                 try {
-                                    await saveTable(restaurantId, viewingTable.id, {
+                                    await saveTable(restaurantId, voidingOrder.table_id || viewingTable.id, {
                                         status: 'available',
                                         current_order_id: null,
                                     });
@@ -707,15 +734,20 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     )}
                     {tables.map((table, idx) => {
                         const pos = positionOf(table, { x: (idx % 6) * 110 + 20, y: Math.floor(idx / 6) * 110 + 20 });
-                        const orders = getTableOrders(table.id);
-                        const total = getTableTotal(table.id);
+                        const orders = partyOrders(table);
+                        const total = tableAmountDue(orders);
                         const hasOrders = orders.length > 0;
                         const w = (table.shape === 'rect') ? 130 : TABLE_W;
+                        // A 90px tile holds the name and three lines above the gear button. What
+                        // it owes comes first: the seat count and "2 orders" give way to it.
+                        const joined = joinedTo(table).length > 0;
+                        const showSeats = minutesSeated(table, now) != null || (!hasOrders && table.status !== 'needs_cleaning');
 
                         return (
                             <div
                                 key={table.id}
-                                className={`absolute flex flex-col items-center justify-center border-2 select-none transition-all ${shapeClass(table.shape || 'square')} ${floorPlanStatusColor(table.status, hasOrders)} ${editLayout ? (draggingId === table.id ? 'shadow-2xl z-20 scale-105 ring-2 ring-accent-500' : 'ring-1 ring-accent-500/50') : 'cursor-pointer hover:scale-105'}`}
+                                data-table={table.id}
+                                className={`absolute flex flex-col items-center justify-center pb-3 border-2 select-none transition-all ${shapeClass(table.shape || 'square')} ${floorPlanStatusColor(table.status, hasOrders)} ${editLayout ? (draggingId === table.id ? 'shadow-2xl z-20 scale-105 ring-2 ring-accent-500' : 'ring-1 ring-accent-500/50') : 'cursor-pointer hover:scale-105'}`}
                                 style={{ left: `${pos.x}px`, top: `${pos.y}px`, width: `${w}px`, height: `${TABLE_H}px`, ...(dragStyle || {}), transition: draggingId === table.id ? 'none' : undefined }}
                                 {...dragBind(table, { w, h: TABLE_H })}
                                 onClick={() => { if (editLayout) return; openTable(table, hasOrders); }}
@@ -740,6 +772,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                 </Button>
 
                                 <p className={`${t.text} ${v2 ? 'text-lg font-extrabold' : 'font-bold text-sm'} text-center leading-tight px-1`}>{table.table_number}</p>
+                                {joined && <JoinedLine others={joinedTo(table)} v2={v2} short />}
                                 {table.assigned_server && (
                                     <div className={`flex items-center gap-0.5 ${v2 ? 'text-pos-muted text-sm font-semibold' : 'text-indigo-300 text-[11px]'} mt-0.5`}>
                                         <Users className="h-3 w-3" /><span className="truncate max-w-[70px]">{table.assigned_server}</span>
@@ -747,14 +780,14 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                 )}
                                 {hasOrders ? (
                                     <>
-                                        <p className={`${v2 ? 'pos-tile-ink text-sm font-bold' : 'text-accent-300 text-[11px]'} mt-0.5`}>{orders.length} order{orders.length !== 1 ? 's' : ''}</p>
+                                        {!joined && <p className={`${v2 ? 'pos-tile-ink text-sm font-bold' : 'text-accent-300 text-[11px]'} mt-0.5`}>{orders.length} order{orders.length !== 1 ? 's' : ''}</p>}
                                         <p className={`${t.text} font-bold text-sm`}>{money(total)}</p>
                                         {hasReadyFood(table.id) && <p className="text-[11px] font-bold pos-tone-text-success text-green-500">Food ready</p>}
                                     </>
                                 ) : (
-                                    <p className={`${v2 ? 'pos-tile-ink text-xs font-bold' : `${t.textSub} text-[11px]`} capitalize mt-0.5`}>{table.status?.replace('_', ' ')}</p>
+                                    <p className={`${v2 ? 'pos-tile-ink text-xs font-bold' : `${t.textSub} text-[11px]`} capitalize text-center leading-tight mt-0.5`}>{table.status?.replace('_', ' ')}</p>
                                 )}
-                                <SeatedLine table={table} />
+                                {showSeats && <SeatedLine table={table} />}
                             </div>
                         );
                     })}
@@ -773,13 +806,14 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     )}
                     <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
                         {tables.map(table => {
-                            const orders = getTableOrders(table.id);
-                            const total = getTableTotal(table.id);
+                            const orders = partyOrders(table);
+                            const total = tableAmountDue(orders);
                             const hasOrders = orders.length > 0;
 
                             return (
                                 <div
                                     key={table.id}
+                                    data-table={table.id}
                                     className={`aspect-square ${v2 ? 'rounded-2xl p-3' : 'rounded-xl p-2'} flex flex-col relative border-2 transition-all cursor-pointer hover:opacity-90 ${statusColor(table.status)}`}
                                     onClick={() => openTable(table, hasOrders)}
                                 >
@@ -795,6 +829,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                     </Button>
                                     <div className="flex-1 flex flex-col items-center justify-center">
                                         <p className={`${t.text} ${v2 ? 'text-2xl font-extrabold' : 'font-bold text-sm'} text-center leading-tight`}>{table.table_number}</p>
+                                        {joinedTo(table).length > 0 && <JoinedLine others={joinedTo(table)} v2={v2} />}
                                         {table.assigned_server && (
                                             <div className="flex items-center gap-0.5 text-indigo-400 text-[11px]">
                                                 <Users className="h-3 w-3" /><span className="truncate max-w-[60px]">{table.assigned_server}</span>

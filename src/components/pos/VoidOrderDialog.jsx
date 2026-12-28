@@ -14,6 +14,8 @@ import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { usePosStaff } from '@/lib/PosStaffContext';
 import { staffErrorMessage } from '@/lib/function-errors';
+import { moneyToGiveBack } from '@/lib/pos-cash-logic';
+import { isUnpaid } from '@/lib/pos-table-logic';
 import { changePendingTableOrder } from './POSOfflineDB';
 
 const REASON_CODES = [
@@ -34,6 +36,12 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
     const [reasonCode, setReasonCode] = useState('');
     const [reasonNote, setReasonNote] = useState('');
     const [isVoiding, setIsVoiding] = useState(false);
+    const back = moneyToGiveBack(order);
+    const giveBack = [
+        back.cash > 0 && `Give ${money(back.cash)} back in cash.`,
+        back.card > 0 && `Refund ${money(back.card)} on your card machine.`,
+    ].filter(Boolean).join(' ');
+    const refundedOnline = !giveBack && ['card', 'apple_pay', 'google_pay'].includes(order?.payment_method) && !isUnpaid(order || {});
 
     const handleVoid = async () => {
         if (!reasonCode) {
@@ -66,8 +74,9 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
                 const d = result.data;
                 if (d.refund_error) toast.warning(d.refund_error, { duration: 10000 });
                 else if (d.refunded) toast.success('Order voided. The customer has been refunded.');
-                else if (d.refund_on_card_machine) toast.success('Order voided. Refund the customer on your card machine.', { duration: 8000 });
-                else toast.success('Order voided successfully');
+                else if (giveBack) toast.warning(`Order voided. ${giveBack}`, { duration: 15000 });
+                else if (d.refund_on_card_machine) toast.warning('Order voided. Refund the customer on your card machine.', { duration: 15000 });
+                else toast.success('Order voided');
                 setReasonCode('');
                 setReasonNote('');
                 onUpdate?.();
@@ -97,10 +106,13 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
                     </AlertDialogTitle>
                     <AlertDialogDescription>
                         Voiding {order?.kept_on_till ? <strong>an order not sent yet</strong> : <>order <strong>#{order?.order_number || order?.id?.slice(0, 8)}</strong></>} ({money((order?.total || 0))}).
-                        {order?.payment_method === 'card' && (
-                            <span className="block mt-2 text-accent-400 font-medium">
-                                Card payment detected — refund will be flagged for admin review.
+                        {giveBack && (
+                            <span className={`block mt-3 rounded-xl px-4 py-3 text-base font-bold ${v2 ? 'pos-tone-warning' : 'bg-amber-500/15 text-amber-500 border border-amber-500/40'}`}>
+                                This order is paid. {giveBack}
                             </span>
+                        )}
+                        {refundedOnline && (
+                            <span className="block mt-3 font-semibold">Paid online: the refund goes back to the customer&apos;s card by itself.</span>
                         )}
                     </AlertDialogDescription>
                 </AlertDialogHeader>

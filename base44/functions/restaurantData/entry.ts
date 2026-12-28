@@ -128,6 +128,31 @@ function clean(entity, data) {
     return out;
 }
 
+/**
+ * A staff number is what people type to sign in, so it is theirs alone, and only
+ * digits: the sign-in pad has nothing else. Two people with one number meant the
+ * second was signed in as the first, and their sales and voids went to them.
+ * Trims it in place. Returns what is wrong, or null.
+ */
+async function staffNumberProblem(db, data, restaurantId, existing) {
+    if (!('staff_number' in data)) return null;
+    data.staff_number = String(data.staff_number ?? '').trim();
+    const number = data.staff_number;
+    if (!number || number === String(existing?.staff_number ?? '').trim()) return null;
+    if (!/^\d{3,6}$/.test(number)) return { status: 400, error: 'A staff number is 3 to 6 digits: staff type it on a number pad.' };
+    const others = (await db.StaffMember.filter({ restaurant_id: restaurantId }) || []).filter((s) => s.id !== existing?.id);
+    const holder = others.find((s) => String(s.staff_number ?? '').trim() === number);
+    if (!holder) return null;
+    const taken = new Set(others.map((s) => String(s.staff_number ?? '').trim()));
+    let free = Number(number) + 1;
+    while (taken.has(String(free).padStart(number.length, '0'))) free += 1;
+    return { status: 409, error: `Number ${number} is already ${holder.full_name || "someone else's"}${holder.full_name ? "'s" : ''}. Choose another, for example ${String(free).padStart(number.length, '0')}.` };
+}
+
+/** Managers approve voids, discounts and refunds with their PIN. One without a PIN could be signed in as by anybody. */
+const managerNeedsPin = (after) => after.role === 'manager' && after.is_active !== false && !after.pin_hash && !after.pin;
+const MANAGER_PIN_ERROR = 'A manager needs a 4-digit PIN: it is what approves voids and refunds. Add one and save again.';
+
 /** The PIN part of a staff write: '' or absent = leave as it is. */
 async function pinFields(rawPin) {
     if (rawPin === undefined || rawPin === null || rawPin === '') return { ok: true, fields: {} };
@@ -225,6 +250,13 @@ async function recordRefundChange(base44, before, data, user) {
         // The order is already saved: never report that as failed because of the record.
         console.warn('[AUDIT] Could not save the refund record:', e?.message);
     }
+}
+
+/** A phone number as orders may hold it: 07700…, +447700…, 447700… (UK and Sri Lanka). */
+function phoneSpellings(raw) {
+    const digits = String(raw).replace(/\D/g, '').replace(/^00/, '');
+    const local = /^(44|94)\d{9,10}$/.test(digits) ? digits.slice(2) : digits.replace(/^0/, '');
+    return [...new Set([String(raw).trim(), digits, `0${local}`, ...['44', '94'].flatMap((cc) => [`+${cc}${local}`, `${cc}${local}`])])];
 }
 
 const deny = (msg = 'You do not manage this restaurant') => Response.json({ error: msg }, { status: 403 });
@@ -379,6 +411,12 @@ Deno.serve(async (req) => {
             const q = { restaurant_id };
             if (typeof phone === 'string' && phone.trim()) q.phone_number = phone.trim();
             const rows = await db.Customer.filter(q, '-created_date', limit);
+            // One person was looked up: say how many orders they have had. Nothing ever
+            // counted them on the customer record, so the till said "0" for everybody.
+            if (q.phone_number && rows?.length) {
+                const orders = await db.Order.filter({ restaurant_id, phone: { $in: phoneSpellings(q.phone_number) } }, '-created_date', 500).catch(() => null);
+                if (orders) rows[0].order_count = orders.filter((o) => !['cancelled', 'refunded', 'pending'].includes(o.status)).length;
+            }
             return Response.json({ customers: rows || [] });
         }
 
@@ -411,6 +449,9 @@ Deno.serve(async (req) => {
                 const p = await pinFields(body.data?.pin);
                 if (!p.ok) return Response.json({ error: p.error }, { status: 400 });
                 Object.assign(data, p.fields);
+                const wrong = await staffNumberProblem(db, data, data.restaurant_id, null);
+                if (wrong) return Response.json({ error: wrong.error }, { status: wrong.status });
+                if (managerNeedsPin(data)) return Response.json({ error: MANAGER_PIN_ERROR }, { status: 400 });
             }
             const created = await table.create(data);
             return Response.json({ record: out(created) });
@@ -436,10 +477,19 @@ Deno.serve(async (req) => {
             const p = await pinFields(body.data?.pin);
             if (!p.ok) return Response.json({ error: p.error }, { status: 400 });
             Object.assign(data, p.fields);
+            const wrong = await staffNumberProblem(db, data, data.restaurant_id || existing.restaurant_id, existing);
+            if (wrong) return Response.json({ error: wrong.error }, { status: wrong.status });
+            if (managerNeedsPin({ ...existing, ...data })) return Response.json({ error: MANAGER_PIN_ERROR }, { status: 400 });
         }
         if (entity === 'Order') {
             const handled = await paidOrderChange(base44, existing, data, user);
             if (handled) return handled;
+        }
+        // Cash taken as the order is handed over: when decides which drawer it is counted
+        // in (posCashSession). This server's clock, never the till's.
+        if (entity === 'Order') {
+            delete data.payment_confirmed_at;
+            if (data.payment_status === 'payment_confirmed' && existing.payment_status !== 'payment_confirmed' && existing.payment_method === 'cash') data.payment_confirmed_at = new Date().toISOString();
         }
         const updated = await table.update(id, data);
         if (entity === 'Order') await recordRefundChange(base44, existing, data, user);

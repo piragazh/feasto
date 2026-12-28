@@ -64,6 +64,21 @@ export function isNetworkError(err) {
 }
 
 /**
+ * The server broke while saving (500), as opposed to saying no. What was sent may
+ * be saved or not, so it is kept on the till and sent again under the same id,
+ * which the server recognises. The cashier was told "Sale NOT saved: Please try
+ * again" with the money taken, and trying again made a second sale.
+ * A 500 with a code of its own (PART_SAVED) says what to do, so it is an answer.
+ */
+export function isServerFault(err) {
+    const response = err?.originalError?.response || err?.response;
+    const status = err?.status || err?.statusCode || response?.status;
+    // axios puts a code of its own on every failure (ERR_BAD_RESPONSE): that is not the server speaking.
+    const said = err?.data?.code || response?.data?.code || (/^ERR_/.test(err?.code || '') ? '' : err?.code);
+    return status === 500 && !said;
+}
+
+/**
  * Verifies the backend is genuinely reachable, rather than trusting
  * navigator.onLine. Use for status indicators and before actions that must
  * not silently half-complete.

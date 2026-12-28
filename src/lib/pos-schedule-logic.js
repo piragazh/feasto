@@ -132,3 +132,19 @@ export function scheduledPrice(basePrice, item, date = new Date(), timeZone = DE
     }
     return best;
 }
+
+/**
+ * The menu as it is sold at this moment, for the sales screen and the Edit
+ * window: items outside their hours are marked unavailable, and an item in a
+ * timed offer carries that price as pos_price (_base_price keeps the usual one).
+ */
+export function menuAsSoldNow(items, date = new Date(), timeZone = DEFAULT_TIMEZONE) {
+    return (items || []).map(item => {
+        if (!isItemAvailableNow(item, date, timeZone)) return { ...item, is_available: false, _scheduled_out: true };
+        const base = item.pos_price != null ? item.pos_price : item.price;
+        const timed = scheduledPrice(base, item, date, timeZone);
+        if (!(timed < base)) return item;
+        const active = (item.price_windows || []).find(w => Number(w.price) === timed);
+        return { ...item, pos_price: timed, _base_price: base, _price_label: active?.label || 'Offer' };
+    });
+}

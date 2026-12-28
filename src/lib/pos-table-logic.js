@@ -26,6 +26,35 @@ export const isUnpaid = (order) =>
     !order?.payment_status || order.payment_status === 'pending_payment' || order.payment_status === 'failed_payment';
 
 /**
+ * Taken, but the money has not come in yet - so it is not takings, and not cash
+ * in the drawer. Its payment_method reads 'cash' only because it WILL be paid so.
+ *  - a table's bill, until it is paid on the Tables screen;
+ *  - an online, kiosk or QR order to be paid in cash, until it is handed over
+ *    (the server then marks it paid). End of Day counted these as cash collected.
+ * A counter sale is paid as it is rung up; old ones never had a payment status.
+ */
+const HANDED_OVER = ['collected', 'delivered'];
+export function notPaidYet(order) {
+    if (!order || !isUnpaid(order) || ['cancelled', 'refunded', 'refund_requested'].includes(order.status)) return false;
+    if (order.order_type === 'dine_in') return true;
+    return !!order.order_source && order.order_source !== 'pos' && !HANDED_OVER.includes(order.status);
+}
+
+/** Tables in the order staff count them: 1, 2, 10, then the named ones. */
+export const inTableOrder = (tables) => [...(tables || [])].sort((a, b) =>
+    String(a?.table_number ?? '').localeCompare(String(b?.table_number ?? ''), 'en', { numeric: true, sensitivity: 'base' }));
+
+/**
+ * What a table is called on screen. Tables are saved as "2", "T2", "Table 2" or by
+ * name ("Terrace 1"), and putting "Table" in front of them all read "Table Table 2".
+ */
+export function tableLabel(number, short = false) {
+    const name = String(number ?? '').trim();
+    const digits = name.replace(/^t(able)?\s*(?=\d)/i, '');
+    return /^\d/.test(digits) ? `${short ? 'T' : 'Table '}${digits}` : name;
+}
+
+/**
  * Does this order still sit on its table?
  * Open kitchen stage, OR an unpaid dine-in order that is not cancelled - so a
  * bill can never fall off the floor plan before it has been paid.
@@ -53,6 +82,30 @@ export function tableBills(openOrders, keptRecords, paidIds) {
     const known = new Set(openOrders.map(o => o.offline_id).filter(Boolean));
     return [...openOrders, ...keptRecords.filter(r => !r.void && !known.has(r.offline_id)).map(keptTableOrder)]
         .filter(o => !paidIds.has(o.id) && !paidIds.has(o.offline_id));
+}
+
+/**
+ * The tables one party has: this one first, then every table joined to it,
+ * directly or through another. Joining only drew a line between tables before;
+ * each kept its own bill, and nothing separated them once the party had paid.
+ */
+export function joinedTables(tables, table) {
+    const all = (tables || []).filter(t => t && t.is_active !== false);
+    const group = [table];
+    const linked = (a, b) => (a.merged_with || []).includes(b.id) || (b.merged_with || []).includes(a.id);
+    for (let i = 0; i < group.length; i++) {
+        for (const t of all) if (linked(group[i], t) && !group.some(g => g.id === t.id)) group.push(t);
+    }
+    return group;
+}
+
+/** "Table 1 + Table 2" */
+export const joinedName = (group) => group.map(t => t.table_number).join(' + ');
+
+/** Every order on the table and those joined to it: the party's one bill. */
+export function joinedBill(tables, table, orders) {
+    const ids = new Set(joinedTables(tables, table).map(t => t.id));
+    return (orders || []).filter(o => ids.has(o.table_id));
 }
 
 /** The amount still owed on a table (paid orders on it are not charged again). */
@@ -147,7 +200,9 @@ export function formatSeated(mins) {
 /** Floor summary for the Tables header. */
 export function floorSummary(tables, openOrders) {
     const active = (tables || []).filter(t => t && t.is_active !== false);
-    const busy = new Set((openOrders || []).map(o => o.table_id));
+    const eating = new Set((openOrders || []).map(o => o.table_id));
+    // A table joined to one that is eating is in use too, with nothing of its own on it.
+    const busy = new Set(active.filter(t => joinedTables(active, t).some(g => eating.has(g.id))).map(t => t.id));
     const occupied = active.filter(t => t.status === 'occupied' || busy.has(t.id));
     return {
         total: active.length,

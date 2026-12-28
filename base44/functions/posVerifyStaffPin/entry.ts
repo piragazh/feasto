@@ -62,6 +62,25 @@ function safeEqual(a, b) {
     return diff === 0;
 }
 
+// whoHasNumber: the same in posVerifyStaffPin and posAuthorizeAction.
+/**
+ * Who a staff number belongs to. It should be one person - saving a number twice
+ * is refused (restaurantData) - but where two already share one, the first was
+ * always signed in. Their PINs tell them apart; if those are the same too, nobody
+ * is guessed. Someone who has left does not hold on to their old number.
+ */
+async function whoHasNumber(rows, pin) {
+    const active = (rows || []).filter((s) => s.is_active !== false);
+    if (active.length < 2 || !pin) return { staff: active[0] || rows?.[0], shared: false };
+    const match = [];
+    for (const s of active) {
+        const ok = s.pin_hash && s.pin_salt ? safeEqual(await hashPin(pin, s.pin_salt), s.pin_hash) : !!s.pin && safeEqual(String(pin), String(s.pin));
+        if (ok) match.push(s);
+    }
+    return { staff: match[0] || active[0], shared: match.length > 1 };
+}
+const SHARED_NUMBER = 'Two people have the same number and the same PIN. Pick your name from the list, then have a manager change one of them in Staff.';
+
 // ── Staff session token ─────────────────────────────────────────────────────
 //
 // Signed with a server secret so the client cannot mint or alter one. Carries
@@ -115,7 +134,9 @@ Deno.serve(async (req) => {
                 restaurant_id,
                 staff_number: String(staff_number).trim(),
             });
-            staff = rows?.[0];
+            const who = await whoHasNumber(rows, pin);
+            if (who.shared) return Response.json({ valid: false, error: SHARED_NUMBER }, { status: 409 });
+            staff = who.staff;
         }
 
         // Vague on purpose - never reveal whether the staff number exists.

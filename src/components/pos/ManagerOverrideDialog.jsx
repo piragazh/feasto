@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { base44 } from '@/api/base44Client';
 import { ShieldCheck, X, Delete } from 'lucide-react';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 /**
  * Manager override prompt.
@@ -67,7 +68,12 @@ export default function ManagerOverrideDialog({
         }
     };
 
-    const backspace = () => { setError(''); setValue(value.slice(0, -1)); };
+    const backspace = () => {
+        setError('');
+        // Nothing of the PIN left to delete: back to a staff number that was mistyped.
+        if (step === 'pin' && !pin) setStep('number');
+        else setValue(value.slice(0, -1));
+    };
 
     const submit = async (pinValue = pin) => {
         if (step === 'number') {
@@ -103,8 +109,10 @@ export default function ManagerOverrideDialog({
                 submittedRef.current = false;
             }
         } catch (e) {
-            setError('Could not check that — try again');
+            setError(staffErrorMessage(e, 'Could not check that. Try again.'));
             setPin('');
+            // Right PIN, wrong person: it is another number that is needed.
+            if ((e?.status ?? e?.response?.status) === 403) { setStep('number'); setStaffNumber(''); }
             submittedRef.current = false;
         } finally {
             setChecking(false);

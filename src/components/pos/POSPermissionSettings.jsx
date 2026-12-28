@@ -13,6 +13,7 @@ import {
 } from '@/lib/posPermissions';
 import { moneyPrefix } from '@/lib/MoneyContext';
 import { getMoneyLimits } from '@/lib/region';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 /**
  * Role permission matrix.
@@ -65,7 +66,7 @@ export default function POSPermissionSettings({ restaurantId, restaurant }) {
             toast.success('Permissions updated');
             setDirty(false);
         } catch (e) {
-            toast.error('Could not save permissions: ' + (e?.message || 'unknown error'));
+            toast.error('Could not save permissions: ' + staffErrorMessage(e, 'try again'));
         } finally {
             setSaving(false);
         }

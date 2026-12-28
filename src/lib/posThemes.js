@@ -167,9 +167,11 @@ export function applyPaletteToDocument(key) {
     for (const [step, channels] of Object.entries(ramp)) {
         root.style.setProperty(`--pos-accent-${step}`, channels);
     }
+    root.setAttribute('data-pos-palette', POS_PALETTES[key] ? key : DEFAULT_PALETTE);   // index.css: white on a pale palette
     return () => {
         for (const step of Object.keys(ramp)) {
             root.style.removeProperty(`--pos-accent-${step}`);
         }
+        root.removeAttribute('data-pos-palette');
     };
 }

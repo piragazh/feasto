@@ -14,7 +14,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { base44 } from '@/api/base44Client';
 import { updateRecord } from '@/lib/restaurantData';
 import { SAVE_TIMEOUT_MS, isConnectionProblem, withTimeout } from '@/lib/tillOffline';
-import { SEATING_RESET, tableBills } from '@/lib/pos-table-logic';
+import { SEATING_RESET, inTableOrder, tableBills } from '@/lib/pos-table-logic';
 import {
     cacheTables, dropTableChange, getAllPendingTableOrders, getCachedTables, getPendingSettlements, getTableChanges, keepTableChange,
 } from '@/components/pos/POSOfflineDB';
@@ -81,7 +81,7 @@ export async function loadTables(restaurantId) {
         if (!rows.length && !isConnectionProblem(e)) throw e;
     }
     const changes = await getTableChanges(restaurantId).catch(() => ({}));
-    return (rows || []).map((t) => {
+    return inTableOrder(rows).map((t) => {
         if (!changes[t.id]) return t;
         const { at: _at, ...change } = changes[t.id];
         return { ...t, ...change };
@@ -103,6 +103,6 @@ export async function saveTable(restaurantId, tableId, patch) {
     await keepTableChange(restaurantId, tableId, patch);
 }
 
-/** The bill is paid: the table is free once it has been cleaned. */
+/** The bill is paid: the table is free once it has been cleaned, and no longer joined to another. */
 export const releasePaidTable = (restaurantId, tableId) =>
-    saveTable(restaurantId, tableId, { status: 'needs_cleaning', current_order_id: null, ...SEATING_RESET });
+    saveTable(restaurantId, tableId, { status: 'needs_cleaning', current_order_id: null, merged_with: [], ...SEATING_RESET });

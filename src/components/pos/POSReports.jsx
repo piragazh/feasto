@@ -12,12 +12,11 @@ import { PosSegmented, PosButton, PosStat } from './POSUIKit';
 import { generateReportPDF } from '@/lib/generatePDF';
 import { toast } from 'sonner';
 import moment from 'moment';
-import { revenueByTender } from '@/lib/pos-money-logic';
+import { dayTakings } from '@/lib/day-takings';
 import { useMoney } from '@/lib/MoneyContext';
 import { hourlySales } from '@/lib/pos-report-logic';
 import { ordersSince, saleTime } from '@/lib/salesHistory';
-import POSReportNotice from './POSReportNotice';
-import { isUnpaid } from '@/lib/pos-table-logic';
+import POSReportNotice, { useReportConnection } from './POSReportNotice';
 import { getRestaurantTimeZone } from '@/lib/region';
 
 const NO_ORDERS = [];
@@ -86,11 +85,14 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
 
     // Every order of the period, however many (salesHistory.js).
     const periodStart = effectiveStart.valueOf();
-    const { data: orders = NO_ORDERS, isFetching: ordersLoading, error: ordersError, refetch: retryOrders } = useQuery({
+    const ordersQuery = useQuery({
         queryKey: ['pos-reports-orders', restaurantId, periodStart],
         queryFn: () => ordersSince(restaurantId, new Date(periodStart)),
         enabled: !!restaurantId && Number.isFinite(periodStart),
     });
+    const { data: orders = NO_ORDERS, isFetching: ordersLoading, error: ordersError, refetch: retryOrders } = ordersQuery;
+    const { offline, staleAt } = useReportConnection(ordersQuery);
+    const notReady = offline || (orders.length === 0 && (!!ordersError || ordersLoading));
 
     const { data: restaurant } = useQuery({
         queryKey: ['restaurant-for-report', restaurantId],
@@ -101,35 +103,13 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
         enabled: !!restaurantId,
     });
 
-    // Revenue must exclude cancelled and refunded orders.
-    //
-    // These figures previously summed EVERY order in the range, so a cancelled
-    // £50 order still counted as £50 of takings. End of Day already filtered
-    // correctly, which meant the two screens reported different totals for the
-    // same day - and Reports was the optimistic one. Same status list as
-    // POSEndOfDay so they now agree.
-    const REVENUE_STATUSES = ['confirmed', 'preparing', 'ready_for_collection', 'out_for_delivery', 'delivered', 'collected'];
-    const filteredOrders = useMemo(() => {
-        return orders.filter(order => {
-            if (!REVENUE_STATUSES.includes(order.status)) return false;
-            // An unpaid table bill is not takings yet (same rule as End of day).
-            if (order.order_type === 'dine_in' && isUnpaid(order)) return false;
-            const d = moment(saleTime(order));
-            return d.isBetween(effectiveStart, effectiveEnd, null, '[]');
-        });
-    }, [orders, effectiveStart, effectiveEnd]);
-
-    const totalRevenue = filteredOrders.reduce((s, o) => s + (o.total || 0), 0);
-    // Split by tender using the structured cash_amount / card_amount fields.
-    // payment_method alone recorded every split payment as cash for the whole
-    // bill, so this split was wrong for every split payment. Tips are taken off,
-    // since they belong to staff and are not revenue. See revenueByTender.
-    const tenderTotals = filteredOrders.reduce((acc, o) => {
-        const t = revenueByTender(o);
-        return { cash: acc.cash + t.cash, card: acc.card + t.card };
-    }, { cash: 0, card: 0 });
-    const cashRevenue = Math.round(tenderTotals.cash * 100) / 100;
-    const cardRevenue = Math.round(tenderTotals.card * 100) / 100;
+    // What counts - no cancelled, refunded or still-unpaid orders - and how a split
+    // payment is shared out are in day-takings.js, the same as End of Day.
+    const takings = useMemo(() => dayTakings(orders.filter(order => moment(saleTime(order)).isBetween(effectiveStart, effectiveEnd, null, '[]'))), [orders, effectiveStart, effectiveEnd]);
+    const filteredOrders = takings.paid;
+    const totalRevenue = takings.totalSales;
+    const cashRevenue = takings.cashTotal;
+    const cardRevenue = takings.cardTotal;
     const averageOrder = filteredOrders.length > 0 ? totalRevenue / filteredOrders.length : 0;
 
     const salesData = useMemo(() => {
@@ -285,7 +265,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
 
     return (
         <div className={v2 ? 'space-y-4' : 'space-y-4 max-h-[calc(100vh-200px)] overflow-y-auto pb-6'}>
-            <POSReportNotice loading={ordersLoading && orders.length === 0} error={ordersError} onRetry={retryOrders} />
+            <POSReportNotice offline={offline} staleAt={staleAt} loading={ordersLoading && orders.length === 0} error={ordersError} onRetry={retryOrders} />
 
             {/* ── Filter Bar ── */}
             {v2 ? (
@@ -312,7 +292,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
                         </div>
                     )}
                     <p className="text-sm font-semibold text-pos-muted">
-                        {filteredOrders.length} orders · {effectiveStart.format('DD MMM YYYY')} → {effectiveEnd.format('DD MMM YYYY')}
+                        {offline ? '' : `${filteredOrders.length} orders · `}{effectiveStart.format('DD MMM YYYY')} → {effectiveEnd.format('DD MMM YYYY')}
                     </p>
                 </div>
             ) : (
@@ -351,7 +331,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
 
                 <div className="flex items-center gap-2 mt-3">
                     <span className={`${t.label} text-xs flex-1`}>
-                        {filteredOrders.length} orders · {effectiveStart.format('DD MMM YYYY')} → {effectiveEnd.format('DD MMM YYYY')}
+                        {offline ? '' : `${filteredOrders.length} orders · `}{effectiveStart.format('DD MMM YYYY')} → {effectiveEnd.format('DD MMM YYYY')}
                     </span>
                     <Button onClick={exportCSV} size="sm" className="bg-green-700 hover:bg-green-600 text-white h-11 px-3">
                         <Download className="h-3.5 w-3.5 mr-1.5" /> CSV
@@ -368,6 +348,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
             </div>
             )}
 
+            {!notReady && (<>
             {/* ── KPI Cards ── */}
             {v2 ? (
                 <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
@@ -492,11 +473,10 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
                         <CardTitle className={`${t.text} text-sm`}>Payment Methods</CardTitle>
                     </CardHeader>
                     <CardContent className="px-4 pb-4">
-                        {['cash', 'card'].map(method => {
-                            const rev = filteredOrders.filter(o => o.payment_method === method).reduce((s, o) => s + (o.total || 0), 0);
+                        {[['cash', cashRevenue], ['card', cardRevenue]].map(([method, rev]) => {
                             const pct = totalRevenue > 0 ? (rev / totalRevenue * 100).toFixed(0) : 0;
                             return (
-                                <div key={method} className="flex items-center gap-3 mb-2">
+                                <div key={method} data-pay={method} className="flex items-center gap-3 mb-2">
                                     <div className={`w-3 h-3 rounded-full ${method === 'cash' ? 'bg-green-400' : 'bg-blue-400'}`} />
                                     <span className={`${t.subtext} text-sm capitalize flex-1`}>{method}</span>
                                     <span className={`${t.text} font-bold text-sm`}>{money(rev)}</span>
@@ -604,6 +584,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
                     </div>
                 </CardContent>
             </Card>
+            </>)}
         </div>
     );
 }

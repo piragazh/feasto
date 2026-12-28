@@ -2,10 +2,10 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import {
     ACTIVE_STATUSES, KIOSK_ACTIVE_STATUSES, isOnKitchenBoard, mergeBoardSnapshot,
     kitchenStage, kitchenAction, nextAction, undoFor, isScheduledLater, ticketStart,
-    allDaySummary, itemsSignature, isHeldItem,
+    allDaySummary, itemsSignature, isHeldItem, isServedLine,
 } from '@/lib/kds-board';
 import { loadSettings, saveSettings, loadDoneLines, saveDoneLines, normaliseSettings } from '@/lib/kds-settings';
-import { normaliseStations, isOnStationBoard, stationStage, stationAction, stationLineIndexes, stationProgress } from '@/lib/kds-stations';
+import { normaliseStations, isOnStationBoard, stationStage, stationAction, stationLineIndexes, stationProgress, stationServed } from '@/lib/kds-stations';
 import { SOUNDS, unlock as unlockAudio, isLocked as audioIsLocked } from '@/lib/kds-sound';
 import { base44 } from '@/api/base44Client';
 import { toast } from 'sonner';
@@ -14,6 +14,7 @@ import KDSOrderCard from '@/components/kds/KDSOrderCard';
 import KDSPanels from '@/components/kds/KDSPanels';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import POSConfirmDialog from '@/components/pos/POSConfirmDialog';
 import { UtensilsCrossed, Volume2, VolumeX, Maximize, RefreshCw, Clock, LogOut, ListOrdered, RotateCcw, CalendarClock, Settings2, MonitorSmartphone, Check } from 'lucide-react';
 import { updateRecord, warmRestaurantData } from '@/lib/restaurantData';
 
@@ -42,7 +43,9 @@ const STAGES = [
 
 const isCancelled = (o) => ['cancelled', 'refunded'].includes(o?.status) || o?.order_status === 'cancelled';
 
-export default function KitchenDisplaySystem({ restaurant }) {
+/** onSignOut: the till's own way of signing out, which asks first. Without it (the kitchen page) this screen asks. */
+export default function KitchenDisplaySystem({ restaurant, onSignOut = null }) {
+    const [askSignOut, setAskSignOut] = useState(false);
     const [orders, setOrders] = useState([]);
     // The current board, readable synchronously. A setState updater is not
     // guaranteed to run immediately in React 18, so a flag set INSIDE one cannot
@@ -376,13 +379,14 @@ export default function KitchenDisplaySystem({ restaurant }) {
                 // This station's part of the ticket only, in this station's column.
                 if (!isOnStationBoard(o, stationId, stations, menuById)) continue;
                 const idx = new Set(stationLineIndexes(o, stationId, stations, menuById));
-                const items = (o.items || []).filter((_, i) => idx.has(i));
+                const items = (o.items || []).filter((_, i) => idx.has(i)).map(it => ({ ...it, __served: stationServed(o, it, stationId) }));
                 const st = stationStage(o, stationId);
                 if (!by[st]) continue;
                 by[st].push({ ...o, items, __otherLines: (o.items || []).length - items.length, __stage: st });
             } else {
                 const st = kitchenStage(o);
-                by[st].push(stations.length > 1 ? { ...o, __progress: stationProgress(o, stations, menuById) } : o);
+                const items = (o.items || []).map(it => ({ ...it, __served: isServedLine(o, it) }));
+                by[st].push({ ...o, items, ...(stations.length > 1 ? { __progress: stationProgress(o, stations, menuById) } : {}) });
             }
         }
         // Cancelled tickets stay where they were, at the top, until someone has seen them.
@@ -622,13 +626,23 @@ export default function KitchenDisplaySystem({ restaurant }) {
                             className="pos-icon-btn text-gray-400 hover:text-white" title="Fullscreen">
                             <Maximize className="h-5 w-5" />
                         </Button>
-                        <Button variant="ghost" size="icon" onClick={() => base44.auth.logout(window.location.href)} aria-label="Sign out"
+                        <Button variant="ghost" size="icon" onClick={onSignOut || (() => setAskSignOut(true))} aria-label="Sign out"
                             className="pos-icon-btn text-gray-400 hover:text-red-400" title="Sign out">
                             <LogOut className="h-5 w-5" />
                         </Button>
                     </div>
                 </div>
             </div>
+
+            {/* One stray tap on this icon used to sign the whole restaurant out, mid-service. */}
+            {askSignOut && (
+                <POSConfirmDialog
+                    title="Sign the restaurant out of this screen?"
+                    message="No orders show here until someone signs in again with the restaurant account's email and password."
+                    confirmLabel="Sign out" cancelLabel="Stay signed in"
+                    onConfirm={() => base44.auth.logout(window.location.href)} onCancel={() => setAskSignOut(false)}
+                />
+            )}
 
             {/* A board that may be out of date must say so - the kitchen would
                 otherwise trust an empty New column during a dead connection. */}

@@ -5,7 +5,7 @@ import { checkBackendReachable } from '@/lib/networkStatus';
 import { SAVE_TIMEOUT_MS, isConnectionProblem, withTimeout } from '@/lib/tillOffline';
 import { sendSettlement } from '@/lib/settleTable';
 import { onTillTables, refreshTillTables } from '@/lib/tillTables';
-import { OPEN_TABLE_STATUSES, RELEASING_TABLE_STATUSES, canClearTable, isOpenTableOrder } from '@/lib/pos-table-logic';
+import { OPEN_TABLE_STATUSES, RELEASING_TABLE_STATUSES, canClearTable, isOpenTableOrder, tableLabel } from '@/lib/pos-table-logic';
 import { WifiOff, RefreshCw, AlertTriangle, X } from 'lucide-react';
 import { toast } from 'sonner';
 import POSConfirmDialog from './POSConfirmDialog';
@@ -134,7 +134,7 @@ async function sendTableOrder(record) {
 /** Send a table seated, cleaned or freed with no connection. False = not yet. */
 async function sendTableChange(restaurantId, tableId, { at, ...patch }) {
     const [orders, payments] = await Promise.all([getAllPendingTableOrders(), getPendingSettlements(restaurantId)]);
-    if (orders.some(o => o.table_id === tableId) || payments.some(p => p.settlement.table_id === tableId)) return false;
+    if (orders.some(o => o.table_id === tableId) || payments.some(p => p.settlement.table_id === tableId || p.settlement.table_ids?.includes(tableId))) return false;
     // The order itself, once sent, says which order holds the table.
     if (String(patch.current_order_id || '').startsWith('offline_')) delete patch.current_order_id;
     if (RELEASING_TABLE_STATUSES.includes(patch.status)) {
@@ -414,7 +414,7 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
                                         {money(Number(o.total || 0))}
                                         <span className="text-gray-400 font-normal"> · {o._kind === 'payment' ? 'table payment' : `${o.items?.length || 0} item${(o.items?.length || 0) === 1 ? '' : 's'}`}</span>
                                         {o._kind !== 'order' && o.table_number && (
-                                            <span className="text-gray-400 font-normal"> · Table {o.table_number}</span>
+                                            <span className="text-gray-400 font-normal"> · {tableLabel(o.table_number)}</span>
                                         )}
                                     </p>
                                     <p className="text-[11px] text-gray-500 mt-0.5">

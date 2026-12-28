@@ -52,7 +52,9 @@ export default function useNoSale(restaurant) {
             else toast.warning('Cash drawer opened, but this No Sale could not be recorded (no connection).', { duration: 6000 });
             return true;
         } catch (e) {
-            toast.error('Could not open the cash drawer: ' + (e?.message || 'printer not connected'));
+            // QZ Tray's own message is a paragraph about certificates and site settings.
+            console.warn('[NO-SALE] drawer:', e?.message || e);
+            toast.error('The drawer did not open: its printer is not answering. Check the printer, or use the key.', { duration: 6000 });
             return false;
         } finally {
             setLoading(false);

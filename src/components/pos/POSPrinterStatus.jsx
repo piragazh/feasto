@@ -18,15 +18,24 @@ function hasQzPrinter(restaurant) {
     return printers.some(p => p.enabled !== false && p.connection_type === 'qz_tray' && p.qz_printer_name);
 }
 
-function Pill({ t, tone, icon: Icon, spin, label, title, onClick }) {
-    const color = tone === 'ok' ? 'text-green-400' : tone === 'busy' ? 'text-amber-400' : tone === 'bad' ? 'text-red-400' : 'text-gray-400';
+// width: one width for every state. "QZ Off" and "Connecting…" take turns every few
+// seconds on a till without QZ running, and each change pushed the tabs beside it about.
+const PILL_TONES = {
+    dark: { ok: 'text-green-400', busy: 'text-amber-400', bad: 'text-red-400', idle: 'text-gray-400' },
+    light: { ok: 'text-green-800', busy: 'text-amber-800', bad: 'text-red-700', idle: 'text-gray-600' },
+};
+
+function Pill({ t, tone, icon: Icon, spin, label, title, onClick, width = '' }) {
+    const tones = PILL_TONES[t.mode] || PILL_TONES.dark;
+    const color = tones[tone] || tones.idle;
     const Tag = onClick ? 'button' : 'div';
     return (
         <Tag
             type={onClick ? 'button' : undefined}
             onClick={onClick}
             title={title}
-            className={`flex items-center gap-1.5 border rounded-xl px-2.5 py-1.5 ${t.pill} ${onClick ? 'min-h-11' : ''}`}
+            data-printer-status=""
+            className={`flex items-center justify-center gap-1.5 border rounded-xl px-2.5 py-1.5 min-h-11 ${width} ${t.pill}`}
         >
             <Icon className={`h-3.5 w-3.5 ${color} ${spin ? 'animate-spin' : ''}`} />
             <span className={`text-xs font-semibold max-w-[9rem] truncate ${color}`}>{label}</span>
@@ -113,9 +122,9 @@ function QzStatus({ restaurant, t, isDark }) {
     };
 
     let pill;
-    if (status.connected) pill = <Pill t={t} tone="ok" icon={CheckCircle2} label="QZ" title="QZ Tray connected — local printing active" />;
-    else if (status.connecting) pill = <Pill t={t} tone="busy" icon={RefreshCw} spin label="Connecting…" title="Connecting to QZ Tray…" />;
-    else pill = <Pill t={t} tone="off" icon={Circle} label="QZ Off" title={(status.lastError || 'QZ Tray offline') + ' — tap to reconnect'} onClick={reconnect} />;
+    if (status.connected) pill = <Pill t={t} tone="ok" width="w-[122px]" icon={CheckCircle2} label="QZ" title="QZ Tray connected — local printing active" />;
+    else if (status.connecting) pill = <Pill t={t} tone="busy" width="w-[122px]" icon={RefreshCw} spin label="Connecting…" title="Connecting to QZ Tray…" />;
+    else pill = <Pill t={t} tone="off" width="w-[122px]" icon={Circle} label="QZ Off" title={(status.lastError || 'QZ Tray offline') + ' — tap to reconnect'} onClick={reconnect} />;
 
     return (
         <div className="flex items-center gap-1.5">
@@ -127,8 +136,8 @@ function QzStatus({ restaurant, t, isDark }) {
 
 export default function POSPrinterStatus({ restaurant, isDark }) {
     const t = isDark
-        ? { pill: 'bg-white/5 border-white/[0.08]' }
-        : { pill: 'bg-gray-100 border-gray-200' };
+        ? { mode: 'dark', pill: 'bg-white/5 border-white/[0.08]' }
+        : { mode: 'light', pill: 'bg-gray-100 border-gray-200' };
 
     if (isNativePrintApp()) return <NativeAppStatus restaurant={restaurant} t={t} isDark={isDark} />;
     if (hasQzPrinter(restaurant)) return <QzStatus restaurant={restaurant} t={t} isDark={isDark} />;

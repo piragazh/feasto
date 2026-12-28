@@ -5,6 +5,7 @@ import { Label } from '@/components/ui/label';
 import { Palette, Check, Info, Sun, Moon } from 'lucide-react';
 import { toast } from 'sonner';
 import { POS_PALETTES, DEFAULT_PALETTE, paletteStyle, writeCachedPalette } from '@/lib/posThemes';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 /**
  * Accent palette + light/dark picker for the POS.
@@ -58,7 +59,7 @@ export default function POSThemeSettings({ restaurantId, restaurant, onPaletteCh
             setSelected(previous);
             writeCachedPalette(restaurantId, previous);
             onPaletteChange?.(previous);
-            toast.error('Could not save theme: ' + (e?.message || 'unknown error'));
+            toast.error('Could not save theme: ' + staffErrorMessage(e, 'try again'));
         } finally {
             setSaving(false);
         }

@@ -8,6 +8,7 @@ import { PosScreenHeader, PosCard, PosButton, PosBadge, PosEmpty, PosSectionLabe
 import { tablesForParty, seatPatch, SEATING_RESET, OPEN_TABLE_STATUSES, isOpenTableOrder } from '@/lib/pos-table-logic';
 import { updateRecord } from '@/lib/restaurantData';
 import { loadTables } from '@/lib/tillTables';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 const QUOTES = [5, 10, 15, 20, 30, 45];
 const waitedMinutes = (iso, now) => Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000) || 0);
@@ -104,7 +105,7 @@ export default function POSWaitlist({ posTheme = 'dark', restaurantId = null, re
             setGuestName(''); setPhone(''); setSize(2); setNotes('');
             refetchWaiting();
         } catch (e) {
-            toast.error('Could not add to the waitlist: ' + (e?.message || 'unknown error'));
+            toast.error('Could not add to the waitlist: ' + staffErrorMessage(e, 'try again'));
         }
     };
 
@@ -114,7 +115,7 @@ export default function POSWaitlist({ posTheme = 'dark', restaurantId = null, re
             await base44.entities.WaitlistEntry.update(entry.id, { status: 'left' });
             refetchWaiting();
         } catch (e) {
-            toast.error('Could not remove: ' + (e?.message || 'unknown error'));
+            toast.error('Could not remove: ' + staffErrorMessage(e, 'try again'));
         } finally { setBusyId(null); }
     };
 
@@ -133,7 +134,7 @@ export default function POSWaitlist({ posTheme = 'dark', restaurantId = null, re
             toast.success(`Texted ${entry.guest_name}`);
             refetchWaiting();
         } catch (e) {
-            toast.error('Text NOT sent: ' + (e?.message || 'unknown error'));
+            toast.error('Text NOT sent: ' + staffErrorMessage(e, 'try again'));
         } finally { setBusyId(null); }
     };
 
@@ -159,7 +160,7 @@ export default function POSWaitlist({ posTheme = 'dark', restaurantId = null, re
                 duration: 8000,
             } : undefined);
         } catch (e) {
-            toast.error('Could not seat: ' + (e?.message || 'unknown error'));
+            toast.error('Could not seat: ' + staffErrorMessage(e, 'try again'));
         } finally { setBusyId(null); }
     };
 
@@ -169,7 +170,7 @@ export default function POSWaitlist({ posTheme = 'dark', restaurantId = null, re
             toast.success(`${table.table_number} is ready`);
             refetchTables();
         } catch (e) {
-            toast.error('Could not update the table: ' + (e?.message || 'unknown error'));
+            toast.error('Could not update the table: ' + staffErrorMessage(e, 'try again'));
         }
     };
 

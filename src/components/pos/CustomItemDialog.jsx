@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,9 +8,13 @@ import { useQuery } from '@tanstack/react-query';
 import OnScreenKeyboard from './OnScreenKeyboard';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { getRegion } from '@/lib/region';
+import { typePrice, cleanPrice } from '@/lib/price-typing';
 
 export default function CustomItemDialog({ open, onClose, onAdd, restaurantId, posTheme = 'dark' }) {
-    const { prefix, symbol } = useMoney();
+    const { prefix, symbol, country } = useMoney();
+    const { wholeMoney } = getRegion(country);
+    const startOver = useRef(false);   // the next price key replaces a price already there
     const isDark = posTheme === 'dark';
     const v2 = usePosV2();
     const [itemName, setItemName] = useState('');
@@ -73,7 +77,7 @@ export default function CustomItemDialog({ open, onClose, onAdd, restaurantId, p
 
     return (
         <Dialog open={open} onOpenChange={onClose}>
-            <DialogContent className={`${dlg} ${v2 ? 'max-w-lg' : 'max-w-md'} max-h-[85dvh] overflow-y-auto ${showKeyboard ? 'pb-80' : ''}`}>
+            <DialogContent className={`${dlg} ${v2 ? 'max-w-lg' : 'max-w-md'} max-h-[85dvh] overflow-y-auto`}>
                 <DialogHeader>
                     <DialogTitle className={`${labelCls} text-xl`}>Add Custom Item</DialogTitle>
                     <DialogDescription>Enter the item name and price to add to the cart</DialogDescription>
@@ -127,10 +131,9 @@ export default function CustomItemDialog({ open, onClose, onAdd, restaurantId, p
                         <Input
                             value={itemName}
                             onChange={(e) => setItemName(e.target.value)}
-                            onFocus={(e) => {
+                            onFocus={() => {
                                 setShowKeyboard(true);
                                 setActiveInput('name');
-                                setTimeout(() => e.target.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
                             }}
                             placeholder="e.g., Delivery Charge"
                             className={`${inputCls} text-lg h-12`}
@@ -140,15 +143,14 @@ export default function CustomItemDialog({ open, onClose, onAdd, restaurantId, p
                     <div>
                         <Label className={`${labelCls} mb-2`}>Price ({symbol})</Label>
                         <Input
-                            type="number"
-                            step="0.01"
-                            min="0"
+                            type="text"
+                            inputMode={wholeMoney ? 'numeric' : 'decimal'}
                             value={itemPrice}
-                            onChange={(e) => setItemPrice(e.target.value)}
-                            onFocus={(e) => {
+                            onChange={(e) => { startOver.current = false; setItemPrice(cleanPrice(e.target.value, wholeMoney)); }}
+                            onFocus={() => {
                                 setShowKeyboard(true);
                                 setActiveInput('price');
-                                setTimeout(() => e.target.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
+                                startOver.current = !!itemPrice;
                             }}
                             placeholder="0.00"
                             className={`${inputCls} text-lg h-12`}
@@ -175,15 +177,16 @@ export default function CustomItemDialog({ open, onClose, onAdd, restaurantId, p
                             if (activeInput === 'name') {
                                 setItemName(prev => prev + key);
                             } else if (activeInput === 'price') {
-                                if (/[0-9.]/.test(key)) {
-                                    setItemPrice(prev => prev + key);
-                                }
+                                const from = startOver.current ? '' : itemPrice;
+                                startOver.current = false;
+                                setItemPrice(typePrice(from, key, wholeMoney));
                             }
                         }}
                         onBackspace={() => {
                             if (activeInput === 'name') {
                                 setItemName(prev => prev.slice(0, -1));
                             } else if (activeInput === 'price') {
+                                startOver.current = false;
                                 setItemPrice(prev => prev.slice(0, -1));
                             }
                         }}
@@ -194,6 +197,8 @@ export default function CustomItemDialog({ open, onClose, onAdd, restaurantId, p
                         }}
                         onClose={() => setShowKeyboard(false)}
                         isDark={isDark}
+                        numbers={activeInput === 'price'}
+                        decimal={!wholeMoney}
                     />
                 )}
             </DialogContent>

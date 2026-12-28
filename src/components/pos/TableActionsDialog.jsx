@@ -8,10 +8,11 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { base44 } from '@/api/base44Client';
 import { toast } from 'sonner';
-import { Combine, StickyNote, Sparkles, X, UserPlus, Split } from 'lucide-react';
+import { Combine, StickyNote, Sparkles, X, UserPlus } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useQuery } from '@tanstack/react-query';
-import { OPEN_TABLE_STATUSES, isOpenTableOrder, canClearTable, RELEASING_TABLE_STATUSES, SEATING_RESET } from '@/lib/pos-table-logic';
+import { OPEN_TABLE_STATUSES, isOpenTableOrder, canClearTable, RELEASING_TABLE_STATUSES, SEATING_RESET, joinedTables } from '@/lib/pos-table-logic';
+import { staffErrorMessage } from '@/lib/function-errors';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosStaff } from '@/lib/PosStaffContext';
 import usePermissionGate from '@/lib/usePermissionGate';
@@ -50,7 +51,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
     const [selectedTableToMerge, setSelectedTableToMerge] = useState('');
     const [assignedServer, setAssignedServer] = useState(table?.assigned_server || '');
     const [loading, setLoading] = useState(false);
-    // Merge, unmerge and split need table.merge (managers by default); other
+    // Merge and unmerge need table.merge (managers by default); other
     // roles get the manager override.
     const { activeStaffMember, restaurant, terminal } = usePosStaff();
     const { guard, overrideDialog } = usePermissionGate({ restaurant, activeStaffMember, terminal });
@@ -63,7 +64,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
             onRefresh();
             onClose();
         } catch (error) {
-            toast.error(`Failed to save notes: ${error?.message || 'unknown error'}`);
+            toast.error(`Failed to save notes: ${staffErrorMessage(error, 'check the connection and try again')}`);
         } finally {
             setLoading(false);
         }
@@ -81,7 +82,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
             toast.success(`Table status updated to ${newStatus}!`);
             onRefresh();
         } catch (error) {
-            toast.error(`Failed to update status: ${error?.message || 'unknown error'}`);
+            toast.error(`Failed to update status: ${staffErrorMessage(error, 'check the connection and try again')}`);
         } finally {
             setLoading(false);
         }
@@ -117,11 +118,11 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
             await updateRecord('RestaurantTable', table.id, thisPatch);
             await updateRecord('RestaurantTable', selectedTableToMerge, otherPatch);
 
-            toast.success('Tables merged successfully!');
+            toast.success(`${table.table_number} and ${otherTable?.table_number || 'the other table'} are one bill now`);
             onRefresh();
             onClose();
         } catch (error) {
-            toast.error(`Failed to merge tables: ${error?.message || 'unknown error'}`);
+            toast.error(`Failed to merge tables: ${staffErrorMessage(error, 'check the connection and try again')}`);
         } finally {
             setLoading(false);
         }
@@ -130,31 +131,20 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
     const handleUnmergeTables = async () => {
         setLoading(true);
         try {
-            // Clear merged tables for current table
-            const mergedWith = table.merged_with || [];
-            // Release a table that is only 'occupied' because it was joined.
-            // Without this, joining then separating leaves a table occupied with
-            // no order on it, and the only way back is resetting it by hand.
-            const unmergePatch = { merged_with: [] };
-            if (!table.current_order_id) unmergePatch.status = 'available';
-            await updateRecord('RestaurantTable', table.id, unmergePatch);
-
-            // Clear references in other tables
-            for (const mergedTableId of mergedWith) {
-                const mergedTable = tables.find(t => t.id === mergedTableId);
-                if (mergedTable) {
-                    const updatedMerged = (mergedTable.merged_with || []).filter(id => id !== table.id);
-                    const otherUnmergePatch = { merged_with: updatedMerged };
-                    if (!mergedTable.current_order_id) otherUnmergePatch.status = 'available';
-                    await updateRecord('RestaurantTable', mergedTableId, otherUnmergePatch);
-                }
+            // This table comes away from every table it was joined to. One that was
+            // only "occupied" because it was joined, with no order and nobody sat at
+            // it, is free again - or it stays occupied with nothing to clear it.
+            const freed = (tb) => (tb.current_order_id || tb.seated_at || tb.status !== 'occupied' ? {} : { status: 'available' });
+            await updateRecord('RestaurantTable', table.id, { merged_with: [], ...(openOrders.length ? {} : freed(table)) });
+            for (const other of tables.filter(tb => (tb.merged_with || []).includes(table.id) || (table.merged_with || []).includes(tb.id))) {
+                await updateRecord('RestaurantTable', other.id, { merged_with: (other.merged_with || []).filter(id => id !== table.id), ...freed(other) });
             }
 
-            toast.success('Tables unmerged!');
+            toast.success('Separate tables again, each with its own bill');
             onRefresh();
             onClose();
         } catch (error) {
-            toast.error(`Failed to unmerge tables: ${error?.message || 'unknown error'}`);
+            toast.error(`Failed to unmerge tables: ${staffErrorMessage(error, 'check the connection and try again')}`);
         } finally {
             setLoading(false);
         }
@@ -168,37 +158,7 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
             onRefresh();
             onClose();
         } catch (error) {
-            toast.error(`Failed to assign server: ${error?.message || 'unknown error'}`);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const handleSplitTable = async () => {
-        setLoading(true);
-        try {
-            // If table is merged, unmerge first
-            const mergedWith = table.merged_with || [];
-            await updateRecord('RestaurantTable', table.id, {
-                merged_with: []
-            });
-
-            // Clear references in other tables
-            for (const mergedTableId of mergedWith) {
-                const mergedTable = tables.find(t => t.id === mergedTableId);
-                if (mergedTable) {
-                    const updatedMerged = (mergedTable.merged_with || []).filter(id => id !== table.id);
-                    await updateRecord('RestaurantTable', mergedTableId, {
-                        merged_with: updatedMerged
-                    });
-                }
-            }
-
-            toast.success('Table split successfully!');
-            onRefresh();
-            onClose();
-        } catch (error) {
-            toast.error(`Failed to split table: ${error?.message || 'unknown error'}`);
+            toast.error(`Failed to assign server: ${staffErrorMessage(error, 'check the connection and try again')}`);
         } finally {
             setLoading(false);
         }
@@ -232,17 +192,15 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
             onRefresh();
             onClose();
         } catch (error) {
-            toast.error(`Failed to clean table: ${error?.message || 'unknown error'}`);
+            toast.error(`Failed to clean table: ${staffErrorMessage(error, 'check the connection and try again')}`);
         } finally {
             setLoading(false);
         }
     };
 
-    const availableTablesToMerge = tables.filter(t => 
-        t.id !== table.id && 
-        t.status !== 'needs_cleaning' &&
-        !(t.merged_with || []).includes(table.id)
-    );
+    const party = joinedTables(tables, table);
+    const joinedNames = party.slice(1).map(tb => tb.table_number).join(', ');
+    const availableTablesToMerge = tables.filter(t => t.status !== 'needs_cleaning' && !party.some(p => p.id === t.id));
 
     // ── New POS design: one quiet sheet instead of eight differently coloured
     // buttons. The table's status is a choice with the current one marked; the
@@ -254,7 +212,6 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
             { value: 'reserved', label: 'Reserved', dot: 'bg-blue-600' },
             { value: 'needs_cleaning', label: 'Needs cleaning', dot: 'bg-amber-500' },
         ];
-        const mergedNames = (table?.merged_with || []).map(id => tables.find(tbl => tbl.id === id)?.table_number).filter(Boolean).join(', ');
         return (
             <>
             <Dialog open={open} onOpenChange={onClose}>
@@ -298,14 +255,11 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                             </div>
                         </section>
                         <section>
-                            <PosSectionLabel>Merge / split</PosSectionLabel>
-                            {(table?.merged_with || []).length > 0 ? (
+                            <PosSectionLabel>Merge tables</PosSectionLabel>
+                            {party.length > 1 ? (
                                 <>
-                                    <p className="text-sm font-semibold text-pos-muted mb-2">Merged with {mergedNames}</p>
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <PosButton variant="secondary" size="lg" icon={X} onClick={() => guard(PERMISSIONS.TABLE_MERGE, handleUnmergeTables, { label: 'unmerge tables' })} disabled={loading}>Unmerge</PosButton>
-                                        <PosButton variant="secondary" size="lg" icon={Split} onClick={() => guard(PERMISSIONS.TABLE_MERGE, handleSplitTable, { label: 'split tables' })} disabled={loading}>Split</PosButton>
-                                    </div>
+                                    <p className="text-sm font-semibold text-pos-muted mb-2">Merged with {joinedNames}: one bill for all of them. Paying it separates them again.</p>
+                                    <PosButton variant="secondary" size="lg" block icon={X} onClick={() => guard(PERMISSIONS.TABLE_MERGE, handleUnmergeTables, { label: 'unmerge tables' })} disabled={loading}>Unmerge {table.table_number}</PosButton>
                                 </>
                             ) : (
                                 <div className="flex gap-2">
@@ -423,38 +377,23 @@ export default function TableActionsDialog({ open, onClose, table, tables, onRef
                         </Button>
                     </div>
 
-                    {/* Merge/Split Tables */}
+                    {/* Merge Tables */}
                     <div>
                         <Label className="text-sm font-semibold mb-2 flex items-center gap-2">
                             <Combine className="h-4 w-4" />
-                            Merge / Split Tables
+                            Merge Tables
                         </Label>
-                        {(table?.merged_with || []).length > 0 ? (
+                        {party.length > 1 ? (
                             <div className="space-y-2">
-                                <p className="text-sm text-gray-600">
-                                    Merged with: {(table.merged_with || []).map(id => {
-                                        const t = tables.find(tbl => tbl.id === id);
-                                        return t?.table_number;
-                                    }).filter(Boolean).join(', ')}
-                                </p>
-                                <div className="grid grid-cols-2 gap-2">
-                                    <Button
-                                        onClick={() => guard(PERMISSIONS.TABLE_MERGE, handleUnmergeTables, { label: 'unmerge tables' })}
-                                        disabled={loading}
-                                        className="bg-red-600 hover:bg-red-700"
-                                    >
-                                        <X className="h-4 w-4 mr-2" />
-                                        Unmerge
-                                    </Button>
-                                    <Button
-                                        onClick={() => guard(PERMISSIONS.TABLE_MERGE, handleSplitTable, { label: 'split tables' })}
-                                        disabled={loading}
-                                        className="bg-accent-600 hover:bg-accent-700"
-                                    >
-                                        <Split className="h-4 w-4 mr-2" />
-                                        Split
-                                    </Button>
-                                </div>
+                                <p className="text-sm text-gray-600">Merged with {joinedNames}: one bill for all of them. Paying it separates them again.</p>
+                                <Button
+                                    onClick={() => guard(PERMISSIONS.TABLE_MERGE, handleUnmergeTables, { label: 'unmerge tables' })}
+                                    disabled={loading}
+                                    className="w-full bg-red-600 hover:bg-red-700 text-white"
+                                >
+                                    <X className="h-4 w-4 mr-2" />
+                                    Unmerge {table.table_number}
+                                </Button>
                             </div>
                         ) : (
                             <div className="space-y-2">

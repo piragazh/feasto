@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Zap, Plus, Trash2, Info } from 'lucide-react';
 import { toast } from 'sonner';
 import { useMoney } from '@/lib/MoneyContext';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 const MAX_QUICK_SALE = 4;
 
@@ -44,7 +45,7 @@ export default function POSQuickSaleSettings({ restaurantId, restaurant }) {
             setItems(next);
             toast.success('Quick sale buttons updated');
         } catch (e) {
-            toast.error('Could not save: ' + (e?.message || 'unknown error'));
+            toast.error('Could not save: ' + staffErrorMessage(e, 'try again'));
         } finally {
             setSaving(false);
         }

@@ -247,6 +247,12 @@ describe('the whole till', () => {
     expect(shown()).not.toMatch(/to sync/i); expect(problems.filter(p => p.kind !== 'console.error')).toEqual([]);
   }, 60000);
 
+  for (const v2 of [true, false]) it(`${v2 ? 'new' : 'classic'} design: an ordinary order to a table, with the internet`, async () => {
+    setCase('connected'); setup(); await openTill(v2); fx.calls.length = 0; await tap(/^Dine[ -]?In$/i); await tap(/^Masala Dosai/); await tap(/^Select table/i, 120); await tap(/^Table 1/, 120); await tap(/^Send to Table( 1)?$/i, 500);
+    expect(toasts.map(t => t.text).join(' ; ')).toMatch(/Order added to Table 1/); expect(toasts.map(t => t.text).join(' ; ')).not.toMatch(/fail|not defined/i);
+    expect(invoked('posCreateOrder')).toHaveLength(1); expect(fx.data.RestaurantTable[0]).toMatchObject({ status: 'occupied', current_order_id: expect.any(String) });
+  }, 40000);
+
   it('the internet comes back while the Tables screen is open: the till notices and sends everything', async () => {
     setCase('tables tab'); setup(); await openTill(); await tap(/^Tables$/, 200); online(false); await flush(80, 2);
     await act(async () => { await keep([dosai]); }); await flush(150, 3); expect(shown()).toContain('OFFLINE'); expect(tile('Table 1').textContent).toMatch(/1 order/);
@@ -267,4 +273,30 @@ describe('the whole till', () => {
     const item = [...document.querySelectorAll('[role=menuitem]')].find(i => /^Payment/.test(i.textContent.trim())); fireEvent.click(item); await flush(150, 2);
     expect(shown()).toContain('No items to pay for'); await tap(/^Open tables$/i, 150); expect(shown()).toMatch(/\d free · \d seated/);
   }, 40000);
+});
+
+// ── Tables pushed together, and what was chosen (28 Dec 2026) ────────────────
+for (const v2 of [true, false]) describe(`joined tables, ${v2 ? 'new' : 'classic'} design`, () => {
+  const joined = () => ['1', '2', '3'].map(x => ({ id: `t${x}`, restaurant_id: 'r1', table_number: `Table ${x}`, capacity: 4, status: x === '1' ? 'occupied' : 'available', merged_with: { 1: ['t2'], 2: ['t1'], 3: [] }[x], current_order_id: null, is_active: true }));
+  const anyTile = (name) => [...document.querySelectorAll('div')].filter(d => d.className.includes?.('select-none') && d.textContent.includes(name)).sort((a, b) => a.textContent.length - b.textContent.length)[0];
+  for (const net of [true, false]) it(`${net ? 'online' : 'offline'}: either table shows one bill for both, it is paid once, and both are freed and separate again`, async () => {
+    setCase('joined'); const restaurant = setup({ orders: [sentOrder(), sentOrder({ id: 'srvB', order_number: 'P-008', table_id: 't2', table_number: 'Table 2', items: [{ ...tea }], subtotal: 100, total: 100 })], tables: joined() }); await openTables(restaurant, v2);
+    if (!net) { online(false); await flush(60, 1); }
+    for (const t of ['Table 1', 'Table 2']) { const own = document.querySelector(`[data-table="${t === 'Table 1' ? 't1' : 't2'}"]`); expect(own.textContent).toContain('Rs 400.00'); expect(own.textContent).toMatch(/\+ Table [12]/); }
+    fireEvent.click(document.querySelector('[data-table="t2"]')); await flush(120, 2);
+    expect(shown()).toContain('Table 2 + Table 1'); expect(shown()).toContain('#P-007'); expect(shown()).toContain('#P-008'); expect(shown()).toContain('Rs 400.00');
+    await payCash(v2);
+    if (!net) { online(true); await sync(); await flush(200, 2); }
+    expect(invoked('posSettleTable')).toHaveLength(1); const paid = invoked('posSettleTable')[0]; expect(paid.bill_total).toBe(400); expect([...paid.order_ids].sort()).toEqual(['srvA', 'srvB']); expect(paid.table_id).toBeUndefined(); expect([...paid.table_ids].sort()).toEqual(['t1', 't2']);
+    for (const t of fx.data.RestaurantTable.slice(0, 2)) expect(t).toMatchObject({ status: 'needs_cleaning', current_order_id: null, merged_with: [] });
+    expect(fx.data.RestaurantTable[2].status).toBe('available');
+  }, 40000);
+  it('a table on its own is paid as before', async () => {
+    setCase('own'); const restaurant = setup({ orders: [sentOrder()] }); await openTables(restaurant, v2); await openBill(); await payCash(v2);
+    expect(invoked('posSettleTable')[0]).toMatchObject({ table_id: 't1', bill_total: 300 }); expect(invoked('posSettleTable')[0].table_ids).toBeUndefined();
+  }, 30000);
+  it('the bill says which size and toppings', async () => {
+    setCase('options'); const restaurant = setup({ orders: [sentOrder({ items: [{ ...dosai, customizations: { Size: 'Large', Toppings: ['Cheese', 'Onion'] }, specialInstructions: 'no chilli' }] })] }); await openTables(restaurant, v2); await openBill();
+    expect(shown()).toMatch(/Masala Dosai.*Large, Cheese, Onion/); expect(shown()).toContain('no chilli');
+  }, 30000);
 });

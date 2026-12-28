@@ -1,243 +1,117 @@
-import React, { useState } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Checkbox } from "@/components/ui/checkbox";
-import { toast } from 'sonner';
-import { Users, Scissors } from 'lucide-react';
-import { Separator } from "@/components/ui/separator";
+import React, { useMemo, useState } from 'react';
+import { Minus, Plus, Scissors } from 'lucide-react';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { POS_FOCUS } from '@/lib/posDesign';
+import { getRegion } from '@/lib/region';
+import { billUnits, evenShares, itemShares } from '@/lib/split-bill';
 
-export default function SplitBillDialog({ open, onClose, orders, table, onSplitCalculated }) {
+const MAX_PEOPLE = 20;
+const r2 = (n) => Math.round(n * 100) / 100;
+
+/**
+ * What each person owes, equally or by item.
+ *
+ * It is a CALCULATOR: it takes no money and saves nothing. The one on the Orders
+ * board wrote "BILL SPLIT: ..." into the order's notes, which the kitchen printed.
+ * Each share is taken as a part payment on the payment screen, which records it,
+ * opens the drawer and prints.
+ */
+export default function SplitBillDialog({ open, onClose, orders = [], title = '', country, isDark = true }) {
     const v2 = usePosV2();
     const { money } = useMoney();
-    const [splitMethod, setSplitMethod] = useState('equal'); // 'equal' or 'custom'
-    const [numberOfPeople, setNumberOfPeople] = useState(2);
-    const [customSplits, setCustomSplits] = useState([]);
-    const [selectedItems, setSelectedItems] = useState(new Set());
+    const { wholeMoney } = getRegion(country);
+    const [byItem, setByItem] = useState(false);
+    const [people, setPeople] = useState(2);
+    const [person, setPerson] = useState(0);
+    const [owner, setOwner] = useState({});   // item key → person
 
-    const allItems = orders.flatMap(order => 
-        order.items.map((item, idx) => ({
-            ...item,
-            orderId: order.id,
-            uniqueKey: `${order.id}-${idx}`
-        }))
-    );
+    const total = r2(orders.reduce((sum, o) => sum + Number(o.total || 0), 0));
+    const units = useMemo(() => billUnits(orders), [orders]);
+    const itemsTotal = units.reduce((sum, u) => sum + u.price, 0);
+    const left = units.filter((u) => owner[u.key] === undefined);
+    const shares = byItem
+        ? itemShares(total, Array.from({ length: people }, (_, i) => units.reduce((sum, u) => (owner[u.key] === i ? sum + u.price : sum), 0)), itemsTotal)
+        : evenShares(total, people, wholeMoney);
 
-    const totalAmount = orders.reduce((sum, order) => sum + order.total, 0);
-
-    const toggleItemSelection = (itemKey) => {
-        const newSelected = new Set(selectedItems);
-        if (newSelected.has(itemKey)) {
-            newSelected.delete(itemKey);
-        } else {
-            newSelected.add(itemKey);
-        }
-        setSelectedItems(newSelected);
+    const changePeople = (n) => {
+        const next = Math.min(MAX_PEOPLE, Math.max(2, n));
+        setPeople(next);
+        setPerson((p) => Math.min(p, next - 1));
+        // Whoever was taken off the list gives their items back.
+        setOwner((o) => Object.fromEntries(Object.entries(o).filter(([, p]) => p < next)));
     };
+    const give = (key) => setOwner((o) => {
+        const { [key]: was, ...rest } = o;
+        return was === person ? rest : { ...rest, [key]: person };
+    });
 
-    const assignItemsToPerson = (personIndex) => {
-        const items = allItems.filter(item => selectedItems.has(item.uniqueKey));
-        const newSplits = [...customSplits];
-        
-        // Remove these items from other people
-        newSplits.forEach(split => {
-            split.items = split.items.filter(item => !selectedItems.has(item.uniqueKey));
-        });
-
-        // Add to selected person
-        if (!newSplits[personIndex].items) {
-            newSplits[personIndex].items = [];
-        }
-        newSplits[personIndex].items.push(...items);
-        
-        // Recalculate amounts
-        newSplits[personIndex].amount = newSplits[personIndex].items.reduce(
-            (sum, item) => sum + (item.price * item.quantity), 
-            0
-        );
-
-        setCustomSplits(newSplits);
-        setSelectedItems(new Set());
-    };
-
-    const handleProcessSplit = async () => {
-        if (splitMethod === 'equal') {
-            toast.success(`Bill split equally: ${money((totalAmount / numberOfPeople))} per person`);
-        } else {
-            const totalAssigned = customSplits.reduce((sum, split) => sum + split.amount, 0);
-            if (Math.abs(totalAssigned - totalAmount) > 0.01) {
-                toast.error('Split amounts do not match total bill');
-                return;
-            }
-            toast.success('Bill split calculated');
-        }
-        // IMPORTANT: this dialog is a CALCULATOR. It works out how to divide the
-        // bill; it does not take any money.
-        //
-        // It previously called onPaymentComplete(), which marks every order on
-        // the table as delivered - so splitting a bill closed it as paid without
-        // a single payment being collected. Payment must go through the payment
-        // screen, which records the tender, opens the drawer and prints.
-        onClose();
-        onSplitCalculated?.(
-            splitMethod === 'equal'
-                ? Array.from({ length: numberOfPeople }, () => ({ amount: totalAmount / numberOfPeople }))
-                : customSplits
-        );
-    };
+    const c = v2
+        ? { sheet: 'pos-sheet bg-pos-surface border-pos-line text-pos-text', soft: 'bg-pos-ground border-pos-line', muted: 'text-pos-muted', on: 'bg-accent-500 border-accent-500 text-white', off: 'bg-pos-surface border-pos-line text-pos-text hover:bg-pos-ground' }
+        : isDark
+            ? { sheet: 'bg-[#151720] border-white/[0.08] text-white', soft: 'bg-white/5 border-white/[0.08]', muted: 'text-gray-400', on: 'bg-accent-500 border-accent-500 text-white', off: 'bg-white/5 border-white/[0.08] text-white hover:bg-white/10' }
+            : { sheet: 'bg-white border-gray-200 text-gray-900', soft: 'bg-gray-50 border-gray-200', muted: 'text-gray-600', on: 'bg-accent-500 border-accent-500 text-white', off: 'bg-white border-gray-200 text-gray-900 hover:bg-gray-100' };
+    const key = `${POS_FOCUS} rounded-xl border transition-colors`;
 
     return (
-        <Dialog open={open} onOpenChange={onClose}>
-            <DialogContent className={`${v2 ? 'pos-sheet bg-pos-surface border-pos-line text-pos-text p-6 ' : ''}max-w-3xl max-h-[90dvh] overflow-y-auto`}>
+        <Dialog open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
+            <DialogContent className={`${c.sheet} max-w-2xl p-6 max-h-[92dvh] flex flex-col gap-4 overflow-hidden`}>
                 <DialogHeader>
-                    <DialogTitle className="text-xl font-bold flex items-center gap-2">
-                        <Scissors className="h-5 w-5" />
-                        Split Bill - {table?.table_number}
-                    </DialogTitle>
-                    <DialogDescription>Divide the bill equally or customize the split by item</DialogDescription>
+                    <DialogTitle className="text-xl font-extrabold flex items-center gap-2"><Scissors className="h-5 w-5" aria-hidden="true" />Split bill {title}</DialogTitle>
+                    <DialogDescription className={`${c.muted} text-sm font-medium`}>What each person owes. Take each share as a part payment on the payment screen.</DialogDescription>
                 </DialogHeader>
 
-                <div className="space-y-4">
-                    {/* Total Amount */}
-                    <div className="bg-gray-100 p-4 rounded-xl">
-                        <p className="text-sm text-gray-600">Total Bill Amount</p>
-                        <p className="text-3xl font-bold text-gray-900">{money(totalAmount)}</p>
+                <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex gap-2" role="group" aria-label="How to split">
+                        {[[false, 'Equally'], [true, 'By item']].map(([value, label]) => (
+                            <button key={label} type="button" aria-pressed={byItem === value} onClick={() => setByItem(value)} className={`${key} h-12 px-5 text-base font-bold ${byItem === value ? c.on : c.off}`}>{label}</button>
+                        ))}
                     </div>
-
-                    {/* Split Method Selection */}
-                    <div className="flex gap-2">
-                        <Button
-                            onClick={() => setSplitMethod('equal')}
-                            variant={splitMethod === 'equal' ? 'default' : 'outline'}
-                            className="flex-1"
-                        >
-                            <Users className="h-4 w-4 mr-2" />
-                            Equal Split
-                        </Button>
-                        <Button
-                            onClick={() => {
-                                setSplitMethod('custom');
-                                setCustomSplits(Array.from({ length: 2 }, (_, i) => ({
-                                    person: i + 1,
-                                    amount: 0,
-                                    items: []
-                                })));
-                            }}
-                            variant={splitMethod === 'custom' ? 'default' : 'outline'}
-                            className="flex-1"
-                        >
-                            <Scissors className="h-4 w-4 mr-2" />
-                            Custom Split
-                        </Button>
+                    <div className="flex items-center gap-2 ml-auto">
+                        <button type="button" aria-label="One person fewer" disabled={people <= 2} onClick={() => changePeople(people - 1)} className={`${key} h-12 w-12 flex items-center justify-center disabled:opacity-40 ${c.off}`}><Minus className="h-5 w-5" aria-hidden="true" /></button>
+                        <span className="min-w-[84px] text-center text-base font-extrabold tabular-nums">{people} people</span>
+                        <button type="button" aria-label="One more person" disabled={people >= MAX_PEOPLE} onClick={() => changePeople(people + 1)} className={`${key} h-12 w-12 flex items-center justify-center disabled:opacity-40 ${c.off}`}><Plus className="h-5 w-5" aria-hidden="true" /></button>
                     </div>
+                </div>
 
-                    {/* Equal Split */}
-                    {splitMethod === 'equal' && (
-                        <div className="space-y-3">
-                            <div>
-                                <Label>Number of People</Label>
-                                <Input
-                                    type="number"
-                                    min="2"
-                                    value={numberOfPeople}
-                                    onChange={(e) => setNumberOfPeople(parseInt(e.target.value) || 2)}
-                                    className="mt-1"
-                                />
-                            </div>
-                            <div className="bg-blue-50 p-4 rounded-xl border border-blue-200">
-                                <p className="text-sm text-blue-700 mb-1">Amount per person:</p>
-                                <p className="text-2xl font-bold text-blue-900">
-                                    {money((totalAmount / numberOfPeople))}
-                                </p>
+                <div className="flex-1 min-h-0 overflow-y-auto space-y-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 auto-rows-max gap-2">
+                        {shares.map((amount, i) => {
+                            const Tag = byItem ? 'button' : 'div';
+                            return (
+                                <Tag key={i} {...(byItem ? { type: 'button', 'aria-pressed': person === i, onClick: () => setPerson(i) } : {})}
+                                    className={`${byItem ? key : 'rounded-xl border'} px-4 py-3 text-left ${byItem && person === i ? c.on : c.soft}`}>
+                                    <span className={`block text-sm font-bold ${byItem && person === i ? '' : c.muted}`}>Person {i + 1}</span>
+                                    <span className="block text-2xl font-extrabold tabular-nums">{money(amount)}</span>
+                                </Tag>
+                            );
+                        })}
+                    </div>
+                    {byItem && (
+                        <div>
+                            <p role="status" className={`text-sm font-bold mb-2 ${left.length ? c.muted : v2 ? 'pos-tone-text-success' : 'text-green-500'}`}>
+                                {left.length ? `${left.length} ${left.length === 1 ? 'item' : 'items'} still to give out. Tap what Person ${person + 1} had.` : 'All given out'}
+                            </p>
+                            <div className="grid sm:grid-cols-2 auto-rows-max gap-2">
+                                {units.map((u) => {
+                                    const whose = owner[u.key];
+                                    return (
+                                        <button key={u.key} type="button" aria-pressed={whose === person} onClick={() => give(u.key)}
+                                            className={`${key} min-h-[52px] px-4 py-2 flex items-center gap-3 text-left ${whose === person ? c.on : c.off} ${whose !== undefined && whose !== person ? 'opacity-60' : ''}`}>
+                                            <span className="flex-1 min-w-0 text-sm font-bold leading-tight">{u.name}{whose !== undefined && <span className="block text-xs font-semibold">Person {whose + 1}</span>}</span>
+                                            <span className="text-sm font-bold tabular-nums whitespace-nowrap">{money(u.price)}</span>
+                                        </button>
+                                    );
+                                })}
                             </div>
                         </div>
                     )}
+                </div>
 
-                    {/* Custom Split */}
-                    {splitMethod === 'custom' && (
-                        <div className="space-y-4">
-                            {/* Items List */}
-                            <div>
-                                <Label className="text-sm font-semibold mb-2 block">Select Items</Label>
-                                <div className="border rounded-xl p-3 max-h-48 overflow-y-auto space-y-2">
-                                    {allItems.map((item) => (
-                                        <div key={item.uniqueKey} className="flex items-center gap-3 p-2 hover:bg-gray-50 rounded-xl">
-                                            <Checkbox
-                                                checked={selectedItems.has(item.uniqueKey)}
-                                                onCheckedChange={() => toggleItemSelection(item.uniqueKey)}
-                                            />
-                                            <div className="flex-1">
-                                                <p className="font-medium text-sm">{item.name}</p>
-                                                <p className="text-xs text-gray-500">Qty: {item.quantity}</p>
-                                            </div>
-                                            <p className="font-bold text-sm">{money((item.price * item.quantity))}</p>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-
-                            {/* People Splits */}
-                            <div>
-                                <div className="flex items-center justify-between mb-2">
-                                    <Label className="text-sm font-semibold">Split Between</Label>
-                                    <Button
-                                        className="h-11" size="sm"
-                                        variant="outline"
-                                        onClick={() => setCustomSplits([...customSplits, { 
-                                            person: customSplits.length + 1, 
-                                            amount: 0, 
-                                            items: [] 
-                                        }])}
-                                    >
-                                        Add Person
-                                    </Button>
-                                </div>
-
-                                <div className="space-y-2">
-                                    {customSplits.map((split, idx) => (
-                                        <div key={idx} className="border rounded-xl p-3 bg-gray-50">
-                                            <div className="flex items-center justify-between mb-2">
-                                                <p className="font-semibold">Person {split.person}</p>
-                                                <div className="flex items-center gap-2">
-                                                    <Button
-                                                        size="sm"
-                                                        onClick={() => assignItemsToPerson(idx)}
-                                                        disabled={selectedItems.size === 0}
-                                                        className="h-11"
-                                                    >
-                                                        Assign Selected
-                                                    </Button>
-                                                    <p className="font-bold text-lg">{money(split.amount)}</p>
-                                                </div>
-                                            </div>
-                                            {split.items?.length > 0 && (
-                                                <div className="text-xs text-gray-600 space-y-1">
-                                                    {split.items.map((item, i) => (
-                                                        <p key={i}>• {item.name} (x{item.quantity})</p>
-                                                    ))}
-                                                </div>
-                                            )}
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    <Separator />
-
-                    {/* Actions */}
-                    <div className="flex gap-2">
-                        <Button onClick={onClose} variant="outline" className="flex-1">
-                            Cancel
-                        </Button>
-                        <Button onClick={handleProcessSplit} className={v2 ? "flex-1 pos-sheet-cta bg-accent-600 hover:bg-accent-700 text-white" : "flex-1 bg-green-600 hover:bg-green-700"}>
-                            Process Split Payment
-                        </Button>
-                    </div>
+                <div className="flex items-center gap-4">
+                    <p className="flex-1"><span className={`block text-sm font-bold ${c.muted}`}>Bill</span><span className="text-2xl font-extrabold tabular-nums">{money(total)}</span></p>
+                    <button type="button" onClick={onClose} className={`${key} h-14 px-10 text-lg font-extrabold ${c.on}`}>Done</button>
                 </div>
             </DialogContent>
         </Dialog>

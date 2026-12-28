@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { ReceiptText } from 'lucide-react';
 import { toast } from 'sonner';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 /**
  * Receipt details: the restaurant's VAT number. A VAT-registered business must
@@ -35,7 +36,7 @@ export default function POSReceiptDetailsSettings({ restaurantId, restaurant }) 
             setPhone(savedTel); setSavedPhone(savedTel);
             toast.success('Receipt details saved - they print on the next receipt');
         } catch (e) {
-            toast.error('Could not save: ' + (e?.message || 'unknown error'));
+            toast.error('Could not save: ' + staffErrorMessage(e, 'try again'));
         } finally {
             setSaving(false);
         }

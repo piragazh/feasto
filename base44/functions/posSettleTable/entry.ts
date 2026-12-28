@@ -199,6 +199,9 @@ Deno.serve(async (req) => {
 
         const body = await req.json().catch(() => ({}));
         const { restaurant_id, table_id, settlement_id } = body;
+        // One table's bill, or one bill for tables joined together.
+        const tableIds = Array.isArray(body.table_ids) && body.table_ids.length
+            ? body.table_ids.filter((x) => typeof x === 'string') : (table_id ? [table_id] : []);
         const orderIds = Array.isArray(body.order_ids)
             ? [...new Set(body.order_ids.filter((x) => typeof x === 'string' && x))] : [];
         if (typeof restaurant_id !== 'string' || !restaurant_id) return refuse(400, 'restaurant_id is required');
@@ -252,7 +255,7 @@ Deno.serve(async (req) => {
             return Response.json({ success: true, duplicate: true, order_ids: orderIds });
         }
         for (const { order } of todo) {
-            if (order.order_type !== 'dine_in' || (table_id && order.table_id !== table_id)) {
+            if (order.order_type !== 'dine_in' || (tableIds.length && !tableIds.includes(order.table_id))) {
                 return refuse(409, "This table's bill has changed. Go back to the table and take payment again.", 'BILL_CHANGED');
             }
             if (['cancelled', 'refunded', 'refund_requested'].includes(order.status)) {
@@ -388,7 +391,7 @@ Deno.serve(async (req) => {
         }
 
         // ── Records for the owner. Never fail a saved payment over the log. ──
-        const table = orders[0].table_number || '';
+        const table = [...new Set(orders.map((o) => o.table_number).filter(Boolean))].join(' + ');
         const who = {
             restaurant_id, outcome: 'allowed',
             staff_id: staff?.staff_id, staff_name: actor, staff_role: staff?.role,

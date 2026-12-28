@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ShieldAlert, Ban, Percent, Pencil, KeyRound, Loader2, Undo2 } from 'lucide-react';
 import { useMoney } from '@/lib/MoneyContext';
 import { recordsSince } from '@/lib/salesHistory';
+import { useReportConnection } from './POSReportNotice';
 
 /**
  * Exceptions report.
@@ -78,7 +79,7 @@ export default function POSExceptionsReport({ restaurantId, posTheme = 'dark' })
     const [range, setRange] = useState('today');
     const [typeFilter, setTypeFilter] = useState('all');
 
-    const { data: entries = [], isLoading, isError } = useQuery({
+    const entriesQuery = useQuery({
         queryKey: ['pos-exceptions', restaurantId, range],
         // The whole period, filtered by date below - see the header comment for why
         // the range is not pushed to the server.
@@ -86,6 +87,8 @@ export default function POSExceptionsReport({ restaurantId, posTheme = 'dark' })
         enabled: !!restaurantId,
         refetchInterval: 60000,
     });
+    const { data: entries = [], isLoading, isError } = entriesQuery;
+    const { offline } = useReportConnection(entriesQuery);
 
     const inRange = useMemo(() => {
         const { start, end } = rangeBounds(range);
@@ -136,6 +139,8 @@ export default function POSExceptionsReport({ restaurantId, posTheme = 'dark' })
             : d.toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
     };
 
+    // With no internet the notice at the top of Reports says so; "none" here would be untrue.
+    if (offline) return null;
     return (
         <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">

@@ -10,6 +10,9 @@ import { useMoney } from '@/lib/MoneyContext';
 import { ordersSince, saleTime } from '@/lib/salesHistory';
 import { createRecord, listPayRates, listStaff } from '@/lib/restaurantData';
 import POSForgottenShift from './POSForgottenShift';
+import { useReportConnection } from './POSReportNotice';
+import { isTakings } from '@/lib/day-takings';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 /**
  * Labour report: hours, cost and labour as a percentage of sales.
@@ -81,6 +84,7 @@ export default function POSLabourReport({ restaurantId, restaurant, activeStaffM
     const staffQ = useQuery({ queryKey: ['labour-staff', restaurantId], enabled,
         queryFn: () => listStaff(restaurantId) });
 
+    const { offline } = useReportConnection(entriesQ);
     const loading = entriesQ.isLoading || ratesQ.isLoading || ordersQ.isLoading;
     const failed = entriesQ.isError || ratesQ.isError || ordersQ.isError;
 
@@ -92,7 +96,7 @@ export default function POSLabourReport({ restaurantId, restaurant, activeStaffM
         const orders = (ordersQ.data || []).filter(o => saleTime(o) && new Date(saleTime(o)) >= start);
         const rates = ratesQ.data || [];
 
-        const s = labourSummary(entries, rates, sumRevenue(orders), now);
+        const s = labourSummary(entries, rates, sumRevenue(orders.filter(isTakings)), now);
 
         const byStaff = new Map();
         for (const e of entries) {
@@ -131,13 +135,15 @@ export default function POSLabourReport({ restaurantId, restaurant, activeStaffM
             setEditing(null); setRateInput('');
             qc.invalidateQueries({ queryKey: ['labour-rates', restaurantId] });
         } catch (e) {
-            toast.error('Could not save rate: ' + (e?.message || 'unknown error'));
+            toast.error('Could not save rate: ' + staffErrorMessage(e, 'try again'));
         }
     };
 
     const pct = summary.labourPercent;
     const pctTone = pct === null ? t.text : pct > 35 ? 'text-red-400' : pct > 30 ? 'text-amber-300' : 'text-green-400';
 
+    // With no internet the notice at the top of Reports says so; zeros here would be untrue.
+    if (offline) return null;
     return (
         <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">

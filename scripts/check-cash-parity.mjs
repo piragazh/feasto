@@ -33,6 +33,7 @@ for (const status of statuses) {
     orders.push({ status, order_type: 'dine_in', payment_status, payment_method: 'cash', total: 21 });
     orders.push({ status, order_type: 'dine_in', payment_status, payment_method: 'card', cash_amount: 0, card_amount: 21, total: 21,
       created_date: '2026-12-26T09:00:00', payment_confirmed_at: '2026-12-26T18:00:00.000Z' });
+    for (const order_source of ['online', 'kiosk', 'qr', 'pos']) orders.push({ status, order_source, order_type: 'collection', payment_status, payment_method: 'cash', total: 11 });
     orders.push({ status, order_type: 'collection', payment_status, payment_method: 'cash', total: 9, created_date: '2026-12-26T09:00:00', payment_confirmed_at: '2026-12-26T18:00:00.000Z' });
   }
 }

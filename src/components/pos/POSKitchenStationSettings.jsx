@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { ChefHat, Plus, Trash2, ExternalLink, Info, Star } from 'lucide-react';
 import { toast } from 'sonner';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 const ORDER_TYPES = [
     { key: 'dine_in', label: 'Dine in' },
@@ -71,7 +72,7 @@ export default function POSKitchenStationSettings({ restaurantId, restaurant }) 
             setDirty(false);
             toast.success(clean.length ? `${clean.length} kitchen station${clean.length !== 1 ? 's' : ''} saved - screens pick it up within a few minutes, or on refresh` : 'Kitchen stations removed - every screen shows all orders');
         } catch (e) {
-            toast.error('Could not save: ' + (e?.message || 'unknown error'));
+            toast.error('Could not save: ' + staffErrorMessage(e, 'try again'));
         } finally {
             setSaving(false);
         }

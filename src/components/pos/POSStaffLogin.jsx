@@ -4,7 +4,8 @@ import { base44 } from '@/api/base44Client';
 import { cacheStaffPin, getCachedStaffPin } from './POSOfflineDB';
 import { clearStaffSession, saveStaffSession } from '@/lib/posStaffSession';
 import { usePosV2 } from '@/lib/PosDesignContext';
-import { isNetworkError } from '@/lib/networkStatus';
+import { isNetworkError, isServerFault } from '@/lib/networkStatus';
+import { staffErrorMessage } from '@/lib/function-errors';
 import { withTimeout } from '@/lib/tillOffline';
 
 /**
@@ -13,6 +14,9 @@ import { withTimeout } from '@/lib/tillOffline';
  * offline and the PIN is checked on this till.
  */
 const askServer = (payload) => withTimeout(base44.functions.invoke('posVerifyStaffPin', payload), 15000);
+
+/** The server answered, and the answer was no. Only when it did not answer may the copy kept for outages decide. */
+const saidNo = (e) => !isNetworkError(e) && !isServerFault(e);
 
 async function computePinHash(staffId, pin, restaurantId) {
     const data = new TextEncoder().encode(`${staffId}:${pin}:${restaurantId}`);
@@ -189,6 +193,14 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
                 if (data?.locked) { setNumberStep('number'); setStaffNumber(''); }
             }
         } catch (e) {
+            // A wrong PIN arrives here too: a PIN that had been changed, or a locked-out
+            // person, was then let in with the old one kept on this till.
+            if (saidNo(e)) {
+                setError(staffErrorMessage(e, 'Incorrect staff number or PIN'));
+                setPin('');
+                if (e?.data?.locked) { setNumberStep('number'); setStaffNumber(''); }
+                return;
+            }
             // Offline: fall back to the cached hash for this staff number. The
             // cache is keyed by staff id, so we resolve the number locally here -
             // acceptable offline, where the alternative is nobody can log in.
@@ -275,6 +287,7 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
                 setPin('');
             }
         } catch (e) {
+            if (saidNo(e)) { setError(staffErrorMessage(e, 'Incorrect PIN. Try again.')); setPin(''); return; }
             // Network failure mid-request — try offline cache as fallback
             try {
                 const cached = await getCachedStaffPin(selected.id);
@@ -397,7 +410,10 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
                             onClick={() => {
                                 setError('');
                                 if (numberStep === 'number') { if (staffNumber.length < 6) setStaffNumber(staffNumber + '0'); }
-                                else if (pin.length < 6) setPin(pin + '0');
+                                else if (pin.length < 6) {
+                                    setPin(pin + '0');
+                                    if (pin.length === 3) setTimeout(() => verifyByNumber(pin + '0'), 80);
+                                }
                             }}
                             className={`${v2 ? 'h-[72px] text-3xl' : 'h-16 text-2xl'} rounded-2xl font-bold ${t.key} disabled:opacity-40`}
                         >
@@ -406,7 +422,13 @@ export default function POSStaffLogin({ staffList, restaurant, isDark, onLogin }
                         <button
                             disabled={verifying || (numberStep === 'number' ? staffNumber.length < 3 : pin.length === 0)}
                             onClick={() => {
-                                if (numberStep === 'number') { setNumberStep('pin'); setError(''); }
+                                if (numberStep === 'number') {
+                                    // Someone with no PIN was asked for one, and any four digits did.
+                                    // Their number is all they have, so it is all they are asked for.
+                                    const open = (staffList || []).find(s => String(s.staff_number || '').trim() === staffNumber && s.is_active !== false && s.has_pin === false);
+                                    if (open) handleSelect(open);
+                                    else { setNumberStep('pin'); setError(''); }
+                                }
                                 else verifyByNumber(pin);
                             }}
                             className={`${v2 ? 'h-[72px] text-xl font-extrabold' : 'h-16 text-base font-bold'} rounded-2xl bg-accent-500 hover:bg-accent-600 active:bg-accent-700 text-white disabled:opacity-40`}

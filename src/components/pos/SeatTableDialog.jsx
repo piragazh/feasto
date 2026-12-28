@@ -6,6 +6,7 @@ import { usePosV2 } from '@/lib/PosDesignContext';
 import { PosButton, PosSectionLabel } from './POSUIKit';
 import { seatPatch, SEATING_RESET, minutesSeated, formatSeated } from '@/lib/pos-table-logic';
 import { saveTable } from '@/lib/tillTables';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 /**
  * Tap an empty table: seat a party on it, and optionally start their order.
@@ -33,7 +34,7 @@ export default function SeatTableDialog({ open, onClose, table, onSeated, onStar
             onClose();
             if (andOrder) onStartOrder?.({ ...table, ...patch });
         } catch (e) {
-            toast.error('Could not seat the table: ' + (e?.message || 'unknown error'));
+            toast.error('Could not seat the table: ' + staffErrorMessage(e, 'try again'));
         } finally {
             setBusy(false);
         }
@@ -47,7 +48,7 @@ export default function SeatTableDialog({ open, onClose, table, onSeated, onStar
             onSeated?.();
             onClose();
         } catch (e) {
-            toast.error('Could not free the table: ' + (e?.message || 'unknown error'));
+            toast.error('Could not free the table: ' + staffErrorMessage(e, 'try again'));
         } finally {
             setBusy(false);
         }

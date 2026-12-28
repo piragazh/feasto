@@ -6,9 +6,9 @@ import { toast } from 'sonner';
 import { format, startOfDay, endOfDay } from 'date-fns';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
-import { isUnpaid } from '@/lib/pos-table-logic';
+import { dayTakings } from '@/lib/day-takings';
 import { ordersSince, saleTime } from '@/lib/salesHistory';
-import POSReportNotice from './POSReportNotice';
+import POSReportNotice, { useReportConnection } from './POSReportNotice';
 
 const NO_ORDERS = [];
 
@@ -34,68 +34,24 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
     const selectedStart = startOfDay(new Date(reportDate + 'T00:00:00'));
     const selectedEnd = endOfDay(new Date(reportDate + 'T23:59:59'));
 
-    const { data: orders = NO_ORDERS, isFetching, error: ordersError, refetch } = useQuery({
+    const ordersQuery = useQuery({
         queryKey: ['eod-orders', restaurantId, reportDate],
         // The whole day, however many orders (salesHistory.js).
         queryFn: () => ordersSince(restaurantId, selectedStart),
         staleTime: 0,
     });
+    const { data: orders = NO_ORDERS, isFetching, error: ordersError, refetch } = ordersQuery;
+    const { offline, staleAt } = useReportConnection(ordersQuery);
 
-    const stats = useMemo(() => {
-        const dayOrders = orders.filter(o => {
-            const d = new Date(saleTime(o));
-            return d >= selectedStart && d <= selectedEnd;
-        });
-
-        // Must match REVENUE_STATUSES in POSReports so the Z-report and the
-        // Reports screen never disagree on the same day's takings.
-        // 'out_for_delivery' is included: a delivery in flight is a real sale
-        // that has been paid for, and omitting it under-reported the day.
-        // A table bill not yet paid is NOT takings: it has no tender (it used
-        // to land under "cash" because payment_method is empty), and counting it
-        // put money in the Z-report that was never taken. Shown on its own line.
-        const isOpenBill = (o) => o.order_type === 'dine_in' && isUnpaid(o) && !['cancelled', 'refunded', 'refund_requested'].includes(o.status);
-        const openBills = dayOrders.filter(isOpenBill);
-        const completed = dayOrders.filter(o =>
-            ['confirmed', 'preparing', 'ready_for_collection', 'out_for_delivery', 'delivered', 'collected'].includes(o.status)
-            && !isOpenBill(o)
-        );
-        const cancelled = dayOrders.filter(o => o.status === 'cancelled');
-        const refunded = dayOrders.filter(o => ['refunded', 'refund_requested'].includes(o.status));
-
-        const totalSales = completed.reduce((s, o) => s + (o.total || 0), 0);
-        const totalDiscount = completed.reduce((s, o) => s + (o.discount || 0), 0);
-        const orderCount = completed.length;
-
-        const byMethod = {};
-        for (const o of completed) {
-            const m = o.payment_method || 'cash';
-            if (!byMethod[m]) byMethod[m] = { count: 0, total: 0 };
-            byMethod[m].count++;
-            byMethod[m].total += o.total || 0;
-        }
-
-        // Estimate cash collected & change given (best-effort from notes)
-        const cashOrders = completed.filter(o => o.payment_method === 'cash');
-        const cashTotal = cashOrders.reduce((s, o) => s + (o.total || 0), 0);
-
-        return {
-            totalSales,
-            totalDiscount,
-            orderCount,
-            avgOrder: orderCount > 0 ? totalSales / orderCount : 0,
-            byMethod,
-            cashTotal,
-            cancelled,
-            refunded,
-            allCompleted: completed,
-            openBills,
-            openBillsTotal: Math.round(openBills.reduce((s, o) => s + Number(o.total || 0), 0) * 100) / 100,
-        };
-    }, [orders, reportDate]);
+    // The rules - what counts, split payments, tips, bills still open - are in
+    // day-takings.js, shared with Reports so the two never disagree.
+    const stats = useMemo(() => dayTakings(orders.filter(o => {
+        const d = new Date(saleTime(o));
+        return d >= selectedStart && d <= selectedEnd;
+    })), [orders, reportDate]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Never print or show a day's total worked out from part of its orders.
-    const notReady = !!ordersError || (isFetching && orders.length === 0);
+    const notReady = offline || !!ordersError || (isFetching && orders.length === 0);
     const printEOD = async () => {
         setIsPrinting(true);
         try {
@@ -151,13 +107,13 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                             className={`pl-9 pr-3 py-2 rounded-xl border text-sm font-medium ${t.input} focus:outline-none focus:ring-2 focus:ring-accent-500/50`}
                         />
                     </div>
-                    <Button size="sm" variant="ghost" onClick={() => refetch()} className={`h-11 ${t.textMuted}`}>
+                    <Button size="sm" variant="ghost" aria-label="Load again" onClick={() => refetch()} className={`h-11 ${t.textMuted}`}>
                         <RefreshCw className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
                     </Button>
                     <Button
                         size="sm"
                         onClick={printEOD}
-                        disabled={isPrinting || notReady}
+                        disabled={isPrinting || notReady || !!staleAt}
                         className="h-11 bg-accent-500 hover:bg-accent-600 text-white gap-2"
                     >
                         <Printer className="h-4 w-4" />
@@ -169,8 +125,8 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
             {/* Empty state. An all-zero Z-report looks identical to a broken screen,
                 and staff running end-of-day need to be sure the till genuinely took
                 nothing rather than that the data failed to load. */}
-            <POSReportNotice loading={isFetching && orders.length === 0} error={ordersError} onRetry={refetch} />
-            {!notReady && stats.orderCount === 0 && stats.cancelled.length === 0 && (
+            <POSReportNotice offline={offline} staleAt={staleAt} loading={isFetching && orders.length === 0} error={ordersError} onRetry={refetch} />
+            {!notReady && stats.orderCount === 0 && stats.cancelled.length === 0 && stats.unpaid.count === 0 && (
                 <div className={`${t.card} rounded-2xl p-12 text-center`}>
                     <Receipt className={`h-12 w-12 mx-auto mb-3 opacity-20 ${t.text}`} />
                     <p className={`${t.text} font-semibold`}>No orders on this date</p>
@@ -180,10 +136,14 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                 </div>
             )}
 
-            {/* Table bills still open on this day: not takings until paid. */}
-            {stats.openBills.length > 0 && (
-                <div role="status" className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-500">
-                    {stats.openBills.length} table bill{stats.openBills.length !== 1 ? 's' : ''} still unpaid ({money(stats.openBillsTotal)}) - not counted in sales below. Take payment on the Tables screen before closing the day.
+            {/* No figures at all rather than wrong ones: a row of zeros reads as a day with no sales. */}
+            {!notReady && (<>
+            {/* Orders not paid for yet: not takings until they are. */}
+            {stats.unpaid.count > 0 && (
+                <div role="status" className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-500 space-y-1">
+                    <p className="font-bold">Not counted below, because the money has not come in yet:</p>
+                    {stats.unpaid.tables.count > 0 && <p>{stats.unpaid.tables.count} table bill{stats.unpaid.tables.count !== 1 ? 's' : ''} still unpaid, {money(stats.unpaid.tables.total)}. Take payment on the Tables screen before closing the day.</p>}
+                    {stats.unpaid.others.count > 0 && <p>{stats.unpaid.others.count} order{stats.unpaid.others.count !== 1 ? 's' : ''} to be paid when handed over, {money(stats.unpaid.others.total)}.</p>}
                 </div>
             )}
 
@@ -218,11 +178,11 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                     ) : (
                         <div className="space-y-3">
                             {Object.entries(stats.byMethod).map(([method, data]) => (
-                                <div key={method} className={`flex items-center justify-between py-2 border-b ${t.divider} last:border-0`}>
+                                <div key={method} data-pay={method} className={`flex items-center justify-between py-2 border-b ${t.divider} last:border-0`}>
                                     <div className="flex items-center gap-2">
                                         {PAYMENT_ICONS[method] || <DollarSign className="h-4 w-4 text-gray-400" />}
                                         <span className={`${t.text} font-medium`}>{PAYMENT_LABELS[method] || method}</span>
-                                        <span className={`${t.textMuted} text-xs`}>({data.count} orders)</span>
+                                        <span className={`${t.textMuted} text-xs`}>({data.count} {data.count === 1 ? 'payment' : 'payments'})</span>
                                     </div>
                                     <span className={`${t.text} font-bold`}>{money(data.total)}</span>
                                 </div>
@@ -231,6 +191,15 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                                 <span className={`${t.text} font-bold`}>Total</span>
                                 <span className="text-accent-400 font-bold text-lg">{money(stats.totalSales)}</span>
                             </div>
+                            {stats.splitCount > 0 && (
+                                <p className={`${t.textMuted} text-sm`}>{stats.splitCount} order{stats.splitCount !== 1 ? 's were' : ' was'} paid part cash, part card. Each part is counted where it was paid.</p>
+                            )}
+                            {[['cash', 'Cash tips'], ['card', 'Card tips']].filter(([k]) => stats.tips[k] > 0).map(([k, label]) => (
+                                <div key={k} data-pay={`${k}-tips`} className="flex items-center justify-between text-sm">
+                                    <span className={t.textMuted}>{label} (for staff, not in sales)</span>
+                                    <span className={`${t.text} font-semibold`}>{money(stats.tips[k])}</span>
+                                </div>
+                            ))}
                             {stats.totalDiscount > 0 && (
                                 <div className={`flex items-center justify-between text-sm`}>
                                     <span className={t.textMuted}>Discounts Applied</span>
@@ -247,18 +216,19 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                         <Banknote className="h-4 w-4 text-green-400" /> Cash Summary
                     </h3>
                     <div className="space-y-3">
-                        <div className={`flex justify-between py-2 border-b ${t.divider}`}>
-                            <span className={t.textMuted}>Cash Orders</span>
-                            <span className={`${t.text} font-semibold`}>{stats.byMethod?.cash?.count || 0}</span>
+                        {[['cash-sales', `Cash sales (${stats.byMethod.cash?.count || 0})`, stats.cashTotal], ['cash-tips-in', 'Cash tips', stats.tips.cash]].map(([key, label, value]) => (
+                            <div key={key} className={`flex justify-between py-2 border-b ${t.divider}`}>
+                                <span className={t.textMuted}>{label}</span>
+                                <span className={`${t.text} font-semibold`}>{money(value)}</span>
+                            </div>
+                        ))}
+                        <div data-pay="cash-taken" className={`rounded-xl p-3 ${isDark ? 'bg-green-500/10 border border-green-500/20' : 'bg-green-50 border border-green-100'}`}>
+                            <p className={`text-xs ${t.textMuted} mb-1`}>Cash taken, all tills</p>
+                            <p className="text-green-400 font-bold text-xl">{money(stats.cashTaken)}</p>
                         </div>
-                        <div className={`flex justify-between py-2 border-b ${t.divider}`}>
-                            <span className={t.textMuted}>Cash Collected</span>
-                            <span className="text-green-400 font-bold text-lg">{money(stats.cashTotal)}</span>
-                        </div>
-                        <div className={`rounded-xl p-3 ${isDark ? 'bg-green-500/10 border border-green-500/20' : 'bg-green-50 border border-green-100'}`}>
-                            <p className={`text-xs ${t.textMuted} mb-1`}>Expected in cash drawer</p>
-                            <p className="text-green-400 font-bold text-xl">{money(stats.cashTotal)}</p>
-                        </div>
+                        {/* This used to say "Expected in cash drawer", which it never was: it knows nothing of
+                            the float or money paid in and out, and it gave away the figure a count is checked against. */}
+                        <p className={`${t.textMuted} text-sm`}>The float and money paid in or out are not in this. Close the cash drawer to check what should be in it.</p>
                     </div>
                 </div>
             </div>
@@ -297,6 +267,7 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                     </div>
                 )}
             </div>
+            </>)}
         </div>
     );
 }

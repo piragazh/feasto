@@ -353,6 +353,10 @@
         },
         "bumped_by": {
           "type": "string"
+        },
+        "done_cycle": {
+          "type": "string",
+          "description": "Newest course round already sent out of the kitchen when a later one was started, so its lines are not cooked again."
         }
       }
     },

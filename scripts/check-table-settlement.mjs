@@ -122,6 +122,13 @@ ck("a QR order is never turned into a 'card' order (payouts would treat it as Me
     && get('q').payment_method === 'pay_at_counter' && get('q').payment_status === 'payment_confirmed' && get('q').card_amount === 12.99 && get('q').cash_amount === 0
     && get('u').payment_method === 'card');
 
+reset(); get('b').table_id = 't7'; r = await call(lk());
+ck('an order that was moved to another table is not paid with this one', r.status === 409 && r.code === 'BILL_CHANGED' && get('b').payment_status === 'pending_payment');
+r = await call(lk({ table_id: undefined, table_ids: ['t1', 't7'] }));
+ck('two tables joined together pay as one bill', r.success && r.paid === 1530 && get('a').payment_status === 'payment_confirmed' && get('b').payment_status === 'payment_confirmed', JSON.stringify(r));
+reset(); get('b').table_id = 't7'; r = await call(lk({ table_id: undefined, table_ids: ['t1', 't8'] }));
+ck('but only the tables named', r.status === 409 && get('a').payment_status === 'pending_payment');
+
 reset(); const once = lk({ card_amount: 1530 }); await call(once); const logs = db.PosAuditLog.length; r = await call(once);
 ck('the same payment sent twice is recorded once', r.success && r.duplicate && db.PosAuditLog.length === logs && get('a').payment_audit_trail.length === 1);
 r = await call(lk());

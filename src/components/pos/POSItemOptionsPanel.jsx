@@ -72,14 +72,15 @@ export default function POSItemOptionsPanel({ item, editing = null, color, icon,
     };
 
     return (
-        <section aria-label={`Options for ${item.name}`} className={`pos-tint-${color} min-h-0 flex flex-col overflow-hidden bg-pos-surface text-pos-text ${layout === 'fullscreen' ? 'fixed inset-0 z-50' : 'h-full rounded-2xl border border-pos-line'}`}>
+        <section aria-label={`Options for ${item.name}`} data-osk-lift="" className={`pos-tint-${color} min-h-0 flex flex-col overflow-hidden bg-pos-surface text-pos-text ${layout === 'fullscreen' ? 'fixed inset-0 z-50' : 'h-full rounded-2xl border border-pos-line'}`}>
             <div className="pos-tile-tint flex-shrink-0 flex items-center gap-4 p-3">
-                {item.image_url
+                {/* Smaller while the keyboard is up: the note and the buttons come first. */}
+                {showKeyboard ? null : item.image_url
                     ? <img src={menuThumb(item.image_url)} alt="" className="w-28 h-20 flex-shrink-0 object-cover rounded-xl" />
                     : <span className="w-20 h-20 flex-shrink-0 flex items-center justify-center"><POSCategoryIcon image={icon} className="w-16 h-16" /></span>}
                 <div className="flex-1 min-w-0">
                     <h2 className="text-2xl font-extrabold leading-tight">{item.name}</h2>
-                    <p aria-live="polite" className="text-base font-semibold leading-snug mt-1 line-clamp-2">{selectionSummary(item, selection) || 'Nothing added yet'}</p>
+                    <p aria-live="polite" className={`text-base font-semibold leading-snug mt-1 ${showKeyboard ? 'line-clamp-1' : 'line-clamp-2'}`}>{selectionSummary(item, selection) || 'Nothing added yet'}</p>
                 </div>
                 {!lastStep && <span className="text-2xl font-extrabold tabular-nums">{money(selectionPrice(item, selection))}</span>}
                 <button type="button" onClick={onClose} aria-label="Close options" className={`${POS_FOCUS} w-12 h-12 flex-shrink-0 rounded-xl bg-pos-surface flex items-center justify-center`}><X className="h-6 w-6" /></button>
@@ -87,7 +88,7 @@ export default function POSItemOptionsPanel({ item, editing = null, color, icon,
 
             {oneAtATime && groups.length > 1 && <POSOptionSteps groups={groups} selection={selection} current={at} onStep={goTo} />}
 
-            <div className={`flex-1 min-h-0 overflow-y-auto p-4 flex flex-wrap content-start gap-x-7 gap-y-5 ${showKeyboard ? 'pb-80' : ''}`}>
+            <div className={`flex-1 min-h-0 overflow-y-auto p-4 flex flex-wrap content-start gap-x-7 gap-y-5`}>
                 {(oneAtATime ? [here] : groups).map((entry, index) => (
                     <POSOptionGroup key={`${entry.meal}-${entry.group.name}-${oneAtATime ? at : index}`} group={entry.group} chosen={chosenLabels(selection, entry)} onToggle={(opt) => toggle(entry, opt)} large={large} />
                 ))}

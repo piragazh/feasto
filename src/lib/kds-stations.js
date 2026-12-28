@@ -20,7 +20,7 @@
  * The "All stations" view (expo) is the original board, unchanged, plus a
  * per-station progress strip on each ticket.
  */
-import { kitchenAction, kitchenStage, kitchenCycle, isOnKitchenBoard, isHeldItem } from './kds-board.js';
+import { kitchenAction, kitchenStage, kitchenCycle, isOnKitchenBoard, isHeldItem, isServedLine, finishedCycle } from './kds-board.js';
 
 export const MAX_STATIONS = 12;
 const ORDER_TYPES = ['dine_in', 'takeaway', 'collection', 'delivery'];
@@ -100,12 +100,16 @@ export function stationLineIndexes(order, stationId, stations, menuById) {
     return out;
 }
 
-/** Stations with at least one live (not held) line on this order. */
+/** Has this line gone out, from the whole kitchen or from this station? */
+export const stationServed = (order, item, stationId) =>
+    isServedLine(order, item) || isServedLine(order, item, order?.kitchen_stations?.[stationId]);
+
+/** Stations with at least one live line on this order: not held, and not sent in an earlier course. */
 export function involvedStations(order, stations, menuById) {
     const ids = new Set();
     for (const it of order?.items || []) {
         if (isHeldItem(order, it)) continue;
-        for (const id of lineStations(it, order, stations, menuById)) ids.add(id);
+        for (const id of lineStations(it, order, stations, menuById)) if (!stationServed(order, it, id)) ids.add(id);
     }
     return (stations || []).filter(s => ids.has(s.id)).map(s => s.id);
 }
@@ -158,6 +162,9 @@ export function stationAction(order, stationId, action, stations, menuById, { no
     else if (action === 'ready') rec = { stage: 'ready', cycle, started_at: prev.started_at || at, ready_at: at };
     else if (action === 'bump') rec = { stage: 'bumped', cycle, started_at: prev.started_at || at, ready_at: prev.ready_at || at, bumped_at: at, ...(by ? { bumped_by: by } : {}) };
     else return { error: `Unknown action ${action}` };
+
+    const done = finishedCycle(order.kitchen_stations?.[stationId], cycle);
+    if (done) rec.done_cycle = done;
 
     const all = { ...(order.kitchen_stations || {}), [stationId]: rec };
     const after = { ...order, kitchen_stations: all };

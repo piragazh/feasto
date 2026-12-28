@@ -276,7 +276,7 @@ export default function POSItemCustomizationV2({ item, open, onClose, onConfirm,
                 )}
 
                 {/* Step indicator */}
-                {!v2 && <div className={`flex items-center gap-1.5 px-5 pt-3 pb-1 flex-shrink-0`}>
+                {!v2 && !showKeyboard && <div className={`flex items-center gap-1.5 px-5 pt-3 pb-1 flex-shrink-0`}>
                     {steps.map((s, i) => (
                         <button key={i} onClick={() => setStep(i)}
                             className={`h-2 rounded-full transition-all ${i === step ? 'bg-accent-500 flex-1' : i < step ? 'bg-accent-300 w-4' : isDark ? 'bg-white/10 w-4' : 'bg-gray-200 w-4'}`}
@@ -296,7 +296,7 @@ export default function POSItemCustomizationV2({ item, open, onClose, onConfirm,
                 </div>
 
                 {/* Step content */}
-                <div className={`flex-1 min-h-0 overflow-y-auto px-5 py-3 space-y-3 ${optionGrid} ${showKeyboard ? 'pb-80' : ''}`}>
+                <div className={`flex-1 min-h-0 overflow-y-auto px-5 py-3 space-y-3 ${optionGrid}`}>
 
                     {/* Meal upgrade */}
                     {currentStep?.type === 'meal_upgrade' && currentStep.options?.map(opt => {

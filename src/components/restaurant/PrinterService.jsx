@@ -1,6 +1,7 @@
 import { formatMoney } from '@/lib/money';
 import { needsPicture, pictureLine, VALUE_MARK } from '@/lib/printer-picture';
 import { PRINTER_TEXT_INIT, encodePrinterText } from '@/lib/printer-text';
+import { receiptPaymentLines } from '@/lib/receipt-payment';
 // Bluetooth Thermal Printer Service
 // Supports dual printers (A/B), heartbeat monitoring, auto-reconnect
 
@@ -389,17 +390,13 @@ export class PrinterService {
             await this.sendCommand(cmd.normal);
             await this.sendCommand(cmd.boldOff);
 
-            if (config.template !== 'minimal') await this.sendText(`Payment: ${order.payment_method || 'N/A'}\n`);
-
-            // Cash tendered / change - see the same block in src/lib/escpos.js.
-            if (config.show_cash_details !== false && order.cash_tendered > 0) {
-                await this.sendText('--------------------------------\n');
-                const tendered = `${formatMoney(Number(order.cash_tendered), restaurant)}`;
-                await this.sendText(`Cash Tendered:${' '.repeat(Math.max(1, lineWidth - 14 - tendered.length))}${tendered}\n`);
-                const change = `${formatMoney(Number(order.change_due || 0), restaurant)}`;
-                await this.sendCommand(cmd.boldOn);
-                await this.sendText(`Change Due:${' '.repeat(Math.max(1, lineWidth - 11 - change.length))}${change}\n`);
-                await this.sendCommand(cmd.boldOff);
+            // How it was paid, the same lines as every other receipt (receipt-payment.js).
+            for (const [label, amount, bold] of config.template === 'minimal' ? [] : receiptPaymentLines(order, config.show_cash_details !== false)) {
+                if (label === '---') { await this.sendText('--------------------------------\n'); continue; }
+                const value = amount == null ? '' : formatMoney(amount, restaurant);
+                if (bold) await this.sendCommand(cmd.boldOn);
+                await this.sendText(value ? `${label}${' '.repeat(Math.max(1, lineWidth - label.length - value.length))}${value}\n` : `${label}\n`);
+                if (bold) await this.sendCommand(cmd.boldOff);
             }
         }
         if (order.notes) {

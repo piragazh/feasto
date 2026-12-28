@@ -9,6 +9,10 @@ import { getCashDenominations, getMoneyLimits } from '@/lib/region';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { useOfflineSyncState } from './POSOfflineSyncBanner';
+import { usePosStaff } from '@/lib/PosStaffContext';
+import { roleHasPermission } from '@/lib/posPermissions';
+import { staffErrorMessage } from '@/lib/function-errors';
+import ManagerOverrideDialog from './ManagerOverrideDialog';
 
 /**
  * Cash drawer for one till.
@@ -79,6 +83,8 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
     const [reason, setReason] = useState('');
     const [result, setResult] = useState(null);     // the closed session, revealed after count
     const [signOffNote, setSignOffNote] = useState('');
+    const [askManager, setAskManager] = useState(false);
+    const { activeStaffMember, restaurant } = usePosStaff();
 
     const call = async (action, extra = {}) => {
         const res = await base44.functions.invoke('posCashSession', {
@@ -87,8 +93,6 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
             ...extra,
         });
         const data = res?.data ?? res;
-        // invoke() resolves with the error body rather than throwing on a 4xx -
-        // ignoring that is how a failed action looks like a success.
         if (data?.error) throw new Error(data.error);
         return data;
     };
@@ -103,11 +107,26 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
     const run = async (fn) => {
         setBusy(true);
         try { await fn(); }
-        catch (e) { toast.error(e?.message || 'Something went wrong'); }
+        // The server's own reason ("A different manager must..."), not "status code 403".
+        catch (e) { toast.error(staffErrorMessage(e, 'That did not go through. Check the connection and try again.'), { duration: 8000 }); }
         finally { setBusy(false); }
     };
 
     const counted = countTotal(counts, getCashDenominations(country));
+    const awaiting = data?.awaiting_sign_off || [];
+
+    // A difference is signed off by a manager who did not do the count: whoever is
+    // signed in if that is them, otherwise with their number and PIN on this screen.
+    // It used to need them to sign in, which took the count off the screen.
+    const ownCount = !!result?.closed_by_staff_id && result.closed_by_staff_id === activeStaffMember?.id;
+    const canSignOff = !activeStaffMember || (roleHasPermission(restaurant?.role_permissions, activeStaffMember.role, 'eod.run') && !(result?.own ?? ownCount));
+    const signOff = (override) => run(async () => {
+        const d = await call('sign_off', { session_id: result.id, note: signOffNote, ...(override ? { override } : {}) });
+        setResult(d.session);
+        setSignOffNote('');
+        toast.success('Difference signed off');
+        qc.invalidateQueries({ queryKey: ['cash-session', restaurantId, terminal] });
+    });
 
     // ── Revealed result after a count ────────────────────────────────────────
     if (result) {
@@ -116,7 +135,7 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
         return (
             <div className={`${t.panel} border rounded-2xl p-5 space-y-4`}>
                 <h3 className={`${t.text} text-lg font-bold flex items-center gap-2`}>
-                    <Lock className="h-5 w-5" /> Till {terminal} closed
+                    <Lock className="h-5 w-5" /> Till {result.terminal || terminal} closed{result.closed_by_name ? `, counted by ${result.closed_by_name}` : ''}
                 </h3>
                 <div className="grid grid-cols-3 gap-3">
                     {[['Counted', result.counted_cash], ['Expected', result.expected_cash]].map(([l, n]) => (
@@ -130,10 +149,10 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
                         <p className={`${tone} text-2xl font-bold tabular-nums`}>{money(Math.abs(v))}</p>
                     </div>
                 </div>
-                <p className={`${t.sub} text-xs`}>
+                {result.opening_float !== undefined && <p className={`${t.sub} text-xs`}>
                     Float {money(Number(result.opening_float || 0))} + cash sales {money(Number(result.cash_sales || 0))}
                     {' '}+ paid in {money(Number(result.paid_in || 0))} − paid out {money(Number(result.paid_out || 0))}
-                </p>
+                </p>}
                 {result.legacy_split_count > 0 && (
                     <div className="p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-200 text-xs flex gap-2">
                         <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
@@ -143,7 +162,7 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
                 )}
                 {result.needs_sign_off ? (
                     <div className="space-y-2">
-                        <p className="text-red-300 text-sm font-semibold">This variance needs a manager to sign it off.</p>
+                        <p className="text-red-400 text-sm font-semibold">This difference needs a manager to sign it off.</p>
                         <textarea
                             value={signOffNote} onChange={e => setSignOffNote(e.target.value)}
                             placeholder={`What explains it? e.g. change given wrongly on a ${prefix}${getCashDenominations(country)[0]} note`}
@@ -151,24 +170,26 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
                         />
                         <button
                             disabled={busy || !signOffNote.trim()}
-                            onClick={() => run(async () => {
-                                const d = await call('sign_off', { session_id: result.id, note: signOffNote });
-                                setResult(d.session);
-                                toast.success('Variance signed off');
-                            })}
+                            onClick={() => (canSignOff ? signOff() : setAskManager(true))}
                             className="h-12 w-full rounded-xl bg-accent-500 hover:bg-accent-600 text-white font-bold disabled:opacity-40">
-                            Manager sign-off
+                            {canSignOff ? 'Sign off' : 'Manager sign-off'}
                         </button>
-                        <p className={`${t.sub} text-[11px]`}>
-                            Must be a manager, and not the person who did the count.
+                        <p className={`${t.sub} text-xs`}>
+                            {canSignOff ? 'Your name goes on it.' : 'A manager enters their staff number and PIN here. It cannot be the person who did the count.'}
+                            {' '}It can wait: managers see it on this screen until it is signed.
                         </p>
+                        <ManagerOverrideDialog
+                            open={askManager} onClose={() => setAskManager(false)} onAuthorized={(token) => signOff(token)}
+                            permission="eod.run" permissionLabel="sign off a cash difference" restaurantId={restaurantId} actingStaff={activeStaffMember}
+                            context={`Cash difference of ${money(Math.abs(v))} on till ${result.terminal || terminal}`} amount={v} terminal={String(result.terminal || terminal)} isDark={isDark}
+                        />
                     </div>
                 ) : result.signed_off_by_name ? (
                     <p className="text-green-400 text-sm flex items-center gap-1.5">
                         <CheckCircle2 className="h-4 w-4" /> Signed off by {result.signed_off_by_name}
                     </p>
                 ) : null}
-                <button onClick={() => { setResult(null); setCounts({}); qc.invalidateQueries({ queryKey: ['cash-session', restaurantId, terminal] }); }}
+                <button onClick={() => { setResult(null); setCounts({}); setSignOffNote(''); qc.invalidateQueries({ queryKey: ['cash-session', restaurantId, terminal] }); }}
                     className={`h-12 w-full rounded-xl font-semibold ${t.btn}`}>
                     Done
                 </button>
@@ -187,10 +208,29 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
         );
     }
 
+    // Counts a manager still has to sign, whoever counted and on whichever till.
+    const waiting = awaiting.length > 0 && (
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-2">
+            <p className="text-amber-500 text-sm font-bold flex items-center gap-2"><AlertTriangle className="h-4 w-4 flex-shrink-0" /> Waiting for a manager to sign off</p>
+            {awaiting.map(c => (
+                <div key={c.id} className="flex flex-wrap items-center justify-between gap-3">
+                    <p className={`${t.text} text-sm font-semibold`}>
+                        Till {c.terminal} was {money(Math.abs(Number(c.variance || 0)))} {Number(c.variance) < 0 ? 'short' : 'over'}
+                        <span className={`${t.sub} font-normal`}> · counted by {c.closed_by_name || 'nobody signed in'}, {openedLabel(c.closed_at)}</span>
+                    </p>
+                    {c.own
+                        ? <span className={`${t.sub} text-sm`}>Your count: another manager signs it</span>
+                        : <button onClick={() => { setSignOffNote(''); setResult({ ...c, needs_sign_off: true }); }} className={`h-11 px-4 rounded-xl text-sm font-bold ${t.btn}`}>Sign off</button>}
+                </div>
+            ))}
+        </div>
+    );
+
     // ── No open session: open the till ───────────────────────────────────────
     if (!session) {
         return (
             <div className={`${t.panel} border rounded-2xl p-5 space-y-4`}>
+                {waiting}
                 <h3 className={`${t.text} text-lg font-bold flex items-center gap-2`}>
                     <Wallet className="h-5 w-5" /> Open till {terminal}
                 </h3>
@@ -218,6 +258,7 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
     // ── Open session ─────────────────────────────────────────────────────────
     return (
         <div className={`${t.panel} border rounded-2xl p-5 space-y-4`}>
+            {waiting}
             <div className="flex items-start justify-between gap-3">
                 <div>
                     <h3 className={`${t.text} text-lg font-bold flex items-center gap-2`}>

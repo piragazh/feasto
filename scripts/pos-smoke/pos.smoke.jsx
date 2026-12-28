@@ -297,7 +297,7 @@ describe('stage 3: orders, tables, customers and coupons go through restaurantDa
 });
 
 describe('money tables: promotions, meal deals, delivery zones', () => {
-  for (const [file, label] of [['PromotionManagement', 'promotions'], ['MealDealsManagement', 'meal deals'], ['DeliveryZoneManagement', 'delivery zones'], ['NotificationTemplateEditor', 'message templates'], ['ReviewsManagement', 'reviews'], ['SharedFilesViewer', 'shared files'], ['RestaurantMessages', 'restaurant messages']]) it(label, async () => {
+  for (const [file, label] of [['PromotionManagement', 'promotions'], ['MealDealsManagement', 'meal deals'], ['DeliveryZoneManagement', 'delivery zones'], ['NotificationTemplateEditor', 'message templates'], ['ReviewManagement', 'reviews'], ['SharedFilesViewer', 'shared files'], ['RestaurantMessages', 'restaurant messages']]) it(label, async () => {
     reset({ user: manager }); setCase(label);
     const mod = await import(`@/components/restaurant/${file}.jsx`);
     const r = mount(<mod.default restaurantId="r1" restaurant={makeRestaurant()} />, { restaurant: makeRestaurant() }); await flush(150, 3);

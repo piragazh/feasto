@@ -19,7 +19,7 @@ const SECRET = 'test-secret';
 const handlers = {};
 let loading;
 globalThis.Deno = { env: { get: (k) => (k === 'STAFF_SESSION_SECRET' ? SECRET : undefined) }, serve: (h) => { handlers[loading] = h; } };
-for (const fn of ['posUpdateOrder', 'posVoidOrder']) {
+for (const fn of ['posUpdateOrder', 'posVoidOrder', 'posValidateCoupon']) {
     loading = fn;
     const out = path.join(os.tmpdir(), `${fn}-${process.pid}.mjs`);
     await build({
@@ -56,10 +56,14 @@ const reset = (order = {}) => {
         MenuItem: [{ id: 'd', restaurant_id: 'lk', name: 'Masala Dosai', price: 300 }, { id: 'n', restaurant_id: 'lk', name: 'Nestomalt', price: 150 }, { id: 's', restaurant_id: 'lk', name: 'Soda', price: 150 }],
         StaffMember: [{ id: 's2', restaurant_id: 'lk', full_name: 'Rishan', role: 'manager' }, { id: 'sx', restaurant_id: 'elsewhere', full_name: 'Stranger', role: 'manager' }],
         Order: [{ id: 'o', restaurant_id: 'lk', status: 'preparing', order_type: 'dine_in', payment_method: 'cash', payment_status: 'pending_payment', items: [{ menu_item_id: 'n', name: 'Nestomalt', price: 150, quantity: 1 }], subtotal: 150, discount: 0, total: 150, ...order }],
+        Coupon: [{ id: 'c1', code: 'TEN', is_active: true, restaurant_id: 'lk', discount_type: 'percentage', discount_value: 10, usage_count: 4 }, { id: 'c2', code: 'BIG', is_active: true, restaurant_id: 'lk', discount_type: 'fixed', discount_value: 9000, usage_count: 0 },
+            { id: 'c3', code: 'OLD', is_active: true, restaurant_id: 'lk', discount_type: 'fixed', discount_value: 20, valid_until: '2024-01-01' }, { id: 'c4', code: 'ADD', is_active: true, restaurant_id: 'lk', discount_type: 'fixed', discount_value: 20, stackable: true }, { id: 'c5', code: 'ADDTOO', is_active: true, restaurant_id: 'lk', discount_type: 'fixed', discount_value: 10, stackable: true },
+            { id: 'c6', code: 'REWARD', is_active: true, restaurant_id: 'lk', discount_type: 'fixed', discount_value: 20, loyalty_owner: 'phone:+94771234567' }, { id: 'c7', code: 'FREEBIE', is_active: true, restaurant_id: 'lk', discount_type: 'free_item' }],
         PosAuditLog: [], DashboardActivity: [],
     };
     const entities = new Proxy({}, { get: (_, n) => table(n) });
-    globalThis.__client = { auth: { me: async () => user }, entities, asServiceRole: { entities } };
+    const functions = { invoke: async (fn, body) => { const { http, ...data } = await run(fn, body); if (http >= 400) { const e = new Error(`Request failed with status code ${http}`); e.data = data; throw e; } return { data }; } };
+    globalThis.__client = { auth: { me: async () => user }, entities, asServiceRole: { entities, functions }, functions };
 };
 const run = async (fn, body) => { const r = await handlers[fn](new Request('http://x', { method: 'POST', body: JSON.stringify(body) })); return { http: r.status, ...(await r.json()) }; };
 const edit = (updates, extra = {}) => run('posUpdateOrder', { order_id: 'o', updates, ...extra });
@@ -87,6 +91,65 @@ reset(); r = await edit({ items: [{ ...dosai, price: 1 }, { menu_item_id: 's', n
 ck('prices come from the menu; a size keeps its own price', r.order?.total === 680, JSON.stringify(o().items));
 reset(); await edit({ items: [nesto, dosai], discount: 0 }, { staff_session: token() });
 ck('the edit is logged against who made it', db.PosAuditLog[0]?.staff_name === 'Mo' && db.PosAuditLog[0].amount === 300);
+
+// ── An order already paid for ────────────────────────────────────────────────
+const paid = { payment_status: 'payment_confirmed', order_type: 'takeaway', order_source: 'pos', cash_amount: 450, card_amount: 0, items: [nesto, dosai], subtotal: 450, total: 450 };
+reset(paid); r = await edit({ items: [nesto] });
+ck('REGRESSION GUARD: items cannot come off a paid order - the money taken would no longer match', r.http === 409 && r.code === 'PAID_TOTAL_FIXED' && o().total === 450 && o().items.length === 2, JSON.stringify(r));
+ck('and the till is told what to do instead', /already paid/.test(r.error) && /new sale/.test(r.error) && /void/i.test(r.error), r.error);
+reset(paid); r = await edit({ items: [nesto, dosai, dosai] });
+ck('nor go on', r.http === 409 && o().total === 450);
+reset({ ...paid, payment_method: 'card', payment_status: 'paid_card', cash_amount: 0, card_amount: 450 }); r = await edit({ discount: 50, discount_reason_code: 'other' });
+ck('nor can a discount be given after the money', r.http === 409 && o().discount === 0 && !db.DashboardActivity.length);
+reset(paid); r = await edit({ items: [{ ...nesto, menu_item_id: 's', name: 'Soda' }, dosai] });
+ck('a swap at the same price is fine', r.order?.total === 450 && o().items[0].name === 'Soda', JSON.stringify(r));
+reset(paid); r = await edit({ cash_amount: 0, card_amount: 0, tip_amount: 99, payment_status: 'pending_payment' });
+ck('how it was paid cannot be rewritten', o().cash_amount === 450 && o().payment_status === 'payment_confirmed' && !o().tip_amount);
+reset(paid); r = await edit({ notes: 'extra napkins' });
+ck('a note can still be added', r.http === 200 && o().notes === 'extra napkins');
+
+// ── Timed prices ─────────────────────────────────────────────────────────────
+const clock = (min) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Colombo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(Date.now() + min * 60e3));
+const happy = (on) => { db.MenuItem[0].price_windows = [on ? { start: clock(-60), end: clock(60), price: 200 } : { start: clock(-120), end: clock(-60), price: 200 }]; };
+const cheap = { ...dosai, price: 200 };
+reset({ items: [cheap], subtotal: 200, total: 200 }); happy(false); r = await edit({ items: [cheap, nesto] });
+ck('REGRESSION GUARD: something ordered at a timed price keeps it when the order is changed', r.order?.total === 350 && o().items[0].price === 200, JSON.stringify(o().items));
+reset(); happy(true); r = await edit({ items: [nesto, cheap] });
+ck('something added while the timed price is on gets it', r.order?.total === 350, JSON.stringify(o().items));
+reset(); happy(false); r = await edit({ items: [nesto, cheap] });
+ck('and not once it has ended', r.order?.total === 450, JSON.stringify(o().items));
+reset({ items: [{ ...dosai, price: 380, customizations: { Extra: ['Cheese'] } }], subtotal: 380, total: 380 }); r = await edit({ items: [{ ...dosai, price: 1, customizations: { Extra: ['Cheese'] } }] });
+ck('a made-up price is still put right', o().total === 380, JSON.stringify(o().items));
+
+// ── A coupon on an order already placed ──────────────────────────────────────
+const coupon = (code, extra = {}) => edit({ coupon_codes: [code], coupon_code: code, discount: 1, discount_reason_code: 'coupon', ...extra }, { staff_session: token() });
+const big = { items: [{ ...dosai, quantity: 2 }], subtotal: 600, total: 600 };
+reset(big); r = await coupon('TEN');
+ck('REGRESSION GUARD: a coupon can be put on a placed order (it was refused with a 400)', r.http === 200 && r.order?.total === 540 && o().discount === 60 && o().coupon_code === 'TEN' && o().coupon_codes.length === 1, JSON.stringify(r));
+ck('the amount is worked out here, never taken from the till', o().discount === 60);
+ck('it counts as a use, and is in the exceptions log as a coupon', db.Coupon[0].usage_count === 5 && db.PosAuditLog.some(a => a.action === 'coupon.apply' && a.amount === 60 && a.staff_name === 'Mo'), JSON.stringify(db.PosAuditLog));
+reset(big); r = await coupon('BIG');
+ck('never more than half the bill', r.order?.total === 300, JSON.stringify(r));
+reset(big); r = await coupon('OLD');
+ck('an expired one is refused, with the reason', r.http === 400 && /expired/.test(r.error) && o().total === 600);
+reset(big); r = await coupon('NOPE');
+ck('so is one that does not exist', r.http === 400 && /not found/i.test(r.error));
+reset({ ...big, discount: 50, total: 550 }); r = await coupon('TEN');
+ck('not on top of a discount given by hand', r.http === 400 && /discount/i.test(r.error) && o().total === 550);
+reset({ ...big, discount: 60, total: 540, coupon_code: 'TEN', coupon_codes: ['TEN'] }); r = await edit({ coupon_codes: ['TEN', 'ADD'], coupon_code: 'TEN', discount: 80, discount_reason_code: 'coupon' });
+ck('two only when both can be combined', r.http === 400 && /combined/.test(r.error) && o().total === 540, JSON.stringify(r));
+reset({ ...big, discount: 20, total: 580, coupon_code: 'ADD', coupon_codes: ['ADD'] }); r = await edit({ coupon_codes: ['ADD', 'ADDTOO'], coupon_code: 'ADD', discount: 30, discount_reason_code: 'coupon' });
+ck('and then they add up', r.order?.total === 570 && o().coupon_codes.join() === 'ADD,ADDTOO', JSON.stringify(r));
+reset({ ...big, discount: 60, total: 540, coupon_code: 'TEN', coupon_codes: ['TEN'] }); r = await coupon('TEN');
+ck('the same one twice is refused', r.http === 400 && o().discount === 60 && db.Coupon[0].usage_count === 4);
+reset(big); r = await coupon('REWARD');
+ck("a customer's loyalty reward is used when paying, not here", r.http === 400 && /loyalty/i.test(r.error));
+reset(big); r = await coupon('FREEBIE');
+ck('one that takes no money off says so', r.http === 400 && o().coupon_code === undefined, JSON.stringify(r));
+reset({ ...paid, ...big }); r = await coupon('TEN');
+ck('and never on an order already paid for', r.http === 409 && o().total === 600 && db.Coupon[0].usage_count === 4);
+reset(big); r = await edit({ coupon_code: 'BIG', notes: 'x' });
+ck('a coupon cannot be written onto an order without being checked', o().coupon_code === undefined && o().notes === 'x');
 
 // ── Voiding ──────────────────────────────────────────────────────────────────
 const kept = { offline_created: true, offline_created_at: ago(3) };

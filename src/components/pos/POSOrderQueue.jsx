@@ -13,7 +13,7 @@ import { PosScreenHeader, PosBadge, PosEmpty } from './POSUIKit';
 import { toast } from 'sonner';
 import OrderSearch from './OrderSearch';
 import OrderEditDialog from './OrderEditDialog';
-import BillSplitDialog from './BillSplitDialog';
+import SplitBillDialog from './SplitBillDialog';
 import ApplyPromotionDialog from './ApplyPromotionDialog';
 import VoidOrderDialog from './VoidOrderDialog';
 import usePermissionGate from '@/lib/usePermissionGate';
@@ -26,6 +26,7 @@ import { PERMISSIONS } from '@/lib/posPermissions';
 import { formatMoney } from '@/lib/money';
 import { printOrderTicket } from '@/lib/printUtils';
 import { orderSourceKey, sourceCounts } from '@/lib/order-source';
+import { isUnpaid, tableLabel } from '@/lib/pos-table-logic';
 import { updateRecord } from '@/lib/restaurantData';
 
 const newestFirst = (orders) => [...(orders || [])].sort((a, b) => byPlacedTime(b, a));
@@ -235,7 +236,7 @@ function SourceBadge({ order }) {
 
             if (TERMINAL_STATUSES.includes(newStatus) && isUnpaidDineIn(order)) {
                 toast.error(
-                    `Table ${order.table_number || ''} hasn't paid yet — take payment from the Tables tab first`.replace('  ', ' '),
+                    `${tableLabel(order.table_number) || 'This table'} hasn't paid yet — take payment from the Tables tab first`,
                     { duration: 6000 }
                 );
                 return;
@@ -288,48 +289,26 @@ function SourceBadge({ order }) {
         setSearchResults(results.length > 0 ? results : []);
     };
 
-    // Apply a server-validated coupon to an existing order
+    // A coupon for an order already placed. The server checks it again, works out
+    // the amount, counts the use and logs who gave it. Throws with the reason if it
+    // refuses: ApplyPromotionDialog shows that, and says "applied" only once it is.
     const handleApplyCouponToOrder = async (couponResult) => {
         const order = applyingPromo;
         if (!order || !couponResult?.valid) return;
-
-        try {
-            const existingCodes = Array.isArray(order.coupon_codes) ? [...order.coupon_codes] : (order.coupon_code ? [order.coupon_code] : []);
-            // Avoid duplicates
-            if (!existingCodes.includes(couponResult.coupon_code)) {
-                existingCodes.push(couponResult.coupon_code);
-            }
-            const newCodes = existingCodes.slice(0, 3); // max 3
-
-            const newDiscount = (order.discount || 0) + couponResult.discount_amount;
-
-            // Routed through posUpdateOrder rather than writing the order directly.
-            // Writing discount and total from the browser meant the figures were
-            // whatever this page calculated, and the change left NO entry in
-            // PosAuditLog - so coupons applied here never showed up in the
-            // exceptions report that exists to oversee discounting.
-            // posUpdateOrder requires a reason code, checks the manager threshold,
-            // recomputes the total server-side and records who did it.
-            const res = await base44.functions.invoke('posUpdateOrder', {
-                order_id: order.id,
-                updates: {
-                    coupon_codes: newCodes,
-                    coupon_code: newCodes[0], // legacy compat
-                    discount: parseFloat(newDiscount.toFixed(2)),
-                    discount_reason_code: 'coupon',
-                },
-                staff_session: getStaffSessionToken(restaurantId),
-            });
-            const data = res?.data ?? res;
-            if (data?.error) throw new Error(data.error);
-
-            toast.success(`Coupon ${couponResult.coupon_code} applied — ${formatMoney(couponResult.discount_amount, restaurant)} off`);
-            setApplyingPromo(null);
-            refetch();
-        } catch (err) {
-            console.error('[POSOrderQueue] Failed to apply coupon to order:', err);
-            toast.error(err?.message || 'Failed to apply coupon to order');
-        }
+        const had = Array.isArray(order.coupon_codes) && order.coupon_codes.length ? order.coupon_codes : (order.coupon_code ? [order.coupon_code] : []);
+        const res = await base44.functions.invoke('posUpdateOrder', {
+            order_id: order.id,
+            updates: {
+                coupon_codes: [...had, couponResult.coupon_code],
+                coupon_code: had[0] || couponResult.coupon_code,
+                discount: Math.round((Number(order.discount || 0) + couponResult.discount_amount) * 100) / 100,
+                discount_reason_code: 'coupon',
+            },
+            staff_session: getStaffSessionToken(restaurantId),
+        });
+        const data = res?.data ?? res;
+        if (data?.error) throw new Error(data.error);
+        refetch();
     };
 
     const StatusBadge = ({ status }) => {
@@ -339,7 +318,7 @@ function SourceBadge({ order }) {
             preparing: 'bg-blue-500',
             ready_for_collection: 'bg-green-500',
         };
-        return <Badge className={styles[status] || 'bg-gray-500'}>{status}</Badge>;
+        return <Badge className={`capitalize ${styles[status] || 'bg-gray-500'}`}>{String(status || '').replace(/_/g, ' ')}</Badge>;
     };
 
     const displayOrders = searchResults !== null ? { search: searchResults } : statusGroups;
@@ -379,20 +358,24 @@ function SourceBadge({ order }) {
             const stage = stageOf(order);
             const mins = Math.max(0, Math.floor((Date.now() - new Date(saleTime(order)).getTime()) / 60000));
             const waitTone = isFinished(order) ? 'neutral' : mins >= 25 ? 'danger' : mins >= 15 ? 'warning' : 'neutral';
-            const who = order.guest_name || order.customer_name || (order.table_number ? `Table ${order.table_number}` : null);
+            const who = [tableLabel(order.table_number), order.guest_name || order.customer_name].filter(Boolean).join(' · ') || null;
             const action = !isFinished(order) && nextAction(order, stage);
             const num = order.order_number ? `#${order.order_number}` : `#${order.id.slice(0, 6)}`;
             return (
                 <article key={order.id} aria-label={`Order ${num}`} className="rounded-2xl bg-pos-surface border border-pos-line shadow-sm">
-                    <header className="flex items-start gap-2 px-3 pt-3">
-                        <SourceBadge order={order} />
-                        <div className="min-w-0 flex-1">
-                            <p className="text-lg font-extrabold text-pos-text leading-tight truncate">{num}</p>
-                            <p className="text-sm font-semibold text-pos-muted truncate">
+                    {/* The number first and whole: it is what staff call out. Beside the
+                        source and the time, a column this narrow cut it to "#C-100…". */}
+                    <header className="px-3 pt-3">
+                        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                            <p className="text-lg font-extrabold text-pos-text leading-tight whitespace-nowrap">{num}</p>
+                            <PosBadge tone={waitTone}>{mins < 1 ? 'Now' : `${mins} min`}</PosBadge>
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-2 min-w-0">
+                            <SourceBadge order={order} />
+                            <p className="text-sm font-semibold text-pos-muted truncate min-w-0">
                                 {who || TYPE_LABEL[order.order_type] || 'Order'}
                             </p>
                         </div>
-                        <PosBadge tone={waitTone}>{mins < 1 ? 'Now' : `${mins} min`}</PosBadge>
                     </header>
                     <ul className="px-3 pt-2 pb-1 space-y-1">
                         {(order.items || []).map((item, idx) => (
@@ -435,12 +418,15 @@ function SourceBadge({ order }) {
                                     <DropdownMenuItem className="h-12 text-base font-semibold" onSelect={() => guard(PERMISSIONS.ORDER_EDIT, () => setEditingOrder(order), {
                                         label: 'edit an order', orderId: order.id, context: `Edit order ${order.order_number || order.id.slice(-6)}`,
                                     })}><Edit2 className="h-5 w-5 mr-3" />Edit items</DropdownMenuItem>
+                                    {/* Paid: its total is settled, so there is nothing left to split or take off. */}
+                                    {isUnpaid(order) && (<>
                                     <DropdownMenuItem className="h-12 text-base font-semibold" onSelect={() => setSplittingOrder(order)}>
                                         <Split className="h-5 w-5 mr-3" />Split bill
                                     </DropdownMenuItem>
                                     <DropdownMenuItem className="h-12 text-base font-semibold" onSelect={() => guard(PERMISSIONS.DISCOUNT_APPLY, () => setApplyingPromo(order), {
                                         label: 'apply a discount', orderId: order.id, amount: order.total, context: `Discount on order ${order.order_number || order.id.slice(-6)}`,
                                     })}><Percent className="h-5 w-5 mr-3" />Discount / coupon</DropdownMenuItem>
+                                    </>)}
                                     <DropdownMenuSeparator />
                                     <DropdownMenuItem className="h-12 text-base font-semibold pos-tone-text-danger" onSelect={() => guard(PERMISSIONS.ORDER_VOID, (ovr) => setVoidingOrder({ ...order, __override: ovr }), {
                                         label: 'void an order', orderId: order.id, amount: order.total,
@@ -530,8 +516,8 @@ function SourceBadge({ order }) {
                     </div>
                 )}
 
-                {editingOrder && <OrderEditDialog order={editingOrder} open={!!editingOrder} onClose={() => setEditingOrder(null)} onUpdate={refetch} restaurantId={restaurantId} />}
-                {splittingOrder && <BillSplitDialog order={splittingOrder} open={!!splittingOrder} onClose={() => setSplittingOrder(null)} onUpdate={refetch} posTheme={posTheme} />}
+                {editingOrder && <OrderEditDialog order={editingOrder} open={!!editingOrder} onClose={() => setEditingOrder(null)} onUpdate={refetch} restaurantId={restaurantId} restaurant={restaurant} />}
+                {splittingOrder && <SplitBillDialog open orders={[splittingOrder]} title={`#${splittingOrder.order_number || splittingOrder.id.slice(0, 6)}`} country={restaurant?.country} onClose={() => setSplittingOrder(null)} />}
                 {applyingPromo && (
                     <ApplyPromotionDialog
                         open={!!applyingPromo}
@@ -625,7 +611,7 @@ function SourceBadge({ order }) {
                 {Object.entries(displayOrders).map(([status, statusOrders]) => (
                 <div key={status} className={`${t.bg} rounded-xl border ${t.border} p-4`}>
                     <h3 className={`${t.text} font-bold mb-4 capitalize text-center p-2 ${t.colHeader} rounded-xl text-sm`}>
-                        {status.replace('_', ' ')} ({statusOrders.length})
+                        {status.replace(/_/g, ' ')} ({statusOrders.length})
                     </h3>
                     <div className="space-y-3 max-h-[calc(100vh-300px)] overflow-y-auto">
                         {statusOrders.length === 0 ? (
@@ -634,8 +620,10 @@ function SourceBadge({ order }) {
                             statusOrders.map(order => (
                                 <Card key={order.id} className={`${t.card} border`}>
                                     <CardContent className="p-3">
-                                        <div className="flex justify-between items-start mb-2">
-                                            <div className="min-w-0">
+                                        {/* The label goes under the number when there is no room for both:
+                                            the number is what staff call out. */}
+                                        <div className="flex flex-wrap justify-between items-start gap-x-2 gap-y-1 mb-2">
+                                            <div className="flex-shrink-0 max-w-full">
                                                 <div className="flex items-center gap-1.5">
                                                     <SourceBadge order={order} />
                                                     <p className={`${t.text} font-bold truncate`}>
@@ -644,7 +632,7 @@ function SourceBadge({ order }) {
                                                 </div>
                                                 <p className={`${t.textMuted} text-xs mt-0.5`}>
                                                     {new Date(saleTime(order)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                                    {order.table_number ? ` · Table ${order.table_number}` : ''}
+                                                    {order.table_number ? ` · ${tableLabel(order.table_number)}` : ''}
                                                 </p>
                                             </div>
                                             <StatusBadge status={order.status} />
@@ -672,7 +660,7 @@ function SourceBadge({ order }) {
                                               succeeded and rewrote a completed bill. */}
                                         {!isFinished(order) && (
                                         <div className="space-y-2 flex flex-col gap-1 mb-3">
-                                            <div className="grid grid-cols-3 gap-1.5">
+                                            <div className={`grid gap-1.5 ${isUnpaid(order) ? 'grid-cols-3' : 'grid-cols-1'}`}>
                                                 <Button
                                                     onClick={() => guard(PERMISSIONS.ORDER_EDIT, () => setEditingOrder(order), {
                                                         label: 'edit an order',
@@ -685,6 +673,8 @@ function SourceBadge({ order }) {
                                                     <Edit2 className="h-4 w-4" />
                                                     Edit
                                                 </Button>
+                                                {/* Paid: its total is settled, so there is nothing left to split or take off. */}
+                                                {isUnpaid(order) && (<>
                                                 <Button
                                                     onClick={() => setSplittingOrder(order)}
                                                     className="bg-purple-600 hover:bg-purple-700 active:bg-purple-800 text-white text-xs h-11 rounded-xl flex-col gap-0.5"
@@ -706,6 +696,7 @@ function SourceBadge({ order }) {
                                                     <Percent className="h-4 w-4" />
                                                     Promo
                                                 </Button>
+                                                </>)}
                                             </div>
                                             <Button
                                                 onClick={() => guard(PERMISSIONS.ORDER_VOID, (ovr) => setVoidingOrder({ ...order, __override: ovr }), {
@@ -788,16 +779,18 @@ function SourceBadge({ order }) {
                     onClose={() => setEditingOrder(null)}
                     onUpdate={refetch}
                     restaurantId={restaurantId}
+                    restaurant={restaurant}
                 />
                 )}
 
                 {splittingOrder && (
-                <BillSplitDialog
-                    order={splittingOrder}
-                    open={!!splittingOrder}
+                <SplitBillDialog
+                    open
+                    orders={[splittingOrder]}
+                    title={`#${splittingOrder.order_number || splittingOrder.id.slice(0, 6)}`}
+                    country={restaurant?.country}
                     onClose={() => setSplittingOrder(null)}
-                    onUpdate={refetch}
-                    posTheme={posTheme}
+                    isDark={isDark}
                 />
                 )}
 

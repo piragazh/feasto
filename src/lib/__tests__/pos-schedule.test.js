@@ -180,3 +180,17 @@ describe('REGRESSION: an unfinished price window must never make an item free', 
         expect(scheduledPrice(5, { price_windows: [{ ...W, price: '3.50' }] }, INSIDE)).toBe(3.5);
     });
 });
+
+import { menuAsSoldNow } from '../pos-schedule-logic.js';
+describe('the menu as it is sold now', () => {
+    const at = new Date('2026-07-15T17:30:00Z');   // Wednesday 18:30 in London
+    const [happy, over, lunch, plain] = menuAsSoldNow([
+        { id: 'a', price: 5, price_windows: [{ start: '18:00', end: '19:00', price: 3, label: 'Happy hour' }] },
+        { id: 'b', price: 5, pos_price: 4.5, price_windows: [{ start: '16:00', end: '17:00', price: 3 }] },
+        { id: 'c', price: 5, availability_windows: [{ start: '11:00', end: '15:00' }] }, { id: 'd', price: 5 },
+    ], at, 'Europe/London');
+    it('a timed offer sets the till price and keeps the usual one', () => expect(happy).toMatchObject({ pos_price: 3, _base_price: 5, _price_label: 'Happy hour' }));
+    it('an offer that is over changes nothing', () => expect(over.pos_price).toBe(4.5));
+    it('outside its hours an item is not available', () => expect(lunch.is_available).toBe(false));
+    it('anything else is untouched', () => expect(plain).toEqual({ id: 'd', price: 5 }));
+});

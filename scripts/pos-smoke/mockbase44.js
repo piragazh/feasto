@@ -21,7 +21,7 @@ const match = (r, q) => Object.entries(q || {}).every(([k, v]) => k.startsWith('
 const sortBy = (rows, s) => { if (!s || typeof s !== 'string') return rows; const desc = s.startsWith('-'); const k = s.replace(/^-/, ''); return [...rows].sort((a, b) => (a[k] > b[k] ? 1 : a[k] < b[k] ? -1 : 0) * (desc ? -1 : 1)); };
 const makeEntity = (name) => ({
   list: async (s, limit) => sortBy(fx.data[name] || [], s).slice(0, limit || 5000),
-  filter: async (q = {}, s, limit) => { fx.calls.push(['read', name, q]); return sortBy((fx.data[name] || []).filter(r => match(r, q)), s).slice(0, limit || 5000); },
+  filter: async (q = {}, s, limit, skip = 0) => { fx.calls.push(['read', name, q]); return sortBy((fx.data[name] || []).filter(r => match(r, q)), s).slice(skip, skip + (limit || 5000)); },
   get: async (id) => (fx.data[name] || []).find(r => r.id === id) || null,
   create: async (d) => { fx.calls.push(['create', name, d]); return { id: 'new_' + Math.random().toString(36).slice(2, 8), created_date: new Date().toISOString(), ...d }; },
   bulkCreate: async (arr) => { fx.calls.push(['bulkCreate', name, arr.length]); return arr.map((d, i) => ({ id: 'nb' + i, ...d })); },

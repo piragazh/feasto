@@ -41,7 +41,7 @@ const onSignIn = () => /Staff number/.test(shown());
 
 beforeAll(() => installConsole());
 beforeEach(() => { problems.length = 0; });
-afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); document.documentElement.removeAttribute('data-pos-v2'); expect(problems.filter(p => p.kind !== 'console.error')).toEqual([]); });
+afterEach(async () => { const d = await import('@/components/pos/POSOfflineDB'); for (const o of await d.getPendingOrders()) await d.discardPendingOrder(o.offline_id); for (const p of await d.getPendingSettlements()) await d.discardPendingSettlement(p.offline_id); cleanup(); localStorage.clear(); sessionStorage.clear(); document.documentElement.removeAttribute('data-pos-v2'); expect(problems.filter(p => p.kind !== 'console.error')).toEqual([]); });
 
 for (const v2 of [true, false]) describe(`${v2 ? 'new' : 'classic'} design`, () => {
   // ── 1. The name in the top bar ──────────────────────────────────────────────
@@ -106,6 +106,24 @@ for (const v2 of [true, false]) describe(`${v2 ? 'new' : 'classic'} design`, () 
       expect(paid()?.textContent).toContain('£3.50'); await tap(/^New sale$|^New Order$/i); expect(done).toHaveBeenCalledTimes(1);
     } finally { vi.useRealTimers(); }
   }, 60000);
+  const fault = () => Object.assign(new Error('Request failed with status code 500'), { code: 'ERR_BAD_RESPONSE', status: 500, response: { status: 500, data: { error: 'Order creation failed. Please try again.' } }, data: { error: 'Order creation failed. Please try again.' } });   // as the browser gives it
+  for (const table of [false, true]) it(`the server breaks while saving (${table ? 'table bill' : 'counter sale'}): kept on the till under the same id, and the cashier carries on`, async () => {
+    setCase('fault'); const { settleTableBill } = await import('@/lib/settleTable'); const db = await import('@/components/pos/POSOfflineDB'); const kept = async () => (table ? await db.getPendingSettlements() : await db.getPendingOrders()); const before = (await kept()).length;
+    const breaks = () => { throw fault(); };
+    const done = await payTen({ fn: { posCreateOrder: breaks, posSettleTable: breaks }, ...(table ? { props: { skipOrderCreation: true, existingOrderIds: ['f1'], orderType: undefined, onSettleBill: (payment) => settleTableBill({ restaurantId: 'r1', table: { id: 't1', table_number: '1' }, terminal: 1, payment }) } } : {}) }); await flush(150, 2);
+    const now = await kept(); expect(now.length).toBe(before + 1); const sentId = table ? invoked('posSettleTable')[0].settlement_id : invoked('posCreateOrder').find(a => !a.warmup).offline_id; expect(JSON.stringify(now)).toContain(sentId);
+    expect(paid()?.textContent).toContain('£3.50'); expect(toasts.some(t => /NOT saved/.test(t.text))).toBe(false); expect(toasts.some(t => /kept on this till/i.test(t.text))).toBe(true); await tap(/^New sale$|^New Order$/i); expect(done).toHaveBeenCalledTimes(1);
+  }, 30000);
+  it('a refused sale never reads "Paid in full": the reason stays up, and trying again is the same sale', async () => {
+    setCase('refused stays'); let refuse = true; const done = await payTen({ fn: { posCreateOrder: (a) => { if (a.warmup) return {}; if (refuse) throw Object.assign(new Error('Request failed with status code 409'), { status: 409, data: { error: 'The price for "Pepsi Can" has changed.' } }); return { order: { id: 'n1', ...a } }; } } }); await flush(120, 2);
+    expect(shown()).not.toMatch(/Paid in full/i); const notice = document.querySelector('[data-not-saved]'); expect(notice.textContent).toMatch(/NOT saved/); expect(notice.textContent).toContain('The price for "Pepsi Can" has changed.');
+    refuse = false; await tap(/^Try again$/, 150); const tries = invoked('posCreateOrder').filter(a => !a.warmup); expect(tries).toHaveLength(2); expect(tries[1].offline_id).toBe(tries[0].offline_id); expect(tries[1].order_number).toBe(tries[0].order_number);
+    expect(document.querySelector('[data-not-saved]')).toBeNull(); await tap(/^New sale$|^New Order$/i); expect(done).toHaveBeenCalledTimes(1);
+  }, 30000);
+  it('or the payment can be taken off and done again', async () => {
+    setCase('refused remove'); await payTen({ fn: { posCreateOrder: (a) => { if (a.warmup) return {}; throw Object.assign(new Error('x'), { status: 409, data: { error: 'Price changed' } }); } } }); await flush(120, 2);
+    await tap(/^Remove the payment$/, 100); expect(document.querySelector('[data-not-saved]')).toBeNull(); expect(button(/^£10$/)).toBeTruthy();
+  }, 30000);
   it("a table's bill shows the change as well", async () => {
     setCase('table'); let settled; const done = await payTen({ props: { skipOrderCreation: true, existingOrderIds: ['o2'], orderType: undefined, onSettleBill: async (p) => { settled = p; return { offline: false }; } } });
     expect(settled).toBeTruthy(); expect(paid()?.textContent).toContain('£3.50'); expect(done).not.toHaveBeenCalled();

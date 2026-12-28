@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { ShieldAlert, Hash, CheckCircle2, AlertTriangle, Info } from 'lucide-react';
 import { toast } from 'sonner';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 /**
  * One-off staff maintenance.
@@ -34,7 +35,7 @@ export default function POSStaffMaintenance({ restaurantId }) {
                 toast.success(`${data.counts.migrated} PIN${data.counts.migrated === 1 ? '' : 's'} secured`);
             }
         } catch (e) {
-            toast.error('Migration failed: ' + (e?.message || 'unknown error'));
+            toast.error('Migration failed: ' + staffErrorMessage(e, 'try again'));
         } finally {
             setPinBusy(false);
         }
@@ -56,7 +57,7 @@ export default function POSStaffMaintenance({ restaurantId }) {
                     : `${data.count} staff number${data.count === 1 ? '' : 's'} assigned`,
             );
         } catch (e) {
-            toast.error('Could not assign staff numbers: ' + (e?.message || 'unknown error'));
+            toast.error('Could not assign staff numbers: ' + staffErrorMessage(e, 'try again'));
         } finally {
             setNumBusy(false);
         }

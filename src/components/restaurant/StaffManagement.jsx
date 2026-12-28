@@ -37,6 +37,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { createRecord, deleteRecord, listStaff, updateRecord } from '@/lib/restaurantData';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 const ROLE_CONFIG = {
     manager: {
@@ -62,7 +63,7 @@ const ROLE_CONFIG = {
 export default function StaffManagement({ restaurantId }) {
     const queryClient = useQueryClient();
     const [showDialog, setShowDialog] = useState(false);
-    const [form, setForm] = useState({ full_name: '', email: '', role: 'cashier', notes: '' });
+    const [form, setForm] = useState({ full_name: '', email: '', role: 'cashier', pin: '', notes: '' });
     const [restaurant, setRestaurant] = useState(null);
 
     useEffect(() => {
@@ -99,10 +100,10 @@ export default function StaffManagement({ restaurantId }) {
             queryClient.invalidateQueries(['staff-members', restaurantId]);
             toast.success('Staff member invited — onboarding email sent');
             setShowDialog(false);
-            setForm({ full_name: '', email: '', role: 'cashier', notes: '' });
+            setForm({ full_name: '', email: '', role: 'cashier', pin: '', notes: '' });
         },
         onError: (err) => {
-            toast.error(err.message || 'Failed to invite staff member');
+            toast.error(staffErrorMessage(err, 'Failed to invite staff member'));
         }
     });
 
@@ -152,6 +153,10 @@ export default function StaffManagement({ restaurantId }) {
         e.preventDefault();
         if (!form.full_name || !form.email || !form.role) {
             toast.error('Please fill in all required fields');
+            return;
+        }
+        if (form.pin ? !/^\d{4}$/.test(form.pin) : form.role === 'manager') {
+            toast.error(form.pin ? 'The till PIN is 4 digits' : 'A manager needs a till PIN: it approves voids and refunds');
             return;
         }
         createMutation.mutate(form);
@@ -325,6 +330,22 @@ export default function StaffManagement({ restaurantId }) {
                                     {ROLE_CONFIG[form.role]?.description}
                                 </p>
                             )}
+                        </div>
+                        <div className="space-y-2">
+                            <Label>Till PIN, 4 digits {form.role === 'manager' ? '*' : '(optional)'}</Label>
+                            <Input
+                                type="password"
+                                inputMode="numeric"
+                                autoComplete="new-password"
+                                aria-label="Till PIN"
+                                value={form.pin}
+                                onChange={(e) => setForm({ ...form, pin: e.target.value.replace(/\D/g, '').slice(0, 4) })}
+                            />
+                            <p className="text-xs text-gray-500">
+                                {form.role === 'manager'
+                                    ? 'A manager needs one: it approves voids and refunds on the till.'
+                                    : 'What they type to sign in on the till.'}
+                            </p>
                         </div>
                         <div className="space-y-2">
                             <Label>Notes (optional)</Label>

@@ -5,7 +5,7 @@ import POSTableTileV2 from './POSTableTileV2';
 import { PosButton } from './POSUIKit';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
-import { tableAmountDue } from '@/lib/pos-table-logic';
+import { tableAmountDue, joinedBill, joinedTables } from '@/lib/pos-table-logic';
 
 export default function POSTablesGrid({
     t, isDark, tables, tableOrders,
@@ -18,7 +18,9 @@ export default function POSTablesGrid({
     const v2 = usePosV2();
     const openActions = (table) => { setSelectedTableForActions(table); setTableActionsOpen(true); };
     const getTableOrders = (tableId) => tableOrders.filter(o => o.table_id === tableId);
-    const getTableTotal = (tableId) => tableAmountDue(getTableOrders(tableId));
+    // Joined tables show the one bill they share.
+    const partyOrders = (table) => joinedBill(tables, table, tableOrders);
+    const joinedTo = (table) => joinedTables(tables, table).slice(1).map(tb => tb.table_number).join(', ');
 
     const statusStyles = isDark ? {
         available:      { card: 'border-white/[0.06] hover:border-green-500/40', dot: 'bg-green-400', label: 'text-green-400' },
@@ -55,15 +57,15 @@ export default function POSTablesGrid({
             {v2 ? (
                 <div className="flex-1 min-h-0 overflow-y-auto p-0.5 grid content-start grid-cols-[repeat(auto-fill,minmax(170px,1fr))] auto-rows-[170px] gap-3">
                     {tables.map(table => (
-                        <POSTableTileV2 key={table.id} table={table} orderCount={getTableOrders(table.id).length} total={getTableTotal(table.id)}
+                        <POSTableTileV2 key={table.id} table={table} orderCount={partyOrders(table).length} total={tableAmountDue(partyOrders(table))} joinedTo={joinedTo(table)}
                             onPay={() => onTablePay(table)} onActions={() => openActions(table)} />
                     ))}
                 </div>
             ) : <div className={`flex-1 min-h-0 ${t.tableContainer} rounded-2xl border p-4 overflow-y-auto`}>
                 <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
                     {tables.map(table => {
-                        const orders = getTableOrders(table.id);
-                        const total = getTableTotal(table.id);
+                        const orders = partyOrders(table);
+                        const total = tableAmountDue(orders);
                         const hasOrders = orders.length > 0;
                         const s = statusStyles[table.status] || statusStyles.available;
 
@@ -85,6 +87,7 @@ export default function POSTablesGrid({
                                     onClick={() => { if (hasOrders) onTablePay(table); }}
                                 >
                                     <h3 className={`${t.text} font-bold text-sm text-center leading-tight mb-1`}>{table.table_number}</h3>
+                                    {joinedTo(table) && <p className="text-accent-400 text-[11px] font-semibold text-center">with {joinedTo(table)}</p>}
                                     {table.assigned_server && (
                                         <div className="flex items-center gap-0.5 text-indigo-400 text-[11px] mb-1">
                                             <Users className="h-2.5 w-2.5" />

@@ -88,6 +88,89 @@ function overManagerPct(discount, subtotal, maxPct, restaurant) {
 }
 // region-whole:end
 
+// ── Menu schedule (MIRROR of src/lib/pos-schedule-logic.js) ────────────────
+// Functions are self-contained on this platform, so this is duplicated. Keep
+// it in step: the tests in pos-schedule.test.js cover the src/ copy, and
+// scripts/check-mirrors.mjs guards that this copy still exists.
+// Times are the restaurant's LOCAL time - this server runs in UTC, so a naive
+// comparison would be an hour wrong for the whole of British Summer Time.
+const SCHEDULE_TZ = 'Europe/London';
+
+function localClock(date, timeZone = SCHEDULE_TZ) {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(date);
+    const get = (t) => parts.find(p => p.type === t)?.value;
+    const DAYS = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+    return { day: DAYS[get('weekday')], minutes: Number(get('hour')) * 60 + Number(get('minute')) };
+}
+
+function toMinutes(hhmm) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || '').trim());
+    if (!m) return null;
+    const h = Number(m[1]), min = Number(m[2]);
+    if (h > 23 || min > 59) return null;
+    return h * 60 + min;
+}
+
+function isWithinWindow(w, date, timeZone = SCHEDULE_TZ) {
+    if (!w) return false;
+    const start = toMinutes(w.start), end = toMinutes(w.end);
+    if (start === null || end === null) return false;
+    const { day, minutes } = localClock(date, timeZone);
+    const days = Array.isArray(w.days) && w.days.length ? w.days : [0, 1, 2, 3, 4, 5, 6];
+    if (start === end) return days.includes(day);
+    if (start < end) return days.includes(day) && minutes >= start && minutes < end;
+    if (minutes >= start) return days.includes(day);
+    return minutes < end && days.includes((day + 6) % 7);
+}
+
+function isItemAvailableNow(item, date, timeZone = SCHEDULE_TZ) {
+    const ws = item?.availability_windows;
+    if (!Array.isArray(ws) || ws.length === 0) return true;
+    return ws.some(w => isWithinWindow(w, date, timeZone));
+}
+
+function scheduledPrice(base, item, date, timeZone = SCHEDULE_TZ) {
+    const ws = item?.price_windows;
+    let best = Number(base);
+    if (!Array.isArray(ws) || ws.length === 0) return best;
+    for (const w of ws) {
+        // Empty price must be ignored, not read as zero - Number('') is 0, which
+        // made an unfinished happy-hour window give the item away free.
+        const raw = w?.price;
+        if (raw === '' || raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) continue;
+        const p = Number(raw);
+        if (!Number.isFinite(p) || p < 0) continue;
+        if (isWithinWindow(w, date, timeZone) && p < best) best = p;
+    }
+    return best;
+}
+
+// region-clock:start
+// SYNC RULE: server copy of getRestaurantTimeZone (src/lib/region.js).
+// Every copy must be identical to scripts/region-clock.snippet.js;
+// scripts/check-region.mjs enforces it and compares it with region.js.
+const REGION_CLOCK = { GB: 'Europe/London', LK: 'Asia/Colombo' };
+function regionClockTz(restaurant) {
+    const tz = typeof restaurant?.timezone === 'string' ? restaurant.timezone.trim() : '';
+    if (tz && tz.toUpperCase() !== 'UTC') {
+        try { new Intl.DateTimeFormat('en-GB', { timeZone: tz }); return tz; } catch (_) { /* fall through */ }
+    }
+    const c = typeof restaurant?.country === 'string' ? restaurant.country.trim().toUpperCase() : '';
+    return REGION_CLOCK[c] || 'Europe/London';
+}
+// region-clock:end
+
+/** An order line's identity: the item and what was chosen with it. */
+function lineKey(item) {
+    const chosen = Object.entries(item?.customizations || {}).sort(([a], [b]) => (a < b ? -1 : 1));
+    return `${item?.menu_item_id || ''}|${JSON.stringify(chosen)}`;
+}
+
+const MAX_COUPONS_PER_ORDER = 3;
+const MAX_COUPON_DISCOUNT_RATIO = 0.50;   // of the subtotal, as in posCreateOrder
+
 Deno.serve(async (req) => {
     try {
         const base44 = createClientFromRequest(req);
@@ -144,12 +227,32 @@ Deno.serve(async (req) => {
             refund_paid_by: _rp,
             stripe_fee: _sf,
             kiosk_scan_to_pay: _ksp,
+            payment_status: _ps,
+            cash_amount: _ca,
+            card_amount: _cda,
+            tip_amount: _ta,
+            tip_method: _tm,
+            // A coupon is checked and worked out below, never written as sent.
+            coupon_code: sentCoupon,
+            coupon_codes: sentCoupons,
             ...safeUpdates
         } = updates;
         const paidByStripe = ['card', 'apple_pay', 'google_pay'].includes(existingOrder.payment_method)
             && String(existingOrder.payment_intent_id || '').startsWith('pi_');
-        if (paidByStripe) {
-            delete safeUpdates.payment_status;
+        // The money has been taken, at the till or online. Its total stays what was
+        // paid: a cashier could edit a paid £50.99 order down to £4.00, and the
+        // £46.99 was then in the drawer with nothing to show for it.
+        const alreadyPaid = paidByStripe || ['payment_confirmed', 'paid_card'].includes(existingOrder.payment_status);
+        const paidAlready = () => {
+            const was = `${lim.prefix}${Number(existingOrder.total || 0).toFixed(2)}`;
+            return Response.json({
+                error: paidByStripe
+                    ? `This order is already paid by card (${was}), so its total can't change. Refund an item after it's delivered, or cancel it and ask the customer to re-order.`
+                    : `This order is already paid (${was}), so its total can't change. Ring up anything extra as a new sale. To take something off, void it, give the money back and ring it up again.`,
+                code: 'PAID_TOTAL_FIXED',
+            }, { status: 409 });
+        };
+        if (alreadyPaid) {
             delete safeUpdates.delivery_fee;
             delete safeUpdates.small_order_surcharge;
         }
@@ -173,10 +276,12 @@ Deno.serve(async (req) => {
         // anything by sending items with altered prices. posCreateOrder and
         // kioskCreateOrder both verify against the live menu; this path did not.
         //
-        // Prices are taken from the MenuItem record (pos_price preferred, matching
-        // how the POS prices items). Option surcharges are preserved by keeping any
-        // amount the client claims ABOVE the base price only when the item carries
-        // customizations - otherwise the base price is used outright.
+        // A line already on the order keeps the price it was ordered at: something
+        // ordered in a happy hour went back to full price the moment anything else
+        // on the order was changed. A line that is new is priced as a sale is now,
+        // timed prices included (posCreateOrder). Option surcharges are preserved by
+        // keeping any amount the client claims ABOVE that price, only when the item
+        // carries customizations - otherwise the menu price is used outright.
         // NOTE: does not use hasItemsUpdate - that const is declared below this
         // block, and referencing it here would throw a TDZ ReferenceError.
         if (Array.isArray(safeUpdates.items)) {
@@ -184,26 +289,31 @@ Deno.serve(async (req) => {
                 restaurant_id: existingOrder.restaurant_id,
             });
             const menuMap = new Map(menuItems.map(m => [m.id, m]));
+            const timeZone = regionClockTz(limitsRestaurant);
+            const orderedAt = new Map();
+            for (const line of existingOrder.items || []) {
+                const key = lineKey(line);
+                orderedAt.set(key, [...(orderedAt.get(key) || []), Number(line.price) || 0]);
+            }
 
             for (const item of safeUpdates.items) {
                 const menuItem = item.menu_item_id ? menuMap.get(item.menu_item_id) : null;
+                const claimed = Number(item.price);
+                const ordered = orderedAt.get(lineKey(item)) || [];
+                const asOrdered = ordered.find(p => Math.abs(p - claimed) < 0.005);
                 if (!menuItem) {
                     // Custom / manually-priced line: keep as-is but bound it so a
                     // negative or absurd value cannot pass through.
-                    const p = Number(item.price);
-                    item.price = Number.isFinite(p) && p >= 0 ? p : 0;
+                    item.price = Number.isFinite(claimed) && claimed >= 0 ? claimed : 0;
                     continue;
                 }
-                const basePrice = menuItem.pos_price != null ? menuItem.pos_price : menuItem.price;
-                const claimed = Number(item.price);
-                const hasCustomisations = item.customizations && Object.keys(item.customizations).length > 0;
-                // Allow a surcharge above base only for customised lines, never a
-                // reduction below the menu price.
-                item.price = (hasCustomisations && Number.isFinite(claimed) && claimed > basePrice)
-                    ? claimed
-                    : basePrice;
                 const qty = Number(item.quantity);
                 item.quantity = Number.isInteger(qty) && qty > 0 && qty <= 99 ? qty : 1;
+                const priceNow = scheduledPrice(menuItem.pos_price != null ? menuItem.pos_price : menuItem.price, menuItem, new Date(), timeZone);
+                const hasCustomisations = item.customizations && Object.keys(item.customizations).length > 0;
+                if (asOrdered !== undefined) item.price = asOrdered;
+                else if (hasCustomisations && Number.isFinite(claimed) && claimed >= priceNow) item.price = claimed;
+                else item.price = hasCustomisations && ordered.length ? ordered[0] : priceNow;
             }
         }
 
@@ -211,12 +321,60 @@ Deno.serve(async (req) => {
         // The Edit window sent the discount with every change, 0 included, and any
         // discount needs a reason: adding an item was refused with a 400. One that
         // has not changed is not an update.
-        const sameDiscount = 'discount' in safeUpdates
+        const sameDiscount = 'discount' in safeUpdates && safeUpdates.discount_reason_code !== 'coupon'
             && Math.abs((Number(safeUpdates.discount) || 0) - (Number(existingOrder.discount) || 0)) < 0.005;
         if (sameDiscount) { delete safeUpdates.discount; delete safeUpdates.discount_reason_code; }
+
+        // ── A coupon added to an order already placed ────────────────────────
+        // The till asks for it with the reason 'coupon'. Checked by the same rules
+        // as the payment screen (posValidateCoupon) and the amount worked out here.
+        let coupon = null;
+        if (safeUpdates.discount_reason_code === 'coupon') {
+            const refuse = (error, status = 400) => Response.json({ error }, { status });
+            const has = Array.isArray(existingOrder.coupon_codes) && existingOrder.coupon_codes.length
+                ? existingOrder.coupon_codes : (existingOrder.coupon_code ? [existingOrder.coupon_code] : []);
+            const sent = (Array.isArray(sentCoupons) ? sentCoupons : [sentCoupon]).map(c => String(c || '').trim().toUpperCase()).filter(Boolean);
+            const code = sent.find(c => !has.includes(c));
+            if (alreadyPaid) return refuse('This order is already paid, so a coupon can no longer be used on it.', 409);
+            if (!code) return refuse(sent.length ? `Coupon "${sent[0]}" is already on this order.` : 'Enter a coupon code.');
+            if (!has.length && Number(existingOrder.discount) > 0) return refuse('This order already has a discount. A coupon and a manual discount cannot be combined.');
+            if (has.length >= MAX_COUPONS_PER_ORDER) return refuse(`A maximum of ${MAX_COUPONS_PER_ORDER} coupon codes can be applied per order`);
+
+            const record = (await base44.asServiceRole.entities.Coupon.filter({ code }))?.[0] || null;
+            // Its points are held for one customer until they pay: posLoyalty and the payment screen see to that.
+            if (record?.loyalty_owner) return refuse(`Coupon "${code}" is a loyalty reward. Use it on the payment screen, with the customer chosen.`);
+            const baseSubtotal = Array.isArray(safeUpdates.items)
+                ? safeUpdates.items.reduce((sum, item) => sum + (item.price * item.quantity), 0) : Number(existingOrder.subtotal || 0);
+            let check;
+            try {
+                const res = await base44.functions.invoke('posValidateCoupon', {
+                    restaurant_id: existingOrder.restaurant_id, coupon_code: code, subtotal: baseSubtotal,
+                    customer_phone: existingOrder.phone || undefined, customer_email: existingOrder.guest_email || undefined, has_manual_discount: false,
+                });
+                check = res?.data ?? res;
+            } catch (e) {
+                check = e?.data || e?.response?.data || null;
+            }
+            if (!record || !check?.valid) return refuse(check?.error || `Coupon "${code}" is not valid`);
+            if (has.length) {
+                const others = await Promise.all(has.map(c => base44.asServiceRole.entities.Coupon.filter({ code: c })));
+                const single = [record, ...others.map(r => r?.[0])].filter(c => c && !c.stackable).map(c => c.code);
+                if (single.length) return refuse(`The following coupon(s) cannot be combined: ${single.join(', ')}. Only stackable coupons may be used together.`);
+            }
+            const before = has.length ? Number(existingOrder.discount || 0) : 0;
+            const after = Math.min(before + Number(check.discount_amount || 0), Math.max(before, baseSubtotal * MAX_COUPON_DISCOUNT_RATIO));
+            const off = Math.round((after - before) * 100) / 100;
+            if (!(off > 0)) return refuse(`Coupon "${code}" takes no money off this order at the till.`);
+            coupon = { id: record.id, code, off };
+            safeUpdates.discount = Math.round(after * 100) / 100;
+            safeUpdates.coupon_codes = [...has, code];
+            safeUpdates.coupon_code = safeUpdates.coupon_codes[0];
+            delete safeUpdates.discount_reason_code;
+        }
         const hasDiscountUpdate = 'discount' in safeUpdates;
 
-        if (hasDiscountUpdate) {
+        if (hasDiscountUpdate && alreadyPaid) return paidAlready();
+        if (hasDiscountUpdate && !coupon) {
             const reasonCode = safeUpdates.discount_reason_code;
             if (!reasonCode || !VALID_DISCOUNT_REASON_CODES.includes(reasonCode)) {
                 return Response.json({
@@ -284,15 +442,19 @@ Deno.serve(async (req) => {
             // The customer has already paid this exact amount. Changing the total would
             // pay the restaurant for money never taken, or keep money the customer is
             // owed. Swaps at the same price are fine.
-            if (paidByStripe && Math.abs(safeUpdates.total - Number(existingOrder.total || 0)) > 0.005) {
-                return Response.json({
-                    error: `This order is already paid by card (${lim.prefix}${Number(existingOrder.total || 0).toFixed(2)}), so its total can't change. Refund an item after it's delivered, or cancel it and ask the customer to re-order.`,
-                    code: 'PAID_TOTAL_FIXED',
-                }, { status: 409 });
-            }
+            if (alreadyPaid && Math.abs(safeUpdates.total - Number(existingOrder.total || 0)) > 0.005) return paidAlready();
         }
 
         const order = await base44.asServiceRole.entities.Order.update(order_id, safeUpdates);
+
+        if (coupon) {
+            try {
+                const fresh = (await base44.asServiceRole.entities.Coupon.filter({ id: coupon.id }))?.[0];
+                if (fresh) await base44.asServiceRole.entities.Coupon.update(coupon.id, { usage_count: (fresh.usage_count || 0) + 1 });
+            } catch (e) {
+                console.error(`[POS-ORDER-EDIT] coupon ${coupon.code} use not counted:`, e?.message || e);
+            }
+        }
 
         // Lightweight audit for status transitions
         if (safeUpdates.status && safeUpdates.status !== existingOrder.status) {
@@ -312,16 +474,16 @@ Deno.serve(async (req) => {
             const newTotal = Number(order?.total ?? prevTotal);
             await base44.asServiceRole.entities.PosAuditLog.create({
                 restaurant_id: existingOrder.restaurant_id,
-                action: 'order.edit',
+                action: coupon ? 'coupon.apply' : 'order.edit',
                 outcome: 'allowed',
                 staff_id: staffSession?.staff_id,
                 staff_name: staffSession?.staff_name,
                 staff_role: staffSession?.role,
                 order_id,
                 // The CHANGE in value is what matters for review, not the new total.
-                amount: Math.round((newTotal - prevTotal) * 100) / 100,
+                amount: coupon ? coupon.off : Math.round((newTotal - prevTotal) * 100) / 100,
                 detail: [
-                    `Changed: ${changed.join(', ') || 'nothing'}`,
+                    coupon ? `Coupon ${coupon.code}, ${lim.prefix}${coupon.off.toFixed(2)} off` : `Changed: ${changed.join(', ') || 'nothing'}`,
                     `Total ${lim.prefix}${prevTotal.toFixed(2)} → ${lim.prefix}${newTotal.toFixed(2)}`,
                     !staffSession ? 'No staff session - unattributed' : null,
                 ].filter(Boolean).join(' · '),

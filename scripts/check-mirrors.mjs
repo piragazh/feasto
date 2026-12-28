@@ -80,13 +80,13 @@ const CHECKS = [
     {
         rule: 'REVENUE_STATUSES — Reports excludes cancelled/refunded',
         file: 'src/components/pos/POSReports.jsx',
-        mustContain: 'REVENUE_STATUSES',
+        mustContain: 'dayTakings(',
         why: 'Reports once summed every order, disagreeing with End of Day on the same day.',
     },
     {
         rule: 'REVENUE_STATUSES — End of Day counts deliveries in flight',
         file: 'src/components/pos/POSEndOfDay.jsx',
-        mustContain: "'out_for_delivery'",
+        mustContain: 'dayTakings(',
         why: 'Omitting it under-reports the day until drivers mark orders delivered.',
     },
     {
@@ -142,6 +142,19 @@ const CHECKS = [
     {
         rule: 'Reports cash/card split uses structured tender amounts',
         file: 'src/components/pos/POSReports.jsx',
+        mustContain: 'dayTakings(',
+        why: 'payment_method alone counted every split payment entirely as cash revenue.',
+    },
+    // The rule itself, which both of those screens now take from one place.
+    {
+        rule: 'day-takings — only live orders count, by the shared status list',
+        file: 'src/lib/day-takings.js',
+        mustContain: 'countsAsRevenue(order)',
+        why: 'Counting by hand is how End of Day and Reports came to disagree.',
+    },
+    {
+        rule: 'day-takings — a split payment is part cash, part card',
+        file: 'src/lib/day-takings.js',
         mustContain: 'revenueByTender(o)',
         why: 'payment_method alone counted every split payment entirely as cash revenue.',
     },

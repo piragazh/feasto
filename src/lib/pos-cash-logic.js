@@ -18,7 +18,7 @@
  */
 
 import { countsAsRevenue } from './pos-money-logic.js';
-import { isUnpaid } from './pos-table-logic.js';
+import { isUnpaid, notPaidYet } from './pos-table-logic.js';
 
 const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 
@@ -38,14 +38,15 @@ const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
  *
  * UNPAID TABLE BILLS put nothing in the drawer. Their payment_method reads
  * 'cash' only because that is the field's default, so closing the till with a
- * table still eating made the drawer look short by the whole bill. Same rule as
- * End of Day and Reports: a table bill is not takings until it is paid.
+ * table still eating made the drawer look short by the whole bill. An online
+ * cash order nobody has collected yet did the same. Same rule as End of Day and
+ * Reports (notPaidYet): not takings until it is paid.
  *
  * @returns {{ cash: number, legacy_split: boolean }}
  */
 export function cashTakenForOrder(order) {
     if (!order || !countsAsRevenue(order)) return { cash: 0, legacy_split: false };
-    if (order.order_type === 'dine_in' && isUnpaid(order)) return { cash: 0, legacy_split: false };
+    if (notPaidYet(order)) return { cash: 0, legacy_split: false };
 
     if (order.cash_amount !== undefined && order.cash_amount !== null) {
         return { cash: r2(order.cash_amount), legacy_split: false };
@@ -59,14 +60,27 @@ export function cashTakenForOrder(order) {
 }
 
 /**
+ * What to hand back when an order is voided: { cash, card }, tip included.
+ * A cash sale was voided with nothing to say its money was still in the drawer;
+ * only card ones said so. Paid online is refunded by the server, not the till.
+ */
+export function moneyToGiveBack(order) {
+    if (!order || isUnpaid(order) || String(order.payment_intent_id || '').startsWith('pi_')) return { cash: 0, card: 0 };
+    const recorded = order.cash_amount !== undefined && order.cash_amount !== null && order.card_amount !== undefined && order.card_amount !== null;
+    if (recorded) return { cash: r2(order.cash_amount), card: r2(order.card_amount) };
+    const all = r2(Number(order.total || 0) + Number(order.tip_amount || 0));
+    return order.payment_method === 'cash' ? { cash: all, card: 0 } : { cash: 0, card: all };
+}
+
+/**
  * When an order's money reached the till: which drawer session it belongs to.
- * A table orders first and pays later - often after a shift change - so its
- * payment time decides. A sale kept on a till with no connection belongs to the
+ * A table orders first and pays later - often after a shift change - and an online
+ * cash order is paid when it is handed over, so the payment time decides. A sale kept on a till with no connection belongs to the
  * session it was taken in, not the one it synced in. Everything else is paid as
  * it is rung up.
  */
 export function paidAt(order) {
-    return (order?.order_type === 'dine_in' && order.payment_confirmed_at)
+    return order?.payment_confirmed_at
         || (order?.offline_created && order.offline_created_at) || order?.created_date || null;
 }
 

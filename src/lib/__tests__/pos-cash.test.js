@@ -89,7 +89,10 @@ describe('table bills', () => {
     it('belongs to the session it was PAID in, not ordered in', () => {
         const o = table({ created_date: '2026-12-26T14:00:00', payment_confirmed_at: '2026-12-26T18:30:00.000Z' });
         expect(paidAt(o)).toBe('2026-12-26T18:30:00.000Z');
-        expect(paidAt({ ...o, order_type: 'collection' })).toBe('2026-12-26T14:00:00');
+        // An online cash order handed over after the drawer was closed was in neither
+        // drawer's expected cash: it showed as money over in the next one (28 Dec 2026).
+        expect(paidAt({ ...o, order_type: 'collection' })).toBe('2026-12-26T18:30:00.000Z');
+        expect(paidAt({ order_type: 'takeaway', created_date: '2026-12-26T14:00:00' })).toBe('2026-12-26T14:00:00');
         expect(paidAt(table({ created_date: '2026-12-26T14:00:00' }))).toBe('2026-12-26T14:00:00');
     });
 });
@@ -172,4 +175,17 @@ describe('manager sign-off', () => {
         // An over drawer often means a sale was not rung in.
         expect(needsSignOff(20)).toBe(true);
     });
+});
+
+import { moneyToGiveBack } from '../pos-cash-logic.js';
+describe('money to give back when an order is voided', () => {
+    const paid = { payment_status: 'payment_confirmed', payment_method: 'cash', total: 30, status: 'confirmed', order_source: 'pos' };
+    it('cash sale: all of it, tip included', () => { expect(moneyToGiveBack({ ...paid, cash_amount: 33, card_amount: 0, tip_amount: 3 })).toEqual({ cash: 33, card: 0 }); });
+    it('an older one without the split recorded', () => { expect(moneyToGiveBack(paid)).toEqual({ cash: 30, card: 0 }); expect(moneyToGiveBack({ ...paid, payment_method: 'card', payment_status: 'paid_card' })).toEqual({ cash: 0, card: 30 }); });
+    it('split: each part its own way', () => { expect(moneyToGiveBack({ ...paid, cash_amount: 10, card_amount: 20 })).toEqual({ cash: 10, card: 20 }); });
+    it('nothing taken yet: nothing to give back', () => {
+        expect(moneyToGiveBack({ ...paid, payment_status: 'pending_payment', order_type: 'dine_in' })).toEqual({ cash: 0, card: 0 });
+        expect(moneyToGiveBack({ ...paid, payment_status: 'pending_payment', order_source: 'online' })).toEqual({ cash: 0, card: 0 }); expect(moneyToGiveBack(null)).toEqual({ cash: 0, card: 0 });
+    });
+    it('paid online: the refund is sent by itself, so the till gives nothing', () => { expect(moneyToGiveBack({ ...paid, payment_method: 'card', order_source: 'online', payment_intent_id: 'pi_1' })).toEqual({ cash: 0, card: 0 }); });
 });

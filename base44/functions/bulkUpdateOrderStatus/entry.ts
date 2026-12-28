@@ -62,7 +62,8 @@ function cashSettledOnCompletion(order: any, newStatus: string) {
   if (!['collected', 'delivered', 'completed'].includes(newStatus)) return {};
   if (order?.payment_method !== 'cash' || order?.order_type === 'dine_in') return {};
   if (order.payment_status && order.payment_status !== 'pending_payment') return {};
-  return { payment_status: 'payment_confirmed' };
+  // When, too: it decides which cash drawer the money is counted in (posCashSession).
+  return { payment_status: 'payment_confirmed', payment_confirmed_at: new Date().toISOString() };
 }
 
 Deno.serve(async (req) => {

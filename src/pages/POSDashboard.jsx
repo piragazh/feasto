@@ -152,12 +152,12 @@ export default function POSDashboard() {
         header:     isDark ? 'bg-[#151720]'   : 'bg-white',
         border:     isDark ? 'border-white/[0.06]' : 'border-gray-200',
         text:       isDark ? 'text-white'      : 'text-gray-900',
-        textMuted:  isDark ? 'text-gray-400'  : 'text-gray-500',
-        textSub:    isDark ? 'text-gray-500'  : 'text-gray-400',
+        textMuted:  isDark ? 'text-gray-400'  : 'text-gray-600',
+        textSub:    isDark ? 'text-gray-400'  : 'text-gray-600',
         pill:       isDark ? 'bg-[#0f1117]'   : 'bg-gray-100',
         iconBtn:    isDark ? 'bg-white/5 hover:bg-white/10 border border-white/[0.06] text-gray-400 hover:text-white' : 'bg-gray-100 hover:bg-gray-200 border border-gray-200 text-gray-500 hover:text-gray-900',
         tabActive:  isDark ? 'text-accent-400 border-accent-500' : 'text-accent-500 border-accent-500',
-        tabInactive:isDark ? 'text-gray-500 border-transparent hover:text-gray-300 hover:border-gray-600' : 'text-gray-400 border-transparent hover:text-gray-700 hover:border-gray-300',
+        tabInactive:isDark ? 'text-gray-400 border-transparent hover:text-gray-200 hover:border-gray-600' : 'text-gray-600 border-transparent hover:text-gray-900 hover:border-gray-300',
     };
 
     useEffect(() => {
@@ -625,16 +625,16 @@ export default function POSDashboard() {
             <header className={`${t.header} border-b ${t.border} sticky top-0 z-20 shadow-sm`}>
                 <div className="px-5 py-0 flex items-center justify-between h-16">
                     {/* Left: Brand */}
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
                         {restaurant.logo_url ? (
-                            <img src={restaurant.logo_url} alt={restaurant.name} className="w-9 h-9 rounded-xl object-cover" />
+                            <img src={restaurant.logo_url} alt={restaurant.name} className="w-9 h-9 rounded-xl object-cover flex-shrink-0" />
                         ) : (
-                            <div className="w-9 h-9 bg-accent-500 rounded-xl flex items-center justify-center shadow-lg shadow-accent-500/30">
+                            <div className="w-9 h-9 bg-accent-500 rounded-xl flex items-center justify-center flex-shrink-0 shadow-lg shadow-accent-500/30">
                                 <UtensilsCrossed className="h-5 w-5 text-white" />
                             </div>
                         )}
-                        <div>
-                            <h1 className={`${t.text} font-bold text-base leading-tight`}>{posName}</h1>
+                        <div className="min-w-0">
+                            <h1 className={`${t.text} font-bold text-base leading-tight truncate`} title={posName}>{posName}</h1>
                             <div className="flex items-center gap-1.5">
                                 {isSyncing ? (
                                     <RefreshCw className="w-3 h-3 text-blue-400 animate-spin" />
@@ -654,7 +654,7 @@ export default function POSDashboard() {
                     </div>
 
                     {/* Center: Order type switcher */}
-                    <div className={`flex items-center ${t.pill} rounded-xl p-1 border ${t.border}`}>
+                    <div className={`flex items-center flex-shrink-0 mx-2 ${t.pill} rounded-xl p-1 border ${t.border}`}>
                         {/* Mode switch - the highest-consequence control in the top
                             bar, since it changes what a sale becomes. Given real
                             segmented-control treatment (44px, pressed state,
@@ -662,7 +662,7 @@ export default function POSDashboard() {
                         {ORDER_TYPES.map(ot => (
                             <button key={ot.id} onClick={() => setOrderType(ot.id)}
                                 aria-pressed={orderType === ot.id}
-                                className={`px-5 h-11 ${POS_RADIUS.control} text-sm font-semibold ${POS_TRANSITION} ${POS_FOCUS} ${
+                                className={`px-3 xl:px-4 h-11 whitespace-nowrap ${POS_RADIUS.control} text-sm font-semibold ${POS_TRANSITION} ${POS_FOCUS} ${
                                     orderType === ot.id
                                         ? 'bg-accent-500 text-white shadow-lg shadow-accent-500/25'
                                         : `${t.textMuted} hover:${isDark ? 'text-white' : 'text-gray-900'} active:scale-[0.98]`
@@ -672,15 +672,16 @@ export default function POSDashboard() {
                         ))}
                     </div>
 
-                    {/* Right: Stats + actions */}
-                    <div className="flex items-center gap-2">
+                    {/* Right: Stats + actions. The clock and the cart total give way first: at
+                        1024 wide the staff name and Sign out were off the screen. */}
+                    <div className="flex items-center gap-2 flex-shrink-0">
                         {!isOnline && (
                             <div className="flex items-center gap-1.5 bg-red-500/15 border border-red-500/40 rounded-xl px-3 py-2">
                                 <WifiOff className="h-3.5 w-3.5 text-red-400" />
                                 <span className="text-red-400 font-bold text-xs">OFFLINE</span>
                             </div>
                         )}
-                        <div className={`flex items-center gap-1.5 ${t.pill} border ${t.border} rounded-xl px-3 py-2`}>
+                        <div className={`hidden min-[1360px]:flex items-center gap-1.5 whitespace-nowrap ${t.pill} border ${t.border} rounded-xl px-3 py-2`}>
                             <Clock className={`h-3.5 w-3.5 ${t.textSub}`} />
                             <POSClock className={`${t.text} text-sm font-mono font-semibold`} />
                             {/* Menu-cache freshness. Lives here rather than as a banner above
@@ -696,7 +697,7 @@ export default function POSDashboard() {
                             )}
                         </div>
 
-                        <div className="flex items-center gap-2 bg-accent-500/10 border border-accent-500/30 rounded-xl px-3 py-2">
+                        <div className="hidden min-[1360px]:flex items-center gap-2 whitespace-nowrap bg-accent-500/10 border border-accent-500/30 rounded-xl px-3 py-2">
                             <ShoppingCart className="h-4 w-4 text-accent-400" />
                             <span className="text-accent-500 font-bold text-sm">{cart.reduce((s, i) => s + i.quantity, 0)} · {money(cartTotal)}</span>
                         </div>
@@ -818,7 +819,7 @@ export default function POSDashboard() {
             <main className={`flex-1 min-h-0 p-4 overflow-hidden ${newDesign ? 'bg-pos-ground' : t.bg}`}>
                 {activeTab === 'order-entry' && (
                     <div className="h-full min-h-0 flex flex-col">
-                    <POSSetupNotices restaurant={restaurant} terminal={posNumber || 1} staffCount={staffList.length} onGo={goToTab} isDark={isDark} />
+                    <POSSetupNotices restaurant={restaurant} terminal={posNumber || 1} staffCount={staffList.length} onGo={goToTab} allowed={tabAccess} isDark={isDark} />
                     <div className="flex-1 min-h-0">
                     <POSOrderEntry
                         restaurantId={restaurant.id} cart={cart} terminal={posNumber}
@@ -848,7 +849,7 @@ export default function POSDashboard() {
                         discount={discount} restaurant={restaurant} terminal={posNumber}
                         onOpenTables={orderType === 'dine_in' ? () => setActiveTab('tables') : null} />
                 )}
-                {activeTab === 'kitchen' && <KitchenDisplaySystem restaurant={restaurant} />}
+                {activeTab === 'kitchen' && <KitchenDisplaySystem restaurant={restaurant} onSignOut={signOut} />}
                 {activeTab === 'history' && <POSOrderHistory restaurantId={restaurant.id} posTheme={posTheme} restaurant={restaurant} />}
                 {/* Reports tab: sales figures, then exceptions beneath them.
                     Kept on the same tab rather than a separate one so an owner

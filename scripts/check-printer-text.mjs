@@ -23,6 +23,9 @@ for (const fn of ['networkPrint', 'androidPrint']) {
   ck(`${fn} encodes text as code page 437, not UTF-8`, /const encoder = \{ encode: \(s\) => encodePrinterText\(s\) \};/.test(src) && !/new TextEncoder\(\)/.test(src));
   ck(`${fn} selects code page 437 on every command set`, (src.match(/init: \[ESC,0x40, 0x1C,0x2E, 0x1B,0x74,0x00\]/g) || []).length === 4);
 }
+// How it was paid: the same lines on every receipt.
+const payBlock = (x) => { const a = x.indexOf('// ── RECEIPT PAYMENT (shared'), e = x.indexOf('// ── END RECEIPT PAYMENT'); return a < 0 || e < 0 ? null : x.slice(a, x.indexOf('\n', e)); };
+ck('networkPrint has the receipt-payment block, character for character', payBlock(read('base44/functions/networkPrint/entry.ts')) === payBlock(read('src/lib/receipt-payment.js')));
 const esc = read('src/lib/escpos.js');
 ck('escpos.js encodes text with encodePrinterText', /encodePrinterText\(a\)/.test(esc) && !/new TextEncoder\(\)/.test(esc));
 ck('escpos.js selects the code page after every init', (esc.match(/add\(cmd\.init, PRINTER_TEXT_INIT/g) || []).length === (esc.match(/add\(cmd\.init/g) || []).length);

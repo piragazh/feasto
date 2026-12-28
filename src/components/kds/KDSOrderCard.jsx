@@ -4,6 +4,7 @@ import { itemModifiers, itemNote, mentionsAllergy, isHeldItem, actionLabel, tick
 import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Flame, Clock, Bike, ShoppingBag, Utensils, CheckCircle2, ChevronDown, ChevronUp, AlertTriangle, CalendarClock, Pencil, Ban } from 'lucide-react';
+import { tableLabel } from '@/lib/pos-table-logic';
 
 const ORDER_TYPES = {
     delivery:   { icon: Bike,        label: 'Delivery',   color: 'bg-purple-500/20 text-purple-300 border-purple-500/30' },
@@ -99,7 +100,9 @@ export default function KDSOrderCard({
         return d.labels;
     };
 
-    const visibleItems = coursed ? courseGroups.flatMap(g => g.items) : items;
+    // Courses that have gone out are one quiet line at the bottom, not cooked again.
+    const served = items.filter(i => i.__served);
+    const visibleItems = (coursed ? courseGroups.flatMap(g => g.items) : items).filter(i => !i.__served);
     const lineKey = (idx) => `${order.id}:${idx}`;
 
     return (
@@ -120,7 +123,7 @@ export default function KDSOrderCard({
                         <span className={`text-white font-extrabold text-2xl tracking-wide ${voided ? 'line-through opacity-60' : ''}`}>{orderNum}</span>
                         {order.table_number && (
                             <span className="bg-teal-500/20 text-teal-200 border border-teal-500/40 rounded-xl px-2 py-0.5 text-base font-bold">
-                                T{String(order.table_number).replace(/^t(able)?\s*/i, '')}
+                                {tableLabel(order.table_number, true)}
                             </span>
                         )}
                     </div>
@@ -197,7 +200,7 @@ export default function KDSOrderCard({
                         and a waiter who thinks it was sent must be able to see
                         that it wasn't. Orders with no courses set behave exactly
                         as before - everything lands in one unlabelled group. */}
-                    {coursed && courseGroups.map(group => (
+                    {coursed && courseGroups.filter(g => !g.items.every(i => i.__served)).map(group => (
                         <div key={group.course} className={`px-3 py-1.5 flex items-center justify-between border-b ${
                             group.fired ? 'bg-gray-800/60 border-gray-700/50' : 'bg-amber-900/40 border-amber-700/50'
                         }`}>
@@ -272,6 +275,12 @@ export default function KDSOrderCard({
                             </button>
                         );
                     })}
+                    {served.length > 0 && (
+                        <p data-served="" className="px-3 py-2 border-t border-gray-700/50 text-sm font-semibold text-gray-400 flex items-start gap-1.5">
+                            <CheckCircle2 className="h-4 w-4 text-green-400 shrink-0 mt-0.5" aria-hidden="true" />
+                            <span>Already out: {served.map(i => `${Number(i.quantity) || 1}× ${i.name}`).join(', ')}</span>
+                        </p>
+                    )}
                 </div>
             )}
 

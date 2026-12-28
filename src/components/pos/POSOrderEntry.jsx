@@ -12,7 +12,7 @@ import POSItemCustomizationFullscreen from './POSItemCustomizationFullscreen';
 import POSPayment from './POSPayment';
 import SplitBillDialog from './SplitBillDialog';
 import FloorPlanView from './FloorPlanView';
-import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue } from '@/lib/pos-table-logic';
+import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue, joinedTables, joinedName, joinedBill } from '@/lib/pos-table-logic';
 import TableSelectionDialog from './TableSelectionDialog';
 import CustomItemDialog from './CustomItemDialog';
 import OnScreenKeyboard from './OnScreenKeyboard';
@@ -35,21 +35,21 @@ import QuickItemLookupDialog from './QuickItemLookupDialog';
 import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestaurant, keepTableChange, setCacheMeta, savePendingTableOrder, newOfflineId, cacheOpenTableOrders, getCachedOpenTableOrders } from './POSOfflineDB';
 import { printKitchenTicket } from '@/lib/printUtils';
 import { isConnectionProblem } from '@/lib/tillOffline';
-import { isNetworkError } from '@/lib/networkStatus';
+import { isNetworkError, isServerFault } from '@/lib/networkStatus';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { usePosStaff } from '@/lib/PosStaffContext';
 import { withUsableOptions } from '@/lib/option-groups';
 import usePermissionGate from '@/lib/usePermissionGate';
 import { PERMISSIONS } from '@/lib/posPermissions';
-import { isItemAvailableNow, scheduledPrice } from '@/lib/pos-schedule-logic';
+import { menuAsSoldNow } from '@/lib/pos-schedule-logic';
 import { getRestaurantTimeZone } from '@/lib/region';
 import { useMoney } from '@/lib/MoneyContext';
 import { menuThumb, precacheMenuImages } from '@/lib/menuImages';
-import { updateRecord } from '@/lib/restaurantData';
 import { settleTableBill } from '@/lib/settleTable';
-import { loadTables, refreshTillTables, releasePaidTable, useTableBills } from '@/lib/tillTables';
+import { loadTables, refreshTillTables, saveTable, useTableBills } from '@/lib/tillTables';
 import { itemColor } from '@/lib/posTileColors';
 import { useTillOption } from '@/lib/tillOptions';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 /** The sales screen in the new POS design - the same keys as the classic t. */
 export const T_V2 = {
@@ -272,23 +272,9 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     // Item times and timed prices run on the restaurant's own clock (UK unless
     // its country says otherwise) - the same zone posCreateOrder uses.
     const posTz = getRestaurantTimeZone(restaurant);
-    const menuItems = useMemo(() => {
-        const now = new Date(scheduleTick);
-        // Empty option groups are dropped here, once, for every option layout
-        // (src/lib/option-groups.js).
-        return rawMenuItems.map(withUsableOptions).map(item => {
-            if (!isItemAvailableNow(item, now, posTz)) {
-                return { ...item, is_available: false, _scheduled_out: true };
-            }
-            const base = item.pos_price != null ? item.pos_price : item.price;
-            const timed = scheduledPrice(base, item, now, posTz);
-            if (timed < base) {
-                const active = (item.price_windows || []).find(w => Number(w.price) === timed);
-                return { ...item, pos_price: timed, _base_price: base, _price_label: active?.label || 'Offer' };
-            }
-            return item;
-        });
-    }, [rawMenuItems, scheduleTick, posTz]);
+    // Empty option groups are dropped here, once, for every option layout
+    // (src/lib/option-groups.js).
+    const menuItems = useMemo(() => menuAsSoldNow(rawMenuItems.map(withUsableOptions), new Date(scheduleTick), posTz), [rawMenuItems, scheduleTick, posTz]);
 
     const { data: tables = [], refetch: refetchTables } = useQuery({
         queryKey: ['pos-tables', restaurantId],
@@ -600,8 +586,8 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                 created = res?.data?.order;
                 if (!created) throw new Error('Order creation returned no order object');
             } catch (err) {
-                if (isNetworkError(err)) {
-                    console.warn('[POS-TABLE] Backend unreachable — queueing table order offline:', err?.message || err);
+                if (isNetworkError(err) || isServerFault(err)) {
+                    console.warn('[POS-TABLE] No answer from the server — queueing table order offline:', err?.message || err);
                     await keepOnTill();
                     sendToKitchenPrinter();
                     toast.success(`Connection lost — order saved offline for ${table.table_number}, will sync automatically`);
@@ -613,14 +599,16 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                 throw err;
             }
             sendToKitchenPrinter(created);
-            await updateRecord('RestaurantTable', table.id, { status: 'occupied', current_order_id: created.id });
+            // The order is on the table by now. A table that does not save its colour must
+            // not read as "failed to add": the cashier would send the food twice.
+            await saveTable(restaurantId, table.id, { status: 'occupied', current_order_id: created.id }).catch((e) => console.warn('[POS-TABLE] table status not saved:', e?.message || e));
             toast.success(`Order added to ${table.table_number}!`);
             onClearCart();
             setSelectedTable(null);
             await new Promise(r => setTimeout(r, 200));
             await Promise.all([refetchTableOrders(), refetchTables()]);
         } catch (error) {
-            toast.error('Failed to add items to table: ' + (error.message || 'Unknown error'));
+            toast.error('Failed to add items to table: ' + staffErrorMessage(error, 'try again'));
         } finally {
             setIsAddingToTable(false);
         }
@@ -628,14 +616,14 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
 
     // A table's bill. The payment screen saves it, with how it was paid, through
     // settleTableBill (kept on this till if the connection is down).
-    const settleBill = (payment) => settleTableBill({ restaurantId, table: viewingTable, terminal, payment, staffId: activeStaffMember?.id });
+    // Tables joined together are one party with one bill, whichever was tapped.
+    const party = viewingTable ? joinedTables(tables, tables.find(tb => tb.id === viewingTable.id) || viewingTable) : [];
+    const settleBill = (payment) => settleTableBill({ restaurantId, table: viewingTable, tables: party, terminal, payment, staffId: activeStaffMember?.id });
     const handlePaymentComplete = async () => {
-        const tableId = viewingTable?.id;
+        // The table was freed when the payment was saved (settleTableBill). Not here
+        // again: another till may have seated the next guests at it by now.
         toast.success('Payment completed!');
         setShowPayment(false); setViewingTable(null); setViewMode('tables');
-        // Only the Tables screen used to free the table: one paid from here stayed
-        // "occupied" with nothing on it.
-        if (tableId) { try { await releasePaidTable(restaurantId, tableId); } catch { /* can be freed from the floor plan */ } }
         refetchTableOrders();
         refetchTables();
     };
@@ -731,13 +719,13 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
 
         // Dine-in
         // Charge only what is still unpaid on the table.
-        const ordersForTable = tableOrders.filter(o => o.table_id === viewingTable.id && isUnpaid(o));
+        const ordersForTable = joinedBill(tables, party[0], tableOrders).filter(isUnpaid);
         const total = tableAmountDue(ordersForTable);
         return (
             <div className={`flex flex-col h-full min-h-0 ${t.bg}`}>
                 {!newDesign && <div className="flex items-center justify-between mb-4">
                     <div>
-                        <h2 className={`${t.text} font-bold text-xl`}>{viewingTable.table_number}</h2>
+                        <h2 className={`${t.text} font-bold text-xl`}>{joinedName(party)}</h2>
                         <p className={`${t.textSub} text-xs`}>Payment · {money(total)}</p>
                     </div>
                     <div className="flex gap-2">
@@ -748,19 +736,14 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                     </div>
                 </div>}
                 <POSPayment
-                    ticketTitle={viewingTable.table_number}
+                    ticketTitle={joinedName(party)}
                     ticketActions={newDesign && (
                         <button onClick={() => setSplitBillOpen(true)} className="h-12 px-4 rounded-xl border border-pos-line bg-pos-surface hover:bg-pos-ground text-pos-text text-sm font-extrabold flex items-center gap-2">
                             <Scissors className="h-5 w-5" aria-hidden="true" /> Split bill
                         </button>
                     )}
                     cart={ordersForTable.flatMap(o => o.items || [])} cartTotal={total} onPaymentComplete={handlePaymentComplete} onBackToCart={() => { setShowPayment(false); setViewMode('tables'); }} posTheme={posTheme} restaurant={restaurant} restaurantId={restaurantId} restaurantName={restaurant?.name} skipOrderCreation={true} existingOrderIds={ordersForTable.map(o => o.id)} onSettleBill={settleBill} />
-                {splitBillOpen && <SplitBillDialog open={splitBillOpen} onClose={() => setSplitBillOpen(false)} orders={ordersForTable} table={viewingTable} onSplitCalculated={() => {
-                    setSplitBillOpen(false);
-                    // Deliberately does NOT complete the payment - the split is a
-                    // calculation. Staff take the money on the payment screen.
-                    toast.info('Split calculated — now take payment to close the table');
-                }} />}
+                {splitBillOpen && <SplitBillDialog open orders={ordersForTable} title={joinedName(party)} country={restaurant?.country} onClose={() => setSplitBillOpen(false)} isDark={isDark} />}
             </div>
         );
     }

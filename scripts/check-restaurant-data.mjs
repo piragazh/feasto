@@ -43,7 +43,7 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 const T = (name) => {
     const rows = (tables[name] ||= []);
     return {
-        filter: async (q = {}) => clone(rows.filter(x => Object.entries(q).every(([k, v]) => x[k] === v))),
+        filter: async (q = {}) => clone(rows.filter(x => Object.entries(q).every(([k, v]) => (Array.isArray(v?.$in) ? v.$in.includes(x[k]) : x[k] === v)))),
         create: async (d) => { const row = { id: `${name}${++n}`, ...clone(d) }; rows.push(row); return clone(row); },
         bulkCreate: async (arr) => Promise.all(arr.map(d => T(name).create(d))),
         update: async (id, p) => { const r = rows.find(x => x.id === id); Object.assign(r, clone(p)); return clone(r); },
@@ -134,6 +134,24 @@ ck('pay rates: own restaurant only', (await call({ action: 'list_pay_rates', res
   ck('new PIN stored only as a salted hash', !!row && row.pin == null && row.pin_hash === expect && row.pin_hash !== 'forged' && /^[0-9a-f]{32}$/.test(row.pin_salt));
   ck('and the reply carries no PIN data', r.status === 200 && PIN_FIELDS.every(f => !(f in r.body.record)) && r.body.record.has_pin === true); }
 ck('bad PIN refused', (await call({ action: 'write', entity: 'StaffMember', op: 'update', id: 's1', data: { pin: '12a4' } })).status === 400);
+// ── Staff numbers are what people sign in with ───────────────────────────────
+{ const staff = (op, data, id) => call({ action: 'write', entity: 'StaffMember', op, ...(id ? { id } : {}), data: { ...(op === 'create' ? { restaurant_id: 'r1', role: 'cashier' } : {}), ...data } });
+  const saved = structuredClone(tables.StaffMember); const n = () => tables.StaffMember.length;
+  let r = await staff('create', { full_name: 'Dee', staff_number: ' 101 ' }); const dee = tables.StaffMember.at(-1); ck('a staff number is saved without stray spaces', r.status === 200 && dee.staff_number === '101');
+  const before = n(); r = await staff('create', { full_name: 'Eve', staff_number: '101' });
+  ck('REGRESSION GUARD: two people cannot have the same number (the second signed in as the first)', r.status === 409 && n() === before && /101/.test(r.body.error) && /Dee/.test(r.body.error) && /102/.test(r.body.error), JSON.stringify(r.body));
+  r = await staff('update', { staff_number: '101' }, 's1'); ck('nor by changing one', r.status === 409 && tables.StaffMember[0].staff_number !== '101');
+  r = await staff('update', { full_name: 'Dee D', staff_number: '101' }, dee.id); ck('keeping your own number is fine', r.status === 200 && dee.id && tables.StaffMember.find(x => x.id === dee.id).full_name === 'Dee D');
+  r = await staff('create', { full_name: 'Fay', staff_number: 'S001' }); ck('letters are refused: the sign-in pad has none', r.status === 400 && /digits/.test(r.body.error));
+  r = await staff('update', { is_active: false }, dee.id); r = await staff('create', { full_name: 'Gus', staff_number: '101' }); ck('a number belongs to someone who has left until it is changed', r.status === 409);
+  r = await staff('create', { full_name: 'Una', staff_number: '' }); ck('no number is still allowed: pick from the list', r.status === 200);
+  // Managers approve voids and refunds, so one anybody can sign in as approves nothing.
+  r = await staff('create', { full_name: 'Moe', role: 'manager', staff_number: '110' }); ck('REGRESSION GUARD: a manager cannot be added without a PIN', r.status === 400 && /PIN/.test(r.body.error), JSON.stringify(r.body));
+  r = await staff('create', { full_name: 'Moe', role: 'manager', staff_number: '110', pin: '4821' }); ck('with one they can', r.status === 200 && r.body.record.has_pin);
+  const una = tables.StaffMember.find(x => x.full_name === 'Una').id; r = await staff('update', { role: 'manager' }, una); ck('nor made a manager without one', r.status === 400 && tables.StaffMember.find(x => x.id === una).role === 'cashier');
+  r = await staff('update', { role: 'manager' }, 's1'); ck('somebody who has a PIN can be', r.status === 200);
+  tables.StaffMember.push({ id: 'old', restaurant_id: 'r1', full_name: 'Old', role: 'manager', is_active: true }); r = await staff('update', { is_active: false }, 'old'); ck('an old manager without a PIN can still be switched off', r.status === 200 && tables.StaffMember.find(x => x.id === 'old').is_active === false);
+  tables.StaffMember.splice(0, tables.StaffMember.length, ...saved); }
 { await call({ action: 'write', entity: 'StaffMember', op: 'update', id: 's1', data: { full_name: 'Alice B', pin: '' } });
   ck('blank PIN on edit keeps the current one', tables.StaffMember[0].pin_hash === 'x'.repeat(64) && tables.StaffMember[0].full_name === 'Alice B'); }
 { await call({ action: 'write', entity: 'StaffMember', op: 'update', id: 's1', data: { pin_hash: 'z'.repeat(64), pin_locked_until: null } });
@@ -173,6 +191,16 @@ ck('manager adds a table to their own restaurant only', (await call({ action: 'w
     && (await call({ action: 'write', entity: 'RestaurantTable', op: 'create', data: { restaurant_id: 'r2', table_number: '9' } })).status === 403);
 { const r = await call({ action: 'find_customers', restaurant_id: 'r1', phone: '07700900000' });
   ck('phone lookup finds only this restaurant\'s customer', r.body.customers?.length === 1 && r.body.customers[0].id === 'cu1'); }
+{ const was = tables.Order; const o = (id, phone, over = {}) => ({ id, restaurant_id: 'r1', phone, status: 'collected', ...over });
+  tables.Order = [o('p1', '07700900000'), o('p2', '+447700900000'), o('p3', '447700900000'), o('p4', '07700900000', { status: 'cancelled' }), o('p5', '07700900000', { restaurant_id: 'r2' }), o('p6', '07700900111')];
+  const r = await call({ action: 'find_customers', restaurant_id: 'r1', phone: '07700900000' }); ck('... with how many orders they have had, however the number was written; not cancelled ones or another shop\'s', r.body.customers?.[0]?.order_count === 3, JSON.stringify(r.body));
+  tables.Customer.push({ id: 'cuLK', restaurant_id: 'r1', phone_number: '0771234567' }); tables.Order = [o('l1', '+94771234567'), o('l2', '0771234567')];
+  ck('... a Sri Lankan number too', (await call({ action: 'find_customers', restaurant_id: 'r1', phone: '0771234567' })).body.customers?.[0]?.order_count === 2);
+  ck('... and a whole list is not counted one by one', !('order_count' in (await call({ action: 'find_customers', restaurant_id: 'r1' })).body.customers[0])); tables.Order = was; }
+{ const was = tables.Order; const cash = { id: 'h1', restaurant_id: 'r1', order_source: 'online', order_type: 'collection', payment_method: 'cash', payment_status: 'pending_payment', status: 'ready_for_collection', total: 9 }; tables.Order = [cash, { ...cash, id: 'h2', payment_status: 'payment_confirmed' }];
+  await call({ action: 'write', entity: 'Order', op: 'update', id: 'h1', data: { status: 'collected', payment_status: 'payment_confirmed', payment_confirmed_at: '2020-01-01T00:00:00.000Z' } }); const at = tables.Order[0].payment_confirmed_at;
+  ck('a cash order handed over is stamped with when, by the server\'s clock', Math.abs(Date.now() - new Date(at)) < 5000, String(at));
+  await call({ action: 'write', entity: 'Order', op: 'update', id: 'h2', data: { status: 'delivered', payment_status: 'payment_confirmed' } }); ck('... once: one already paid is left alone', !tables.Order[1].payment_confirmed_at); tables.Order = was; }
 ck('customer lookup in another restaurant refused', (await call({ action: 'find_customers', restaurant_id: 'r2' })).status === 403);
 ck('manager adds a customer to their own restaurant only', (await call({ action: 'write', entity: 'Customer', op: 'create', data: { restaurant_id: 'r1', name: 'New' } })).status === 200
     && (await call({ action: 'write', entity: 'Customer', op: 'update', id: 'cu2', data: { name: 'x' } })).status === 403);

@@ -14,11 +14,12 @@
  * so nobody charges the guests a second time.
  */
 import { base44 } from '@/api/base44Client';
-import { isNetworkError } from '@/lib/networkStatus';
+import { isNetworkError, isServerFault } from '@/lib/networkStatus';
 import { SAVE_TIMEOUT_MS, withTimeout } from '@/lib/tillOffline';
 import { staffErrorMessage } from '@/lib/function-errors';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
-import { refreshTillTables } from '@/lib/tillTables';
+import { refreshTillTables, releasePaidTable } from '@/lib/tillTables';
+import { joinedName } from '@/lib/pos-table-logic';
 import { savePendingSettlement, getAllPendingTableOrders } from '@/components/pos/POSOfflineDB';
 
 const codeOf = (e) => e?.data?.code || e?.originalError?.response?.data?.code || e?.response?.data?.code || null;
@@ -37,7 +38,7 @@ export async function sendSettlement(payload) {
             const code = codeOf(e);
             // Some of the bill's orders were saved: the same call finishes the rest.
             if (code === 'PART_SAVED' && attempt < 2) continue;
-            throw Object.assign(new Error(staffErrorMessage(e, 'The payment could not be saved')), { code, cause: e });
+            throw Object.assign(new Error(staffErrorMessage(e, 'The payment could not be saved')), { code, cause: e, fault: isServerFault(e) });
         }
     }
 }
@@ -46,11 +47,12 @@ export async function sendSettlement(payload) {
  * Record the payment of a table's bill. Resolves { offline } like a counter
  * sale; throws when the server refuses it (the bill changed, already paid...).
  */
-export async function settleTableBill({ restaurantId, table, terminal, payment, staffId }) {
+// tables: the tables joined together for this party (joinedTables), when there is more than one.
+export async function settleTableBill({ restaurantId, table, tables = null, terminal, payment, staffId }) {
     const { total, ...money } = payment;
     const payload = {
         restaurant_id: restaurantId,
-        table_id: table?.id,
+        ...(tables?.length > 1 ? { table_ids: tables.map(t => t.id) } : { table_id: table?.id }),
         terminal: terminal ?? undefined,
         staff_session: getStaffSessionToken(restaurantId),
         ...money,
@@ -58,23 +60,32 @@ export async function settleTableBill({ restaurantId, table, terminal, payment, 
     const keep = async () => {
         // When it was paid, and who by, are fixed now: it may sync tomorrow, after
         // the staff session has run out.
-        await savePendingSettlement({ ...payload, paid_at: new Date().toISOString(), offline_staff_id: staffId || undefined }, { total, tableNumber: table?.table_number });
+        await savePendingSettlement({ ...payload, paid_at: new Date().toISOString(), offline_staff_id: staffId || undefined }, { total, tableNumber: tables?.length > 1 ? joinedName(tables) : table?.table_number });
         await refreshTillTables();
+    };
+    // Freed as it is paid. It waited for "New sale": a till restarted before that
+    // left the table Occupied with nothing on it.
+    const free = async () => {
+        await Promise.all((tables?.length ? tables : [table]).filter((t) => t?.id).map((t) => releasePaidTable(restaurantId, t.id)
+            .catch((e) => console.warn('[POS-TABLE] table not freed:', e?.message || e))));   // paid all the same: staff can reset it by hand
     };
     // An order on this bill that has not been sent yet has to get there first, even
     // if the internet is already back: the sync sends orders, then payments.
     const waiting = (await getAllPendingTableOrders().catch(() => [])).some((o) => payload.order_ids?.includes(o.offline_id));
     if (!navigator.onLine || waiting) {
         await keep();
+        await free();
         return { offline: true };
     }
     try {
         await sendSettlement(payload);
-        return { offline: false };
     } catch (e) {
-        if (!isNetworkError(e)) throw e;
-        console.warn('[POS-TABLE] Payment kept on this till, no connection:', e?.message || e);
+        if (!isNetworkError(e) && !e.fault) throw e;
+        console.warn('[POS-TABLE] Payment kept on this till:', e?.message || e);
         await keep();
-        return { offline: true, degraded: true };
+        await free();
+        return { offline: true, degraded: true, fault: !!e.fault };
     }
+    await free();
+    return { offline: false };
 }

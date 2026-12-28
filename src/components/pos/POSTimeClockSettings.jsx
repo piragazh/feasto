@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { saveRestaurantSettings } from '@/lib/restaurantSettings';
 import POSSettingSwitch from './POSSettingSwitch';
+import { staffErrorMessage } from '@/lib/function-errors';
 
 /** Whether signing in to a till also starts the person's shift. Not set = yes. */
 export default function POSTimeClockSettings({ restaurantId, restaurant, onSaved }) {
@@ -18,7 +19,7 @@ export default function POSTimeClockSettings({ restaurantId, restaurant, onSaved
             toast.success(next ? 'Staff are now clocked in when they sign in' : 'Staff now clock in themselves');
         } catch (e) {
             setOn(!next);
-            toast.error(`Could not save: ${e?.message || 'try again'}`);
+            toast.error(`Could not save: ${staffErrorMessage(e, 'try again')}`);
         } finally {
             setSaving(false);
         }

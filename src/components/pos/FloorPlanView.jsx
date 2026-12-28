@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { Settings, Users } from 'lucide-react';
 import TableActionsDialog from './TableActionsDialog';
 import { useMoney } from '@/lib/MoneyContext';
-import { tableAmountDue } from '@/lib/pos-table-logic';
+import { tableAmountDue, joinedBill, joinedTables } from '@/lib/pos-table-logic';
 import { updateRecord } from '@/lib/restaurantData';
 
 export default function FloorPlanView({ tables, tableOrders, onRefresh, onTableClick }) {
@@ -16,7 +16,6 @@ export default function FloorPlanView({ tables, tableOrders, onRefresh, onTableC
     const [selectedTable, setSelectedTable] = useState(null);
 
     const getTableOrders = (tableId) => tableOrders.filter(o => o.table_id === tableId);
-    const getTableTotal = (tableId) => tableAmountDue(getTableOrders(tableId));
 
     const getStatusColor = (status) => {
         switch (status) {
@@ -112,10 +111,10 @@ export default function FloorPlanView({ tables, tableOrders, onRefresh, onTableC
                 onMouseLeave={handleMouseUp}
             >
                 {tables.map(table => {
-                    const orders = getTableOrders(table.id);
-                    const total = getTableTotal(table.id);
+                    const orders = joinedBill(tables, table, tableOrders);
+                    const total = tableAmountDue(orders);
                     const hasOrders = orders.length > 0;
-                    const isMerged = (table.merged_with || []).length > 0;
+                    const joinedTo = joinedTables(tables, table).slice(1).map(tb => tb.table_number).join(', ');
                     const position = table.position || { x: 0, y: 0 };
 
                     return (
@@ -167,8 +166,8 @@ export default function FloorPlanView({ tables, tableOrders, onRefresh, onTableC
                                     </div>
                                 )}
 
-                                {isMerged && (
-                                    <p className="text-purple-400 text-xs mb-1">Merged</p>
+                                {joinedTo && (
+                                    <p className="text-purple-400 text-xs mb-1">with {joinedTo}</p>
                                 )}
 
                                 {hasOrders ? (

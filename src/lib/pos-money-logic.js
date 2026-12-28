@@ -330,6 +330,7 @@ export function revenueByTender(order) {
         return { cash: r(cash), card: r(card) };
     }
 
+    // Apple Pay and Google Pay are paid online by card; they were counted as cash.
     const total = Math.round(Number(order.total || 0) * 100) / 100;
-    return order.payment_method === 'card' ? { cash: 0, card: total } : { cash: total, card: 0 };
+    return ['card', 'apple_pay', 'google_pay'].includes(order.payment_method) ? { cash: 0, card: total } : { cash: total, card: 0 };
 }

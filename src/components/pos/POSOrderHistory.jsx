@@ -9,7 +9,10 @@ import { Input } from '@/components/ui/input';
 import { format, subDays, startOfDay, endOfDay } from 'date-fns';
 import { useMoney } from '@/lib/MoneyContext';
 import { ordersSince, saleTime } from '@/lib/salesHistory';
-import POSReportNotice from './POSReportNotice';
+import POSReportNotice, { useReportConnection } from './POSReportNotice';
+import { isTakings } from '@/lib/day-takings';
+import { paidByText } from '@/lib/receipt-payment';
+import { tableLabel } from '@/lib/pos-table-logic';
 
 const NO_ORDERS = [];
 
@@ -107,14 +110,14 @@ function OrderRowV2({ order, restaurant }) {
                                 {order.guest_name && <p className="font-bold text-pos-text">{order.guest_name}</p>}
                                 {order.phone && <p className="text-pos-muted">{order.phone}</p>}
                                 {order.delivery_address && <p className="text-pos-muted">{order.delivery_address}</p>}
-                                {order.table_number && <p className="text-pos-muted">Table {order.table_number}</p>}
+                                {order.table_number && <p className="text-pos-muted">{tableLabel(order.table_number)}</p>}
                             </div>
                         )}
                         <div className="space-y-1 text-sm">
                             {order.discount > 0 && <div className="flex justify-between"><span className="text-pos-muted font-semibold">Discount</span><span className="pos-tone-text-success font-bold">−{money(order.discount)}</span></div>}
                             {order.delivery_fee > 0 && <div className="flex justify-between"><span className="text-pos-muted font-semibold">Delivery</span><span className="text-pos-text font-bold">{money(order.delivery_fee)}</span></div>}
                             <div className="flex justify-between items-baseline"><span className="text-pos-text font-extrabold">Total</span><span className="text-xl font-extrabold tabular-nums text-pos-text">{money(order.total)}</span></div>
-                            {order.payment_method && <p className="text-pos-muted font-semibold text-right capitalize">Paid by {order.payment_method.replace('_', ' ')}</p>}
+                            <p className="text-pos-muted font-semibold text-right">{paidByText(order, money)}</p>
                         </div>
                         <button type="button" onClick={reprint} disabled={printing}
                             className="w-full h-12 rounded-xl border border-pos-line bg-pos-surface hover:bg-pos-ground text-pos-text text-sm font-extrabold flex items-center justify-center gap-2 disabled:opacity-50">
@@ -232,9 +235,7 @@ function OrderRow({ order, t, isDark, restaurant }) {
                             <span className={t.text}>Total</span>
                             <span className="text-accent-500">{money(order.total)}</span>
                         </div>
-                        {order.payment_method && (
-                            <p className={`${t.textSub} text-[11px] text-right capitalize`}>Paid by {order.payment_method.replace('_', ' ')}</p>
-                        )}
+                        <p className={`${t.textMuted} text-xs text-right`}>{paidByText(order, money)}</p>
                     </div>
 
                     {order.notes && (
@@ -287,13 +288,15 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
     // query without it returns orders normally. A previous version filtered
     // server-side and silently showed an empty History for every date preset.
     // Fetch the period's orders page by page and narrow by date on the client instead.
-    const { data: orders = NO_ORDERS, isLoading, error: ordersError, refetch: retryOrders } = useQuery({
+    const ordersQuery = useQuery({
         queryKey: ['pos-order-history', restaurantId, datePreset],
         queryFn: () => ordersSince(restaurantId, from || null),
         enabled: !!restaurantId,
         // Today is worth keeping live; reading a month again every 30 seconds is not.
         refetchInterval: datePreset === 'Today' ? 30000 : false,
     });
+    const { data: orders = NO_ORDERS, isLoading, error: ordersError, refetch: retryOrders } = ordersQuery;
+    const { offline, staleAt } = useReportConnection(ordersQuery);
 
     const filtered = orders.filter(order => {
         // Date range applied client-side (see note on the query above)
@@ -316,8 +319,9 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
         return true;
     });
 
-    const totalRevenue = filtered.filter(o => !['cancelled', 'refunded'].includes(o.status)).reduce((s, o) => s + (o.total || 0), 0);
-    const paidCount = filtered.filter(o => !['cancelled', 'refunded'].includes(o.status)).length;
+    const paidOrders = filtered.filter(isTakings);   // the same rule as Reports and End of day
+    const totalRevenue = paidOrders.reduce((s, o) => s + (o.total || 0), 0);
+    const paidCount = paidOrders.length;
 
     // ── New POS design ───────────────────────────────────────────────────────────────────
     if (v2) {
@@ -327,7 +331,7 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
                 <PosScreenHeader
                     icon={History}
                     title="Order history"
-                    subtitle={`${datePreset} · ${filtered.length} order${filtered.length === 1 ? '' : 's'}`}
+                    subtitle={offline ? datePreset : `${datePreset} · ${filtered.length} order${filtered.length === 1 ? '' : 's'}`}
                     actions={(
                         <label className="relative block w-[min(320px,32vw)]">
                             <span className="sr-only">Search orders</span>
@@ -351,14 +355,14 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
                         </select>
                     </div>
                 </div>
-                <div className="grid grid-cols-3 gap-3 flex-shrink-0">
+                {!offline && <div className="grid grid-cols-3 gap-3 flex-shrink-0">
                     <PosStat icon={ReceiptText} label="Orders" value={filtered.length} />
-                    <PosStat icon={Banknote} tone="accent" label="Revenue" value={money(totalRevenue)} hint="Excludes cancelled and refunded" />
+                    <PosStat icon={Banknote} tone="accent" label="Revenue" value={money(totalRevenue)} hint="Paid orders only" />
                     <PosStat icon={TrendingUp} label="Average order" value={money(paidCount ? totalRevenue / paidCount : 0)} />
-                </div>
-                <POSReportNotice error={ordersError} onRetry={retryOrders} />
+                </div>}
+                <POSReportNotice offline={offline} staleAt={staleAt} error={ordersError} onRetry={retryOrders} />
                 <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
-                    {isLoading ? (
+                    {offline ? null : isLoading ? (
                         [0, 1, 2, 3].map(i => <div key={i} className="h-16 rounded-2xl bg-pos-surface border border-pos-line animate-pulse" />)
                     ) : filtered.length === 0 ? (
                         <PosEmpty icon={Filter} title="No orders found" hint="Try another date range or clear the filters." />
@@ -410,7 +414,7 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
             </div>
 
             {/* Summary bar */}
-            <div className={`${t.panel} border rounded-2xl px-4 py-2.5 flex items-center gap-6 flex-shrink-0`}>
+            {!offline && <div className={`${t.panel} border rounded-2xl px-4 py-2.5 flex items-center gap-6 flex-shrink-0`}>
                 <div>
                     <p className={`${t.textMuted} text-[11px] font-semibold uppercase tracking-wider`}>Orders</p>
                     <p className={`${t.text} font-bold text-lg`}>{filtered.length}</p>
@@ -423,12 +427,12 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
                     <p className={`${t.textMuted} text-[11px] font-semibold uppercase tracking-wider`}>Avg. Order</p>
                     <p className={`${t.text} font-bold text-lg`}>{money(paidCount ? totalRevenue / paidCount : 0)}</p>
                 </div>
-            </div>
+            </div>}
 
             {/* Order list */}
-            <POSReportNotice error={ordersError} onRetry={retryOrders} />
+            <POSReportNotice offline={offline} staleAt={staleAt} error={ordersError} onRetry={retryOrders} />
             <div className="flex-1 min-h-0 overflow-y-auto space-y-2 scrollbar-hide">
-                {isLoading ? (
+                {offline ? null : isLoading ? (
                     <div className="flex items-center justify-center h-40">
                         <div className="w-8 h-8 rounded-full border-4 border-accent-500/30 border-t-accent-500 animate-spin" />
                     </div>

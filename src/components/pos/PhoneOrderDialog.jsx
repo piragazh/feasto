@@ -34,6 +34,10 @@ async function autocompletePostcode(partial, signal) {
     return data.result || [];
 }
 
+// Counted from their orders by the server when a number is looked up. total_orders on
+// the customer record is never added to, so everyone had "0 previous orders".
+const ordersSoFar = (customer) => customer?.order_count ?? customer?.total_orders ?? 0;
+
 export default function PhoneOrderDialog({ open, onClose, orderType, onOrderTypeChange, isDark, restaurantId, onDetailsChange }) {
     const v2 = usePosV2();
     // postcodes.io only knows UK postcodes. Elsewhere the address is typed by
@@ -91,11 +95,11 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
             if (customers.length > 0) {
                 const customer = customers[0];
                 const defaultAddr = customer.saved_addresses?.find(a => a.is_default)?.address || customer.delivery_address || '';
-                setFoundCustomer({ id: customer.id, name: customer.full_name, address: defaultAddr, orderCount: customer.total_orders || 0, savedAddresses: customer.saved_addresses || [], raw: customer });
+                setFoundCustomer({ id: customer.id, name: customer.full_name, address: defaultAddr, orderCount: ordersSoFar(customer), savedAddresses: customer.saved_addresses || [], raw: customer });
                 setShowNewCustomerForm(false);
                 setCustomerName(customer.full_name || '');
                 if (defaultAddr) setDeliveryAddress(defaultAddr);
-                toast.success(`Found customer — ${customer.total_orders || 0} previous order${customer.total_orders !== 1 ? 's' : ''}`);
+                toast.success(`Found customer — ${ordersSoFar(customer)} previous order${ordersSoFar(customer) !== 1 ? 's' : ''}`);
             } else {
                 setFoundCustomer(null);
                 setShowNewCustomerForm(true);
@@ -230,10 +234,14 @@ export default function PhoneOrderDialog({ open, onClose, orderType, onOrderType
         setCustomerName(customer.full_name || '');
         setCustomerPhone(customer.phone_number || '');
         setDeliveryAddress(defaultAddr);
-        setFoundCustomer({ id: customer.id, name: customer.full_name || '', address: defaultAddr, orderCount: customer.total_orders || 0, savedAddresses: customer.saved_addresses || [], raw: customer });
+        setFoundCustomer({ id: customer.id, name: customer.full_name || '', address: defaultAddr, orderCount: ordersSoFar(customer), savedAddresses: customer.saved_addresses || [], raw: customer });
         setPostcodeResults([]);
         setSearchMode('phone');
         toast.success('Customer loaded');
+        // An address search lists customers without their orders; this counts them.
+        if (customer.phone_number) findCustomers(restaurantId, { phone: customer.phone_number, limit: 1 })
+            .then(([c]) => { if (c) setFoundCustomer(f => (f?.id === customer.id ? { ...f, orderCount: ordersSoFar(c) } : f)); })
+            .catch(() => {});
     };
 
     const clearAll = () => {

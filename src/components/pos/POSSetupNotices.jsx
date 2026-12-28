@@ -13,9 +13,11 @@ const WEAK_PINS = new Set(['0000', '1111', '1234', '4321', '9999', '1212', '2580
  * count, no end-of-day variance), and the kiosk's admin PIN left at a default.
  *
  * Each notice says what it costs and has one button to the screen that fixes
- * it. "Not now" hides it for this session on this till only.
+ * it. "Not now" hides it for this session on this till only. `allowed`: the
+ * screens this person may open - a waiter was asked to open the drawer, and the
+ * button did nothing, because End of Day is not theirs.
  */
-export default function POSSetupNotices({ restaurant, terminal = 1, staffCount = 0, onGo, isDark = true }) {
+export default function POSSetupNotices({ restaurant, terminal = 1, staffCount = 0, onGo, allowed = null, isDark = true }) {
     const restaurantId = restaurant?.id;
     const dismissKey = (k) => `pos_notice_dismissed:${restaurantId}:${k}`;
     const [dismissed, setDismissed] = useState(() => {
@@ -36,14 +38,15 @@ export default function POSSetupNotices({ restaurant, terminal = 1, staffCount =
             if (d?.error) throw new Error(d.error);
             return d;
         },
-        enabled: !!restaurantId && !dismissed.drawer,
+        enabled: !!restaurantId && !dismissed.drawer && (!allowed || allowed.has('eod')),
         staleTime: 5 * 60000,
         refetchInterval: 5 * 60000,
     });
 
     const pin = String(restaurant?.kiosk_config?.admin_pin || '');
+    const may = (tab) => !allowed || allowed.has(tab);
     const notices = [];
-    if (isSuccess && !data?.session && !dismissed.drawer) notices.push({
+    if (isSuccess && !data?.session && !dismissed.drawer && may('eod')) notices.push({
         k: 'drawer', icon: Banknote, go: 'eod', action: 'Open drawer',
         text: `Till ${terminal}'s cash drawer isn't open. Count the float in so end of day can check the cash against sales.`,
     });

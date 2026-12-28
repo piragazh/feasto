@@ -2,6 +2,7 @@ import { formatMoney } from './money.js';
 import { PRINTER_TEXT_INIT, encodePrinterText, printerTextWidth } from './printer-text.js';
 import { needsPicture, pictureColumns, pictureLine, VALUE_MARK } from './printer-picture.js';
 import { getRestaurantTimeZone } from './region.js';
+import { receiptPaymentLines } from './receipt-payment.js';
 /**
  * Client-side ESC/POS byte builders — ported from the networkPrint backend function.
  * Generates raw ESC/POS command bytes for thermal printers, used by QZ Tray
@@ -341,21 +342,12 @@ export function buildReceiptBytes(order, restaurant, config, openCashDrawer = fa
         add(cmd.normal, cmd.boldOff, cmd.alignLeft);
 
         if (!isMinimal) {
-            const payLabel = (order.payment_method || 'N/A').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-            add(`Payment: ${payLabel}\n`);
-
-            // Cash tendered / change. Printing these matters for cash trade: it
-            // lets the customer verify the change on the spot and gives staff a
-            // paper record when reconciling the till at end of day. Only shown
-            // when cash was actually handed over, so card-only receipts stay clean.
-            if (config.show_cash_details !== false && order.cash_tendered > 0) {
-                line('-');
-                const tendered = `${formatMoney(Number(order.cash_tendered), restaurant)}`;
-                add(`${rPad('Cash Tendered:', tendered, W)}\n`);
-                const change = `${formatMoney(Number(order.change_due || 0), restaurant)}`;
-                add(cmd.boldOn);
-                add(`${rPad('Change Due:', change, W)}\n`);
-                add(cmd.boldOff);
+            // How it was paid: both parts of a split, the tip, the change (receipt-payment.js).
+            for (const [label, amount, bold] of receiptPaymentLines(order, config.show_cash_details !== false)) {
+                if (label === '---') { line('-'); continue; }
+                if (bold) add(cmd.boldOn);
+                add(amount == null ? `${label}\n` : `${rPad(label, formatMoney(amount, restaurant), W)}\n`);
+                if (bold) add(cmd.boldOff);
             }
         }
     }
@@ -442,15 +434,32 @@ export function buildEODBytes(restaurant, stats, reportDate, config = {}) {
     if (stats.totalDiscount > 0) rPadLine('Discounts Given:', `-${formatMoney((stats.totalDiscount || 0), restaurant)}`);
     line('-');
 
+    // stats is dayTakings() (src/lib/day-takings.js): the figures on the screen.
+    const cash = (n) => formatMoney(n || 0, restaurant);
     add(cmd.boldOn, 'PAYMENT BREAKDOWN\n', cmd.boldOff);
     for (const [method, data] of Object.entries(stats.byMethod || {})) {
-        rPadLine(`${method.toUpperCase()} (${data.count}):`, `${formatMoney((data.total || 0), restaurant)}`);
+        rPadLine(`${method.replace(/_/g, ' ').toUpperCase()} (${data.count}):`, cash(data.total));
+    }
+    if (stats.splitCount > 0) add(`${stats.splitCount} split payment${stats.splitCount !== 1 ? 's' : ''}: each part counted where paid\n`);
+    if (stats.tips?.total > 0) {
+        add('Tips, not in sales:\n');
+        if (stats.tips.cash > 0) rPadLine('  Cash tips:', cash(stats.tips.cash));
+        if (stats.tips.card > 0) rPadLine('  Card tips:', cash(stats.tips.card));
     }
     line('-');
 
     add(cmd.boldOn, 'CASH SUMMARY\n', cmd.boldOff);
-    rPadLine('Cash Collected:', `${formatMoney((stats.cashTotal || 0), restaurant)}`);
+    rPadLine('Cash sales:', cash(stats.cashTotal));
+    if (stats.tips?.cash > 0) rPadLine('Cash tips:', cash(stats.tips.cash));
+    rPadLine('Cash taken:', cash(stats.cashTaken));
     line('-');
+
+    if (stats.unpaid?.count > 0) {
+        add(cmd.boldOn, 'NOT PAID YET (not counted)\n', cmd.boldOff);
+        if (stats.unpaid.tables.count > 0) rPadLine(`Table bills (${stats.unpaid.tables.count}):`, cash(stats.unpaid.tables.total));
+        if (stats.unpaid.others.count > 0) rPadLine(`Other orders (${stats.unpaid.others.count}):`, cash(stats.unpaid.others.total));
+        line('-');
+    }
 
     add(cmd.boldOn, `CANCELLED (${(stats.cancelled || []).length})\n`, cmd.boldOff);
     if (!stats.cancelled || stats.cancelled.length === 0) {
