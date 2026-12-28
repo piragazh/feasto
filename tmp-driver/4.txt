@@ -1,0 +1,927 @@
+-        };
+-
+-        calculateETA();
+-        const interval = setInterval(calculateETA, 30000); // Update every 30 seconds
+-
+-        return () => clearInterval(interval);
+-    }, [driverLocation?.lat, driverLocation?.lng, deliveryLocation?.lat, deliveryLocation?.lng, orderId]);
+-
+-    return { eta, distance, loading };
++export function useRealtimeETA(driverLocation, deliveryLocation, vehicle) {
++    const { lat, lng } = driverLocation || {};
++    const { lat: toLat, lng: toLng } = deliveryLocation || {};
++    return useMemo(() => estimateArrival({ lat, lng }, { lat: toLat, lng: toLng }, vehicle), [lat, lng, toLat, toLng, vehicle]);
+ }
+-
+-// Haversine distance calculation (fallback)
+-function calculateSimpleDistance(lat1, lon1, lat2, lon2) {
+-    const R = 6371; // Earth's radius in km
+-    const dLat = toRad(lat2 - lat1);
+-    const dLon = toRad(lon2 - lon1);
+-    const a =
+-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+-        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+-        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+-    return R * c;
+-}
+-
+-function toRad(degrees) {
+-    return degrees * (Math.PI / 180);
+-}
+\ No newline at end of file
+diff --git a/src/components/tracking/LiveDriverTracking.jsx b/src/components/tracking/LiveDriverTracking.jsx
+index 577a6d6..e42b232 100644
+--- a/src/components/tracking/LiveDriverTracking.jsx
++++ b/src/components/tracking/LiveDriverTracking.jsx
+@@ -3,12 +3,13 @@ import { base44 } from '@/api/base44Client';
+ import { useQuery } from '@tanstack/react-query';
+ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+ import { Badge } from "@/components/ui/badge";
+-import { Navigation, MapPin, Clock, Phone, Bike, Star, Zap } from 'lucide-react';
++import { Navigation, MapPin, Clock, Phone, Bike, Star } from 'lucide-react';
+ import { useRealtimeETA } from '@/components/tracking/ETACalculator';
++import { distanceText } from '@/lib/driver-logic';
+ import DriverLocationMap from '@/components/driver/DriverLocationMap';
+ import 'leaflet/dist/leaflet.css';
+ 
+-export default function LiveDriverTracking({ order }) {
++export default function LiveDriverTracking({ order, country }) {
+     const [lastNotified, setLastNotified] = useState({});
+ 
+     // Fetch driver data and live location
+@@ -23,30 +24,17 @@ export default function LiveDriverTracking({ order }) {
+         },
+         enabled: !!order.driver_id && order.status === 'out_for_delivery',
+         staleTime: 8000, // 8s cache
+-        refetchInterval: 12000, // Update every 12 seconds instead of 5
++        // The driver's phone sends its place every 20 seconds: asking more often shows nothing new,
++        // and each time is a server function run (credits).
++        refetchInterval: 20000,
++        refetchIntervalInBackground: false,
+     });
+ 
+-    // Fetch live order updates (includes driver location)
+-    const { data: liveOrder } = useQuery({
+-        queryKey: ['live-order', order.id],
+-        queryFn: async () => {
+-            const orders = await base44.entities.Order.filter({ id: order.id });
+-            return orders[0] || order;
+-        },
+-        enabled: order.status === 'out_for_delivery',
+-        staleTime: 8000, // 8s cache
+-        refetchInterval: 12000, // Update every 12 seconds instead of 5
+-    });
+-
+-    const driverLocation = liveOrder?.driver_location || driver?.current_location;
++    // Only a place sent in the last 10 minutes (getOrderDriver): never an old one shown as live.
++    const driverLocation = driver?.current_location || null;
+     const deliveryCoords = order.delivery_coordinates;
+ 
+-    // Real-time ETA with traffic awareness
+-    const { eta, distance, loading: etaLoading } = useRealtimeETA(
+-        driverLocation,
+-        deliveryCoords,
+-        order.id
+-    );
++    const { eta, distance } = useRealtimeETA(driverLocation, deliveryCoords, driver?.vehicle_type);
+ 
+     // Calculate distance and check for proximity notifications
+     useEffect(() => {
+@@ -72,14 +60,14 @@ export default function LiveDriverTracking({ order }) {
+                 
+                 if ('Notification' in window && Notification.permission === 'granted') {
+                     new Notification('Driver Arriving Soon! 📍', {
+-                        body: `Your driver will arrive in approximately ${Math.ceil(distance * 3)} minutes.`,
++                        body: `Your driver will be there in about ${eta} minute${eta === 1 ? '' : 's'}.`,
+                         icon: '/icon-192.png',
+                         tag: 'driver-arriving'
+                     });
+                 }
+             }
+         }
+-    }, [driverLocation, deliveryCoords, lastNotified, distance]);
++    }, [driverLocation, deliveryCoords, lastNotified, distance, eta]);
+ 
+     if (!driver || !driverLocation || !deliveryCoords || !deliveryCoords.lat) {
+         return (
+@@ -87,7 +75,7 @@ export default function LiveDriverTracking({ order }) {
+                 <CardContent className="text-center py-8">
+                     <Navigation className="h-12 w-12 text-gray-300 mx-auto mb-3" />
+                     <p className="text-gray-600 text-sm">
+-                        Driver tracking will appear once your order is out for delivery
++                        {driver ? `${driver.full_name} is on the way. The map appears when their phone shares where they are.` : 'Your order is on the way.'}
+                     </p>
+                 </CardContent>
+             </Card>
+@@ -146,13 +134,11 @@ export default function LiveDriverTracking({ order }) {
+                     <div className="bg-blue-50 rounded-lg p-3 border border-blue-200">
+                         <div className="flex items-center gap-2 text-blue-700 mb-1">
+                             <Clock className="h-4 w-4" />
+-                            <span className="text-xs font-medium">Live ETA</span>
+-                            {etaLoading && <Zap className="h-3 w-3 animate-pulse" />}
++                            <span className="text-xs font-medium">Arriving in</span>
+                         </div>
+                         <p className="text-lg font-bold text-blue-900">
+-                            {eta ? `${eta} min${eta !== 1 ? 's' : ''}` : 'Calculating...'}
++                            {eta ? `about ${eta} min${eta !== 1 ? 's' : ''}` : '–'}
+                         </p>
+-                        <p className="text-[10px] text-blue-600 mt-0.5">Traffic-aware</p>
+                     </div>
+                     <div className="bg-green-50 rounded-lg p-3 border border-green-200">
+                         <div className="flex items-center gap-2 text-green-700 mb-1">
+@@ -160,9 +146,8 @@ export default function LiveDriverTracking({ order }) {
+                             <span className="text-xs font-medium">Distance</span>
+                         </div>
+                         <p className="text-lg font-bold text-green-900">
+-                            {distance ? `${distance} km` : 'Calculating...'}
++                            {distance ? distanceText(distance, country) : '–'}
+                         </p>
+-                        <p className="text-[10px] text-green-600 mt-0.5">Real-time route</p>
+                     </div>
+                 </div>
+ 
+diff --git a/src/lib/__tests__/driver-logic.test.js b/src/lib/__tests__/driver-logic.test.js
+new file mode 100644
+index 0000000..2f76b3e
+--- /dev/null
++++ b/src/lib/__tests__/driver-logic.test.js
+@@ -0,0 +1,69 @@
++import { describe, it, expect } from 'vitest';
++import { agoText, daySummary, dayStart, directionsUrl, distanceText, earlierDays, estimateArrival, finishBlock, foodState, kmBetween, orderNumber, stopOrder, telUrl, toCollect, withUnsent, worthSending } from '../driver-logic.js';
++
++const at = (n, e = 0) => ({ delivery_coordinates: { lat: 51.5 + n, lng: 0.1 + e } });
++describe('money at the door', () => {
++    it('cash not taken yet is collected; anything paid is not', () => {
++        expect(toCollect({ payment_method: 'cash', payment_status: 'pending_payment', total: 12.5 })).toEqual({ kind: 'cash', amount: 12.5 });
++        expect(toCollect({ payment_method: 'cash', total: 12.5 }).kind).toBe('cash');
++        expect(toCollect({ payment_method: 'cash', payment_status: 'payment_confirmed', total: 12.5 }).kind).toBe('paid');
++        expect(toCollect({ payment_method: 'card', payment_status: 'paid_card', total: 9 }).kind).toBe('paid');
++        expect(toCollect({ payment_method: 'card', payment_status: 'pending_payment', total: 9 }).kind).toBe('ask');
++    });
++    it('can only finish with what is needed', () => {
++        const paid = { kind: 'paid' }, cash = { kind: 'cash', amount: 5 };
++        expect(finishBlock({ how: '', money: paid })).toBe('how');
++        expect(finishBlock({ how: 'handed', money: paid })).toBe('');
++        expect(finishBlock({ how: 'left', money: paid })).toBe('photo');
++        expect(finishBlock({ how: 'left', money: paid, photo: 'x' })).toBe('');
++        expect(finishBlock({ how: 'handed', money: cash })).toBe('cash');
++        expect(finishBlock({ how: 'handed', money: cash, cashTaken: true })).toBe('');
++        expect(finishBlock({ how: 'left', money: cash, photo: 'x', cashTaken: true })).toBe('cash-needs-person');
++    });
++});
++describe('the stops', () => {
++    const shop = { lat: 51.5, lng: 0.1 };
++    const orders = [{ id: 'far', ...at(0.05) }, { id: 'near', ...at(0.01) }, { id: 'none' }, { id: 'mid', ...at(0.03) }];
++    it('nearest first, then on from there, unknown places last', () => expect(stopOrder(orders, shop).map(o => o.id)).toEqual(['near', 'mid', 'far', 'none']));
++    it('keeps its order as stops are finished', () => expect(stopOrder(orders.filter(o => o.id !== 'near'), shop).map(o => o.id)).toEqual(['mid', 'far', 'none']));
++    it('works with no places at all, oldest first', () => expect(stopOrder([{ id: 'b', created_date: '2' }, { id: 'a', created_date: '1' }], { lat: NaN, lng: NaN }).map(o => o.id)).toEqual(['a', 'b']));
++    it('goes to the address, not the middle of the postcode', () => {
++        expect(new URL(directionsUrl([{ delivery_address: '12, High St,  RM18 8AB', ...at(1) }])).searchParams.get('destination')).toBe('12, High St, RM18 8AB');
++        expect(new URL(directionsUrl([{ delivery_address: '', ...at(0) }])).searchParams.get('destination')).toBe('51.5,0.1');
++        expect(directionsUrl([{}])).toBe(null);
++        const u = new URL(directionsUrl(['1 First Rd', '2 Second Rd', '3 Third Rd'].map(delivery_address => ({ delivery_address })))).searchParams;
++        expect([u.get('waypoints'), u.get('destination')]).toEqual(['1 First Rd|2 Second Rd', '3 Third Rd']);
++    });
++    it('what is waiting to be sent counts as done', () => {
++        const jobs = [{ id: '1', status: 'preparing' }, { id: '2', status: 'out_for_delivery' }, { id: '3', status: 'out_for_delivery' }];
++        const sent = [{ action: 'pickUp', orderIds: ['1'] }, { action: 'completeDelivery', orderIds: ['2'] }, { action: 'couldNotDeliver', orderIds: ['3'] }];
++        expect(withUnsent(jobs, sent)).toEqual([{ id: '1', status: 'out_for_delivery' }]); expect(withUnsent(jobs, [])).toEqual(jobs);
++    });
++});
++describe('the day', () => {
++    const now = new Date(2026, 11, 28, 1, 30);           // half past one at night
++    const o = (h, extra) => ({ actual_delivery_time: new Date(2026, 11, 27, h).toISOString(), restaurant_id: 'r1', total: 10, payment_method: 'card', ...extra });
++    it('runs until four in the morning', () => expect(dayStart(now)).toEqual(new Date(2026, 11, 27, 4)));
++    it('counts deliveries, cash and pay', () => expect(daySummary([o(19, { payment_method: 'cash' }), o(25), o(3)], { payment_config: { r1: { per_delivery_fee: 2.5 } } }, now)).toMatchObject({ count: 2, cash: 10, cashCount: 1, pay: 5 }));
++    it('never makes pay up', () => expect(daySummary([o(19, { delivery_fee: 3 })], { payment_config: {} }, now).pay).toBe(0));
++    it('lists earlier days', () => expect(earlierDays([o(3), o(2), o(19)], now).map(d => d.count)).toEqual([2]));
++});
++describe('small things', () => {
++    it('the number on the bag', () => { expect(orderNumber({ order_number: 'P-012' })).toBe('P-012'); expect(orderNumber({ id: '69c58c613e579a4e02ff270d' })).toBe('#FF270D'); });
++    it('distances in the shop\'s unit', () => { expect(distanceText(3.2, 'GB')).toBe('2.0 miles'); expect(distanceText(1.6, 'GB')).toBe('1.0 mile'); expect(distanceText(0.1, 'GB')).toBe('very close'); expect(distanceText(3.24, 'LK')).toBe('3.2 km'); expect(distanceText(0.42, 'LK')).toBe('400 m'); expect(distanceText(null)).toBe(''); });
++    it('the food', () => { expect(foodState({ status: 'preparing', kitchen: { stage: 'ready' } })).toBe('ready'); expect(foodState({ status: 'preparing', kitchen: { stage: 'started' } })).toBe('cooking'); expect(foodState({ status: 'preparing' })).toBe('waiting'); });
++    it('phone links', () => { expect(telUrl('+44 (0)7700 900-123')).toBe('tel:+4407700900123'); expect(telUrl('')).toBe(null); });
++    it('how long ago', () => { const t = Date.now(); expect(agoText(t - 5000, t)).toBe('just now'); expect(agoText(t - 12 * 60000, t)).toBe('12 min ago'); expect(agoText(t - 75 * 60000, t)).toBe('1 h 15 min ago'); });
++});
++describe('location', () => {
++    const p = { lat: 51.5, lng: 0.1 }, moved = { lat: 51.501, lng: 0.1 }, t = 1e12;
++    it('on the road: every 20 seconds, only when moving', () => {
++        expect(worthSending(p, null, true, t)).toBe(true); expect(worthSending(moved, { ...p, at: t - 10000 }, true, t)).toBe(false); expect(worthSending(moved, { ...p, at: t - 21000 }, true, t)).toBe(true);
++        expect(worthSending(p, { ...p, at: t - 60000 }, true, t)).toBe(false); expect(worthSending(p, { ...p, at: t - 121000 }, true, t)).toBe(true);      // still here: it must not look old
++    });
++    it('with nothing in the bag: rarely', () => { expect(worthSending(moved, { ...p, at: t - 60000 }, false, t)).toBe(false); expect(worthSending(p, { ...p, at: t - 3600e3 }, false, t)).toBe(false); });
++    it('about how long, by vehicle, and nothing when unknown', () => {
++        const to = { lat: 51.53, lng: 0.1 }; expect(Math.round(kmBetween(p, to) * 10)).toBe(33);
++        expect(estimateArrival(p, to, 'bike').eta).toBeGreaterThan(estimateArrival(p, to, 'car').eta); expect(estimateArrival(undefined, to)).toEqual({ eta: null, distance: null }); expect(estimateArrival(p, p, 'car').eta).toBe(1);
++    });
++});
+diff --git a/src/lib/__tests__/pwa-route-safety.test.js b/src/lib/__tests__/pwa-route-safety.test.js
+index 66064a4..582b56b 100644
+--- a/src/lib/__tests__/pwa-route-safety.test.js
++++ b/src/lib/__tests__/pwa-route-safety.test.js
+@@ -19,6 +19,7 @@ describe('isActiveTransactionalRoute', () => {
+     '/TabletDashboard',
+     '/KitchenDisplay',
+     '/CustomerDisplay',
++    '/DriverApp',
+   ];
+ 
+   blocked.forEach((path) => {
+@@ -41,7 +42,6 @@ describe('isActiveTransactionalRoute', () => {
+     '/MediaScreen',
+     '/Messages',
+     '/Favorites',
+-    '/DriverApp',
+     '/DriverDashboard',
+   ];
+ 
+diff --git a/src/lib/driver-logic.js b/src/lib/driver-logic.js
+new file mode 100644
+index 0000000..b81c21c
+--- /dev/null
++++ b/src/lib/driver-logic.js
+@@ -0,0 +1,161 @@
++/**
++ * The driver app's rules, with no screen in them, so each can be tested.
++ *
++ * A job is an order this driver has: 'preparing' while it is still at the shop,
++ * 'out_for_delivery' once it is in the bag. There is no "current position in the run":
++ * the old app kept a number, and it slipped as orders were finished, so after the
++ * first of three drops it skipped the second and said everything was delivered.
++ */
++import { kitchenStage } from './kds-board.js';
++import { KM_PER_MILE, distanceLabels, distanceUnit } from './distance.js';
++
++export const PAID = ['payment_confirmed', 'paid_card'];
++/** The number on the kitchen ticket and the bag. */
++export const orderNumber = (order) => order?.order_number || `#${String(order?.id || '').slice(-6).toUpperCase()}`;
++export const atShop = (order) => order?.status === 'preparing';
++export const onRoad = (order) => order?.status === 'out_for_delivery';
++
++/** What the driver must do about money: 'cash' (collect it), 'paid', or 'ask' the shop. */
++export function toCollect(order) {
++    if (PAID.includes(order?.payment_status)) return { kind: 'paid', amount: 0 };
++    if (order?.payment_method === 'cash') return { kind: 'cash', amount: Number(order.total) || 0 };
++    return { kind: 'ask', amount: Number(order?.total) || 0 };
++}
++
++/** 'ready' on the pass, 'cooking', or 'waiting' for the kitchen to start. */
++export function foodState(order) {
++    const stage = kitchenStage(order);
++    return stage === 'ready' ? 'ready' : order?.kitchen?.stage ? 'cooking' : 'waiting';
++}
++
++// ── Where ────────────────────────────────────────────────────────────────────
++const valid = (p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lng) && !(p.lat === 0 && p.lng === 0);
++export function kmBetween(a, b) {
++    if (!valid(a) || !valid(b)) return null;
++    const rad = (d) => (d * Math.PI) / 180;
++    const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
++    return 2 * 6371 * Math.asin(Math.sqrt(h));
++}
++export const shopPoint = (shop) => ({ lat: Number(shop?.latitude ?? NaN), lng: Number(shop?.longitude ?? NaN) });
++
++/** "1.2 miles", "300 yards" / "2.4 km", "300 m". Straight line, so "about". */
++export function distanceText(km, country) {
++    if (!Number.isFinite(km)) return '';
++    if (distanceUnit(country) === 'km') return km < 0.95 ? `${Math.max(50, Math.round(km * 20) * 50)} m` : `${km.toFixed(1)} km`;
++    const miles = km / KM_PER_MILE;
++    return miles < 0.2 ? 'very close' : `${miles.toFixed(1)} ${miles.toFixed(1) === '1.0' ? 'mile' : distanceLabels(country).long}`;
++}
++
++/** Nearest first, from the shop, then on from each door. The same every time, wherever the
++ *  phone says it is, so stops do not swap places while driving. No place known: last. */
++export function stopOrder(orders, from) {
++    const left = [...orders].sort((a, b) => String(a.driver_accepted_at || a.created_date).localeCompare(String(b.driver_accepted_at || b.created_date)));
++    const out = [];
++    let here = from;
++    while (left.length) {
++        let best = 0, bestKm = Infinity;
++        left.forEach((o, i) => { const km = kmBetween(here, o.delivery_coordinates) ?? Infinity; if (km < bestKm) { best = i; bestKm = km; } });
++        const [next] = left.splice(best, 1);
++        out.push(next);
++        if (valid(next.delivery_coordinates)) here = next.delivery_coordinates;
++    }
++    return out;
++}
++
++/** The address as written, because the saved point is the middle of the postcode, not the
++ *  door. The point only when there is no address to go by. */
++function place(order) {
++    const address = String(order?.delivery_address || '').replace(/\s+/g, ' ').trim();
++    if (address.length > 6) return address;
++    return valid(order?.delivery_coordinates) ? `${order.delivery_coordinates.lat},${order.delivery_coordinates.lng}` : address;
++}
++export function directionsUrl(orders) {
++    const stops = orders.map(place).filter(Boolean);
++    if (!stops.length) return null;
++    const q = new URLSearchParams({ api: '1', destination: stops[stops.length - 1], travelmode: 'driving' });
++    if (stops.length > 1) q.set('waypoints', stops.slice(0, -1).join('|'));      // visited in this order, then the last
++    return `https://www.google.com/maps/dir/?${q}`;
++}
++export const telUrl = (phone) => { const n = String(phone || '').replace(/[^\d+]/g, ''); return n.length >= 6 ? `tel:${n}` : null; };
++
++// ── The day ──────────────────────────────────────────────────────────────────
++/** A driver's day runs to 4 in the morning: a drop at 00:20 belongs to the evening before. */
++export function dayStart(now = new Date()) {
++    const d = new Date(now);
++    if (d.getHours() < 4) d.setDate(d.getDate() - 1);
++    d.setHours(4, 0, 0, 0);
++    return d;
++}
++const deliveredAt = (o) => new Date(o.actual_delivery_time || 0).getTime();
++
++/** What was delivered, the cash to hand in, and pay for deliveries where the shop pays by the delivery. */
++export function daySummary(orders, driver, now = new Date()) {
++    const from = dayStart(now).getTime();
++    const mine = (orders || []).filter((o) => deliveredAt(o) >= from).sort((a, b) => deliveredAt(b) - deliveredAt(a));
++    const cashOrders = mine.filter((o) => o.payment_method === 'cash');
++    const fee = (o) => Number(driver?.payment_config?.[o.restaurant_id]?.per_delivery_fee) || 0;
++    return {
++        orders: mine, count: mine.length, cashCount: cashOrders.length,
++        cash: cashOrders.reduce((s, o) => s + (Number(o.total) || 0), 0),
++        pay: mine.reduce((s, o) => s + fee(o), 0),
++    };
++}
++
++/** Deliveries on each of the last days before today: [{ day: Date, count }]. */
++export function earlierDays(orders, now = new Date()) {
++    const today = dayStart(now).getTime();
++    const days = new Map();
++    for (const o of orders || []) {
++        const at = deliveredAt(o);
++        if (!at || at >= today) continue;
++        const day = dayStart(new Date(at)).getTime();
++        days.set(day, (days.get(day) || 0) + 1);
++    }
++    return [...days].sort((a, b) => b[0] - a[0]).map(([day, count]) => ({ day: new Date(day), count }));
++}
++
++// ── What the phone has done but not sent yet ─────────────────────────────────
++/** The jobs as the driver left them: what is waiting to be sent counts as done. */
++export function withUnsent(jobs, unsent) {
++    const out = [];
++    for (const job of jobs || []) {
++        const steps = (unsent || []).filter((u) => u.orderIds.includes(job.id));
++        if (steps.some((u) => u.action === 'completeDelivery' || u.action === 'couldNotDeliver')) continue;
++        out.push(steps.some((u) => u.action === 'pickUp') ? { ...job, status: 'out_for_delivery' } : job);
++    }
++    return out;
++}
++
++/** Why the driver can't finish yet, or ''. */
++export function finishBlock({ how, photo, money, cashTaken }) {
++    if (money.kind === 'cash' && how === 'left') return 'cash-needs-person';
++    if (!how) return 'how';
++    if (money.kind === 'cash' && !cashTaken) return 'cash';
++    if (how === 'left' && !photo) return 'photo';
++    return '';
++}
++
++export const PROBLEMS = ['Nobody answers', 'The address is wrong', 'The customer refused it', 'The customer can’t pay', 'The food is damaged', 'Something else'];
++export const agoText = (at, now = Date.now()) => { const m = Math.max(0, Math.round((now - new Date(at).getTime()) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`; };
++
++// ── On the way ───────────────────────────────────────────────────────────────
++const SPEED_KMH = { bike: 15, scooter: 25, car: 25 };   // city averages, door to door
++const ROAD = 1.3;                                       // roads are longer than a straight line
++
++export function estimateArrival(from, to, vehicle) {
++    const straight = kmBetween(from, to);
++    if (straight === null) return { eta: null, distance: null };
++    const km = straight * ROAD;
++    return { eta: Math.max(1, Math.round((km / (SPEED_KMH[vehicle] || 20)) * 60)), distance: km };
++}
++
++/** How often the driver's phone sends its place: with food in the bag, and without. */
++export const SEND = { road: { everyMs: 20000, km: 0.03, anywayMs: 120000 }, free: { everyMs: 5 * 60000, km: 0.2, anywayMs: Infinity } };
++
++/** Is this place worth sending? last: { at, lat, lng } or null. */
++export function worthSending(place, last, carrying, now = Date.now()) {
++    if (!last) return true;
++    const rule = carrying ? SEND.road : SEND.free;
++    const waited = now - last.at;
++    return waited >= rule.anywayMs || (waited >= rule.everyMs && kmBetween(place, last) >= rule.km);
++}
+diff --git a/src/lib/driverOutbox.js b/src/lib/driverOutbox.js
+new file mode 100644
+index 0000000..68ffe70
+--- /dev/null
++++ b/src/lib/driverOutbox.js
+@@ -0,0 +1,111 @@
++/**
++ * What the driver did, kept on the phone until the server has it.
++ *
++ * A doorstep is where the signal goes. The old app sent "Delivered" once, and with no
++ * signal it showed an error and forgot the photo. Each step is now written here first
++ * and sent by itself: straight away, when the signal is back, or when the app is opened
++ * again. The server knows a step it has already had, so sending twice does no harm.
++ */
++import { base44 } from '@/api/base44Client';
++import { readDeviceNote, saveDeviceNote } from '@/components/pos/POSOfflineDB';
++import { SAVE_TIMEOUT_MS, isConnectionProblem, withTimeout } from '@/lib/tillOffline';
++import { isServerFault } from '@/lib/networkStatus';
++import { staffErrorMessage } from '@/lib/function-errors';
++
++const NOTE = 'driver_outbox';
++const UPLOAD_TIMEOUT_MS = 45000;
++const RETRY_MS = 8000;
++
++let items = [];             // [{ id, driverId, action, orderIds, body, photo?, label, at }]
++let owner = null;           // the driver this phone is signed in as
++let sending = false;
++let stuck = false;          // the last try did not get through
++const listeners = new Set();
++const tell = (event) => listeners.forEach((fn) => fn(event));
++const keep = () => saveDeviceNote(NOTE, items).catch(() => { /* a private window: it is still sent while the app is open */ });
++
++export const unsentNow = () => ({ items: items.filter((i) => i.driverId === owner), stuck });
++export function onOutbox(fn) { listeners.add(fn); return () => listeners.delete(fn); }
++
++/** Read what was left from last time, and start sending it. */
++export async function openOutbox(driverId) {
++    owner = driverId;
++    const kept = await readDeviceNote(NOTE).catch(() => null);
++    const have = new Set(items.map((i) => i.id));
++    items = [...(Array.isArray(kept) ? kept : []).filter((i) => !have.has(i.id)), ...items];
++    tell({ type: 'changed' });
++    return flushOutbox();
++}
++
++/** @returns once it is safe on the phone; sending carries on by itself. */
++export async function addStep({ action, orderIds, body = {}, photo = null, label }) {
++    const at = new Date().toISOString();
++    items = [...items, { id: `${action}:${orderIds.join('+')}:${Date.now()}`, driverId: owner, action, orderIds, body: { ...body, at }, photo, label, at }];
++    tell({ type: 'changed' });
++    await keep();
++    flushOutbox();
++}
++
++function toFile(dataUrl) {
++    const [head, data] = dataUrl.split(',');
++    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
++    const type = /data:([^;]+)/.exec(head)?.[1] || 'image/jpeg';
++    return new File([bytes], `delivery.${type.split('/')[1]}`, { type });
++}
++
++async function send(item) {
++    let proofUrl = item.proofUrl;
++    if (item.photo && !proofUrl) {
++        const { file_url } = await withTimeout(base44.integrations.Core.UploadFile({ file: toFile(item.photo) }), UPLOAD_TIMEOUT_MS);
++        proofUrl = file_url;
++        items = items.map((i) => (i.id === item.id ? { ...i, proofUrl, photo: null } : i));       // not uploaded twice
++        await keep();
++    }
++    const ids = item.action === 'pickUp' ? { orderIds: item.orderIds } : { orderId: item.orderIds[0] };
++    const res = await withTimeout(base44.functions.invoke('driverAction', { action: item.action, ...ids, ...item.body, ...(proofUrl ? { proofUrl } : {}) }), SAVE_TIMEOUT_MS);
++    const data = res?.data ?? res;
++    if (data?.success === false) throw Object.assign(new Error(data.error || 'Not saved'), { status: 400, data });
++    return data;
++}
++
++/** Oldest first, one at a time: an order is collected before it is delivered. */
++export async function flushOutbox() {
++    if (sending) return;
++    sending = true;
++    try {
++        for (;;) {
++            const item = items.find((i) => i.driverId === owner);
++            if (!item) { stuck = false; break; }
++            try {
++                const data = await send(item);
++                items = items.filter((i) => i.id !== item.id);
++                stuck = false;
++                await keep();
++                tell({ type: 'sent', item, data });
++            } catch (e) {
++                const signedOut = [401].includes(e?.status || e?.response?.status);
++                if (isConnectionProblem(e) || isServerFault(e) || signedOut || navigator.onLine === false) {
++                    stuck = true;
++                    tell({ type: 'changed' });
++                    break;                                          // kept, and tried again
++                }
++                items = items.filter((i) => i.id !== item.id);      // the server said no: trying again won't help
++                await keep();
++                tell({ type: 'refused', item, message: staffErrorMessage(e, 'The shop’s system did not accept it.') });
++            }
++        }
++    } finally { sending = false; }
++}
++
++/** Keep trying while the app is open. */
++export function keepSending() {
++    const go = () => { if (items.length) flushOutbox(); };
++    const awake = () => { if (document.visibilityState === 'visible') go(); };
++    const timer = setInterval(go, RETRY_MS);
++    window.addEventListener('online', go);
++    document.addEventListener('visibilitychange', awake);
++    return () => { clearInterval(timer); window.removeEventListener('online', go); document.removeEventListener('visibilitychange', awake); };
++}
++
++/** Tests only: a phone that was closed and opened again. */
++export function forgetInMemory() { items = []; owner = null; sending = false; stuck = false; listeners.clear(); }
+diff --git a/src/lib/pwa-lifecycle.js b/src/lib/pwa-lifecycle.js
+index 582b6c7..0174f04 100644
+--- a/src/lib/pwa-lifecycle.js
++++ b/src/lib/pwa-lifecycle.js
+@@ -13,6 +13,7 @@
+  *   - /Checkout          real-money flow in progress
+  *   - /POSDashboard      order entry in progress
+  *   - /WaiterApp         an order being taken at the table
++ *   - /DriverApp         a delivery being finished at the door
+  *   - /KioskDashboard    customer-facing kiosk mid-order
+  *   - /TabletDashboard   tablet POS mid-order
+  *   - /KitchenDisplay    kitchen display (reload would lose current view)
+@@ -35,6 +36,7 @@ const SAFE_TO_RELOAD_BLOCKLIST = [
+   /^\/Checkout/i,
+   /^\/POSDashboard/i,
+   /^\/WaiterApp/i,
++  /^\/DriverApp/i,
+   /^\/KioskDashboard/i,
+   /^\/TabletDashboard/i,
+   /^\/KitchenDisplay/i,
+diff --git a/src/lib/useDriverLocation.js b/src/lib/useDriverLocation.js
+new file mode 100644
+index 0000000..c8768db
+--- /dev/null
++++ b/src/lib/useDriverLocation.js
+@@ -0,0 +1,38 @@
++/**
++ * Where the driver is, for the customer's map.
++ *
++ * On only while at work or carrying food. Sent every 20 seconds on the road, and only
++ * when they moved: a phone standing outside a flat used to send the same place again and
++ * again, and each send costs. With nothing in the bag it is sent every 5 minutes at most.
++ * A web page can't follow a locked phone: the app says so instead of pretending.
++ */
++import { useEffect, useRef, useState } from 'react';
++import { base44 } from '@/api/base44Client';
++import { kmBetween, worthSending } from '@/lib/driver-logic';
++
++/** state: 'off' (not needed) | 'waiting' | 'ok' | 'blocked' */
++export default function useDriverLocation({ on, carrying }) {
++    const [state, setState] = useState('off');
++    const [place, setPlace] = useState(null);
++    const last = useRef(null);
++    const busy = useRef(carrying);
++    busy.current = carrying;
++    // Food just collected: the customer's map should not wait for the next slow turn.
++    useEffect(() => { if (carrying) last.current = null; }, [carrying]);
++    useEffect(() => {
++        if (!on) { setState('off'); return undefined; }
++        if (!navigator.geolocation) { setState('blocked'); return undefined; }
++        setState((s) => (s === 'ok' ? s : 'waiting'));
++        const id = navigator.geolocation.watchPosition(({ coords }) => {
++            const here = { lat: coords.latitude, lng: coords.longitude };
++            setState('ok');
++            setPlace((p) => (p && kmBetween(p, here) < 0.02 ? p : here));      // no redraw for every step
++            if (!worthSending(here, last.current, busy.current)) return;
++            const before = last.current;
++            last.current = { ...here, at: Date.now() };
++            base44.functions.invoke('driverAction', { action: 'updateLocation', ...here }).catch(() => { last.current = before; });
++        }, (e) => { if (e?.code === 1) setState('blocked'); }, { enableHighAccuracy: carrying, maximumAge: carrying ? 5000 : 60000, timeout: 30000 });
++        return () => navigator.geolocation.clearWatch(id);
++    }, [on, carrying]);
++    return { state, place };
++}
+diff --git a/src/lib/useDriverNav.js b/src/lib/useDriverNav.js
+new file mode 100644
+index 0000000..9cac94c
+--- /dev/null
++++ b/src/lib/useDriverNav.js
+@@ -0,0 +1,22 @@
++/** Moving between the driver's screens with the phone's own Back button: each screen, and each sheet that slides up, is one step back. */
++import { useCallback, useEffect, useState } from 'react';
++
++const HOME = { name: 'orders' };
++const read = () => window.history.state?.driver || HOME;
++const depth = () => window.history.state?.driverDepth || 0;
++const write = (how, step, at) => window.history[how]({ ...window.history.state, driver: step, driverDepth: at }, '');
++
++export default function useDriverNav() {
++    const [step, setStep] = useState(HOME);
++    useEffect(() => {
++        const moved = () => setStep(read());
++        window.addEventListener('popstate', moved);
++        return () => window.removeEventListener('popstate', moved);
++    }, []);
++    const go = useCallback((next) => { write('pushState', next, depth() + 1); setStep(next); }, []);
++    const swap = useCallback((next) => { write('replaceState', next, depth()); setStep(next); }, []);
++    const back = useCallback(() => { if (depth() > 0) window.history.back(); else swap(HOME); }, [swap]);
++    /** All the way back to the orders. */
++    const home = useCallback(() => { setStep(HOME); if (depth() > 0) window.history.go(-depth()); else swap(HOME); }, [swap]);
++    return { step, go, swap, back, home };
++}
+diff --git a/src/lib/useDriverStart.js b/src/lib/useDriverStart.js
+new file mode 100644
+index 0000000..f5c394c
+--- /dev/null
++++ b/src/lib/useDriverStart.js
+@@ -0,0 +1,60 @@
++/**
++ * Opening the driver app: who is this, and which shops do they drive for.
++ * The old app showed "Loading driver app..." for ever to anyone who was signed out,
++ * offline, or not a driver. Every answer now has its own screen, and with no internet
++ * it opens from the copy on the phone.
++ */
++import { useCallback, useEffect, useState } from 'react';
++import { base44 } from '@/api/base44Client';
++import { deleteDeviceNote, readDeviceNote, saveDeviceNote } from '@/components/pos/POSOfflineDB';
++import { MAX_AGE_MS, START_TIMEOUT_MS, isConnectionProblem, keepTillPageOnDevice, withTimeout } from '@/lib/tillOffline';
++
++const NOTE = 'driver_start';
++const RETRY_MS = 20000;
++const recall = async () => { const kept = await readDeviceNote(NOTE).catch(() => null); return kept && Date.now() - kept.saved_at < MAX_AGE_MS ? kept : null; };
++export const forgetDriver = () => deleteDeviceNote(NOTE).catch(() => {});
++
++export const askMe = async () => { const r = await base44.functions.invoke('driverAction', { action: 'me' }); return (r?.data ?? r)?.driver || null; };
++
++async function readAll() {
++    const user = await base44.auth.me();
++    if (!user) return { phase: 'signed-out' };
++    // This also gives the account its access to the orders, so it comes before reading any.
++    const driver = await askMe();
++    if (!driver) return { phase: 'not-driver', email: user.email };
++    if (!driver.restaurant_ids?.length) return { phase: 'no-shop', email: user.email };
++    const rows = await base44.entities.Restaurant.filter({ id: { $in: driver.restaurant_ids } });
++    const shops = rows.map((r) => ({ id: r.id, name: r.name, address: r.address, phone: r.phone, latitude: r.latitude, longitude: r.longitude, country: r.country, timezone: r.timezone, pos_palette: r.pos_palette }));
++    saveDeviceNote(NOTE, { driver, shops, saved_at: Date.now() }).catch(() => {});
++    keepTillPageOnDevice();
++    return { phase: 'ready', driver, shops };
++}
++
++export default function useDriverStart() {
++    const [start, setStart] = useState({ phase: 'loading' });
++    const open = useCallback(async () => {
++        setStart({ phase: 'loading' });
++        const kept = await recall();
++        try {
++            const next = await (kept ? withTimeout(readAll(), START_TIMEOUT_MS) : readAll());
++            if (next.phase !== 'ready') await forgetDriver();
++            setStart(next);
++        } catch (e) {
++            const status = e?.status || e?.response?.status;
++            if ([401, 403].includes(status)) { await forgetDriver(); setStart({ phase: 'signed-out' }); }
++            else if (isConnectionProblem(e)) setStart(kept ? { phase: 'ready', driver: kept.driver, shops: kept.shops, fromPhone: true } : { phase: 'no-internet' });
++            else { console.warn('[DRIVER] could not start:', e?.message || e); setStart({ phase: 'failed' }); }
++        }
++    }, []);
++    useEffect(() => { open(); }, [open]);
++
++    // Opened from the phone's copy: read the real thing as soon as the server answers.
++    useEffect(() => {
++        if (!start.fromPhone) return undefined;
++        const read = () => readAll().then((next) => { if (next.phase === 'ready') setStart(next); }).catch(() => { /* still no internet */ });
++        const timer = setInterval(read, RETRY_MS);
++        window.addEventListener('online', read);
++        return () => { clearInterval(timer); window.removeEventListener('online', read); };
++    }, [start.fromPhone]);
++    return { ...start, retry: open };
++}
+diff --git a/src/lib/useDriverWork.js b/src/lib/useDriverWork.js
+new file mode 100644
+index 0000000..33adf01
+--- /dev/null
++++ b/src/lib/useDriverWork.js
+@@ -0,0 +1,169 @@
++/**
++ * The driver's orders: what they have, what is waiting at the shop, what they delivered.
++ *
++ * Read straight from the orders (the access rule lets a driver see their own, and those
++ * waiting at their shops), kept fresh by the live feed, and read again every so often
++ * because a phone misses live messages. Only changes go through a server function: those
++ * cost credits, reads do not.
++ */
++import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
++import { useQuery } from '@tanstack/react-query';
++import { toast } from 'sonner';
++import { base44 } from '@/api/base44Client';
++import { staffErrorMessage } from '@/lib/function-errors';
++import { SAVE_TIMEOUT_MS, isConnectionProblem, withTimeout } from '@/lib/tillOffline';
++import { buzz } from '@/lib/useReadyAlerts';
++import { askMe } from '@/lib/useDriverStart';
++import { addStep, keepSending, onOutbox, openOutbox, unsentNow } from '@/lib/driverOutbox';
++import { atShop, dayStart, onRoad, orderNumber, shopPoint, stopOrder, withUnsent } from '@/lib/driver-logic';
++
++const NONE = [];
++const JOBS_MS = 15000;
++const WEEK_MS = 7 * 24 * 3600e3;
++const SEEN = 'driver_seen_messages';
++const readSeen = () => { try { return new Set(JSON.parse(localStorage.getItem(SEEN) || '[]')); } catch { return new Set(); } };
++
++export default function useDriverWork({ driver: opened, shops }) {
++    const [driver, setDriver] = useState(opened);
++    useEffect(() => { setDriver(opened); }, [opened]);
++    const driverId = driver.id;
++    const atWork = driver.on_shift ?? (driver.is_available === true || !!driver.current_order_id);
++    const shopIds = driver.restaurant_ids;
++
++    const live = { networkMode: 'always', refetchInterval: JOBS_MS, refetchIntervalInBackground: false };
++    const jobsQ = useQuery({ ...live, queryKey: ['driver-jobs', driverId], queryFn: () => base44.entities.Order.filter({ driver_id: driverId, status: { $in: ['preparing', 'out_for_delivery'] } }, 'created_date', 50) });
++    const waitingQ = useQuery({
++        ...live, queryKey: ['driver-waiting', driverId, shopIds], enabled: atWork,
++        queryFn: () => base44.entities.Order.filter({ restaurant_id: { $in: shopIds }, status: 'preparing', order_type: 'delivery', driver_id: null }, 'created_date', 50),
++    });
++    const doneQ = useQuery({
++        networkMode: 'always', queryKey: ['driver-done', driverId], staleTime: 60000,
++        queryFn: () => base44.entities.Order.filter({ driver_id: driverId, status: { $nin: ['preparing', 'out_for_delivery', 'cancelled'] }, actual_delivery_time: { $gte: new Date(dayStart().getTime() - WEEK_MS).toISOString() } }, '-actual_delivery_time', 300),
++    });
++    const { refetch: readJobs } = jobsQ, { refetch: readWaiting } = waitingQ, { refetch: readDone } = doneQ;
++    const refresh = useCallback(() => Promise.all([readJobs(), atWork ? readWaiting() : null]), [readJobs, readWaiting, atWork]);
++
++    // ── Kept on the phone until sent ─────────────────────────────────────────
++    const [unsent, setUnsent] = useState(unsentNow);
++    useEffect(() => {
++        const off = onOutbox((event) => {
++            if (event.type === 'sent' && event.data?.driver) setDriver(event.data.driver);
++            for (const r of (event.type === 'sent' && event.data?.refused) || []) toast.error(r.error, { duration: 12000 });
++            if (event.type === 'refused') { buzz(); toast.error(`${event.item.label}: ${event.message}`, { duration: 15000 }); }
++            // The list is read before the step leaves the outbox's view, so a finished job never flashes back.
++            if (event.type === 'changed') setUnsent(unsentNow());
++            else Promise.all([readJobs(), event.item.action === 'completeDelivery' ? readDone() : null]).finally(() => setUnsent(unsentNow()));
++        });
++        openOutbox(driverId);
++        const stop = keepSending();
++        return () => { off(); stop(); };
++    }, [driverId, readJobs, readDone]);
++
++    // ── News ─────────────────────────────────────────────────────────────────
++    useEffect(() => {
++        let timer;
++        const soon = () => { clearTimeout(timer); timer = setTimeout(refresh, 300); };
++        const stop = base44.entities.Order.subscribe((event) => { const o = event?.data; if (!o || o.driver_id === driverId || shopIds.includes(o.restaurant_id)) soon(); });
++        const awake = () => { if (document.visibilityState === 'visible') soon(); };
++        document.addEventListener('visibilitychange', awake);
++        window.addEventListener('online', soon);
++        return () => { clearTimeout(timer); stop?.(); document.removeEventListener('visibilitychange', awake); window.removeEventListener('online', soon); };
++    }, [refresh, driverId, shopIds]);
++
++    const shopOf = useCallback((order) => shops.find((s) => s.id === order?.restaurant_id) || shops[0] || null, [shops]);
++    const jobs = useMemo(() => withUnsent(jobsQ.data || NONE, unsent.items), [jobsQ.data, unsent]);
++    const collecting = useMemo(() => jobs.filter(atShop), [jobs]);
++    const stops = useMemo(() => { const road = jobs.filter(onRoad); return stopOrder(road, shopPoint(shopOf(road[0]))); }, [jobs, shopOf]);
++    const waiting = atWork && !stops.length ? waitingQ.data || NONE : NONE;
++
++    // ── Messages: from the shop, and from the customers of these orders ──────
++    const notesQ = useQuery({
++        ...live, queryKey: ['driver-notes', driverId], enabled: jobs.length > 0,
++        queryFn: () => base44.entities.DriverMessage.filter({ driver_id: driverId, sender_type: 'restaurant', is_read: false }, '-created_date', 20),
++    });
++    const jobIds = useMemo(() => jobs.map((j) => j.id).sort(), [jobs]);
++    const repliesQ = useQuery({
++        ...live, queryKey: ['driver-replies', jobIds], enabled: jobIds.length > 0,
++        queryFn: () => base44.entities.Message.filter({ order_id: { $in: jobIds }, sender_type: 'customer' }, '-created_date', 30),
++    });
++    const [seen, setSeen] = useState(readSeen);
++    const sawMessages = useCallback((_orderId, messages) => setSeen((s) => { const next = new Set([...s, ...messages.map((m) => m.id)].slice(-200)); try { localStorage.setItem(SEEN, JSON.stringify([...next])); } catch { /* shown again after a refresh */ } return next; }), []);
++    const notes = useMemo(() => {
++        const mineNow = (m) => jobs.find((j) => j.id === m.order_id);
++        // What the customer wrote before a driver had the order was for the shop.
++        const since = (m) => String(m.created_date) >= String(mineNow(m)?.driver_accepted_at || mineNow(m)?.picked_up_at || '');
++        return [
++            ...(notesQ.data || NONE).filter(mineNow).map((m) => ({ ...m, from: 'shop' })),
++            ...(repliesQ.data || NONE).filter((m) => mineNow(m) && since(m) && !seen.has(m.id)).map((m) => ({ ...m, from: 'customer' })),
++        ].sort((a, b) => String(b.created_date).localeCompare(String(a.created_date)));
++    }, [notesQ.data, repliesQ.data, jobs, seen]);
++
++    // ── A buzz for news, once ────────────────────────────────────────────────
++    const heard = useRef(null);
++    const mine = useRef(new Set());          // taken on this phone: no buzz for those
++    const loaded = !!jobsQ.data;
++    // What was already there when the app was opened is on the screen, and does not ring.
++    const quiet = !loaded || (atWork && !waitingQ.data) || (jobs.length > 0 && !heard.current && (!notesQ.data || !repliesQ.data));
++    useEffect(() => {
++        if (quiet) return;
++        const keys = [...waiting.map((o) => `w${o.id}`), ...jobs.filter((o) => !mine.current.has(o.id)).map((o) => `j${o.id}`), ...notes.map((m) => `m${m.id}`)];
++        const known = heard.current;
++        if (known && keys.some((k) => !known.has(k) && !(k[0] === 'j' && known.has(`w${k.slice(1)}`)))) buzz();
++        heard.current = new Set([...(known || []), ...keys]);
++    }, [quiet, waiting, jobs, notes]);
++
++    // ── A job that went away without the driver doing it ─────────────────────
++    const before = useRef(new Map());
++    const left = useRef(new Set());          // finished, given back or handed in here
++    useEffect(() => {
++        if (!loaded) return;
++        const now = new Map((jobsQ.data || []).map((o) => [o.id, o]));
++        for (const [id, order] of before.current) {
++            if (now.has(id) || left.current.has(id)) continue;
++            left.current.add(id);
++            base44.entities.Order.get(id).catch(() => null).then((o) => {
++                const who = o?.driver_id === driverId ? o.status : 'moved';
++                if (who === 'delivered') { toast(`${orderNumber(order)}: the shop marked it as delivered.`, { duration: 10000 }); return; }
++                buzz();
++                toast.error(who === 'cancelled' || who === 'refunded' ? `${orderNumber(order)} was cancelled. Don’t deliver it: call the shop.` : `${orderNumber(order)} is not yours any more. Ask the shop.`, { duration: 30000, closeButton: true });
++            });
++        }
++        before.current = now;
++    }, [loaded, jobsQ.data, driverId]);
++    // The server frees the driver when that happens; a record left "busy" would get no more work.
++    useEffect(() => {
++        if (!loaded || jobsQ.data?.length || unsent.items.length || (!driver.current_order_id && (!atWork || driver.is_available))) return undefined;
++        const t = setTimeout(() => askMe().then((d) => { if (d) setDriver(d); }).catch(() => {}), 3000);
++        return () => clearTimeout(t);
++    }, [loaded, jobsQ.data, unsent, driver.current_order_id, driver.is_available, atWork]);
++
++    // ── What the driver does ─────────────────────────────────────────────────
++    const [busy, setBusy] = useState('');
++    /** Things that need an answer now: is the order still free, may I start work. */
++    const ask = useCallback(async (key, body, failed) => {
++        setBusy(key);
++        try {
++            const r = await withTimeout(base44.functions.invoke('driverAction', body), SAVE_TIMEOUT_MS);
++            const data = r?.data ?? r;
++            if (data?.success === false) throw new Error(data.error);
++            if (data?.driver) setDriver(data.driver);
++            return data;
++        } catch (e) {
++            toast.error(isConnectionProblem(e) ? 'No internet. Try again in a moment.' : staffErrorMessage(e, failed));
++            return null;
++        } finally { await refresh().catch(() => {}); setBusy(''); }
++    }, [refresh]);
++
++    const setAtWork = useCallback((yes) => ask('work', { action: 'setAvailability', isAvailable: yes }, 'That did not work. Try again.'), [ask]);
++    const take = useCallback((order) => { mine.current.add(order.id); return ask(order.id, { action: 'takeOrder', orderId: order.id }, 'The order could not be taken. Try again.'); }, [ask]);
++    const giveBack = useCallback((order) => { left.current.add(order.id); return ask(order.id, { action: 'putBack', orderId: order.id }, 'That did not work. Try again.').then((ok) => { if (!ok) left.current.delete(order.id); return ok; }); }, [ask]);
++    const collect = useCallback((orders) => addStep({ action: 'pickUp', orderIds: orders.map((o) => o.id), label: `Collecting ${orders.map(orderNumber).join(', ')}` }), []);
++    const deliver = useCallback((order, { how, note, photo }) => { left.current.add(order.id); return addStep({ action: 'completeDelivery', orderIds: [order.id], body: { how, ...(note ? { note } : {}) }, photo, label: `Delivering ${orderNumber(order)}` }); }, []);
++    const bringBack = useCallback((order, { reason, note }) => { left.current.add(order.id); return addStep({ action: 'couldNotDeliver', orderIds: [order.id], body: { reason, ...(note ? { note } : {}) }, label: `Bringing back ${orderNumber(order)}` }); }, []);
++
++    return {
++        driver, atWork, jobs, collecting, stops, waiting, notes, unsent, done: doneQ.data || NONE, shopOf, busy, refresh, readDone, readNotes: notesQ.refetch, sawMessages,
++        loading: jobsQ.isLoading, failed: jobsQ.isError && !jobsQ.data, stale: jobsQ.isError || (jobsQ.failureCount > 0),
++        setAtWork, take, giveBack, collect, deliver, bringBack,
++    };
++}
+diff --git a/src/pages.config.js b/src/pages.config.js
+index 12071f0..62b059e 100644
+--- a/src/pages.config.js
++++ b/src/pages.config.js
+@@ -29,7 +29,6 @@ const Checkout = lazyWithRetry(loadCheckoutPage);
+ const CookiesPolicy = lazyWithRetry(() => import('./pages/CookiesPolicy'));
+ const CustomerDisplay = lazyWithRetry(() => import('./pages/CustomerDisplay'));
+ const CustomerProfile = lazyWithRetry(() => import('./pages/CustomerProfile'));
+-const DriverApp = lazyWithRetry(() => import('./pages/DriverApp'));
+ const DriverDashboard = lazyWithRetry(() => import('./pages/DriverDashboard'));
+ const Favorites = lazyWithRetry(() => import('./pages/Favorites'));
+ const GoogleMenu = lazyWithRetry(() => import('./pages/GoogleMenu'));
+@@ -73,7 +72,6 @@ export const Pages = {
+   "CookiesPolicy": CookiesPolicy,
+   "CustomerDisplay": CustomerDisplay,
+   "CustomerProfile": CustomerProfile,
+-  "DriverApp": DriverApp,
+   "DriverDashboard": DriverDashboard,
+   "Favorites": Favorites,
+   "GoogleMenu": GoogleMenu,
+diff --git a/src/pages/TrackOrder.jsx b/src/pages/TrackOrder.jsx
+index 5ac7561..857a4ac 100644
+--- a/src/pages/TrackOrder.jsx
++++ b/src/pages/TrackOrder.jsx
+@@ -288,7 +288,7 @@ export default function TrackOrder() {
+                 </Card>
+ 
+                 {/* Live Driver Tracking */}
+-                {order.status === 'out_for_delivery' && <LiveDriverTracking order={order} />}
++                {order.status === 'out_for_delivery' && <LiveDriverTracking order={order} country={restaurant?.country} />}
+ 
+                 {/* Restaurant Info */}
+                 {restaurant && (
+--- a/public/sw.js
++++ b/public/sw.js
+@@ -12,7 +12,7 @@
+  *   - /api/*              — all backend API calls
+  *   - /getManifest        — dynamic PWA manifest
+  *   - checkout routes     — real-money flows must be fresh
+- *   - POS routes          — always from the network; /POSDashboard and /WaiterApp have a copy
++ *   - POS routes          — always from the network; /POSDashboard, /WaiterApp and /DriverApp have a copy
+  *                           for when there is no connection (see TILL below)
+  *   - admin/kitchen routes — operational, must be fresh
+  *
+@@ -25,7 +25,7 @@
+  * OFFLINE SUPPORT:
+  *   - Partial: app shell / menu browsing only
+  *   - Payment / order submission / admin will fail offline — this is correct
+- *   - TILL: the page and code of /POSDashboard (and /WaiterApp) are kept on the device, so a tablet
++ *   - TILL: the page and code of /POSDashboard (/WaiterApp, /DriverApp) are kept on the device, so a tablet
+  *     that restarts during an outage can still open the till (it opens from its own
+  *     saved data - src/lib/tillOffline.js). The network is always tried first.
+  *   - Media screens: the players send the list of images/videos they are showing
+@@ -73,6 +73,7 @@
+   /^\/Checkout/i,
+   /^\/POSDashboard/i,
+   /^\/WaiterApp/i,
++  /^\/DriverApp/i,
+   /^\/KioskDashboard/i,
+   /^\/KitchenDisplay/i,
+   /^\/TabletDashboard/i,
+@@ -88,8 +89,8 @@
+   return NEVER_CACHE_PATTERNS.some((p) => p.test(path));
+ };
+ 
+-// The waiters' phones too: one page (index.html) opens both, whichever address asked for it.
+-const isTillPage = (url) => /^\/(POSDashboard|WaiterApp)\/?$/i.test(new URL(url).pathname);
++// The waiters' and drivers' phones too: one page (index.html) opens all three, whichever address asked for it.
++const isTillPage = (url) => /^\/(POSDashboard|WaiterApp|DriverApp)\/?$/i.test(new URL(url).pathname);
+ 
+ const isVersionedAsset = (url) => {
+   // Vite outputs hashed filenames: /assets/index-Abc123.js
