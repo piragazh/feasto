@@ -19,6 +19,7 @@ import { SAVE_TIMEOUT_MS, withTimeout } from '@/lib/tillOffline';
 import { staffErrorMessage } from '@/lib/function-errors';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { refreshTillTables, releasePaidTable } from '@/lib/tillTables';
+import { askForServiceRate } from '@/lib/useFreshServiceRate';
 import { joinedName } from '@/lib/pos-table-logic';
 import { savePendingSettlement, getAllPendingTableOrders, getPendingPhoneOrders } from '@/components/pos/POSOfflineDB';
 
@@ -81,6 +82,7 @@ export async function settleTableBill({ restaurantId, table = null, label = null
     try {
         await sendSettlement(payload);
     } catch (e) {
+        if (e.code === 'BILL_CHANGED') askForServiceRate();   // the owner may have changed it
         if (!isNetworkError(e) && !e.fault) throw e;
         console.warn('[POS-TABLE] Payment kept on this till:', e?.message || e);
         await keep();

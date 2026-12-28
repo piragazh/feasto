@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { percentText } from '@/lib/service-charge';
 import { PosButton } from '@/components/pos/POSUIKit';
 import { TAP, WaiterScreen, cx } from './WaiterKit';
 
@@ -13,6 +14,9 @@ export default function WaiterGuests({ view, onChoose, onBack, changing = false 
         <WaiterScreen title={view.title} onBack={onBack}
             footer={!changing && <PosButton size="hero" block className="rounded-2xl border-2 border-pos-text" onClick={() => onChoose(null)}>Skip, I don&apos;t know yet</PosButton>}>
             <div className="mx-auto max-w-xl">
+                {view.servicePercent > 0 && !changing && (
+                    <p role="note" className="mt-1 rounded-2xl px-4 py-3 text-lg font-extrabold pos-tone-info">This table has a {percentText(view.servicePercent)} service charge. Tell the guests before they order.</p>
+                )}
                 <h2 className="mt-3 text-3xl font-extrabold tracking-tight">How many guests?</h2>
                 <p className="mt-1 mb-5 text-lg font-semibold text-pos-muted">{changing ? 'Tap the new number.' : 'Tap a number and the menu opens.'}</p>
                 <div className={cx('grid gap-3', more ? 'grid-cols-4' : 'grid-cols-3')}>

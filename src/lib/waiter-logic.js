@@ -6,6 +6,7 @@
  * (kds-board, kds-stations): the phone and the kitchen can never disagree about
  * what is cooking, ready or served.
  */
+import { billWithService } from './service-charge.js';
 import {
     isHeldItem, isServedLine, itemNote, kitchenAction, kitchenCycle, kitchenStage, kitchenStateOf, mentionsAllergy, ticketStart,
 } from './kds-board.js';
@@ -103,7 +104,7 @@ const WORDS = {
 };
 
 /** Everything the phone shows about one party. orders: the restaurant's open table orders. */
-export function partyView(party, orders, { now = new Date(), stations = [], menuById } = {}) {
+export function partyView(party, orders, { now = new Date(), stations = [], menuById, restaurant, wholeMoney = false } = {}) {
     const ids = new Set(party.tables.map((t) => t.id));
     const mine = (orders || []).filter((o) => ids.has(o.table_id));
     const ctx = { stations, menuById };
@@ -121,7 +122,8 @@ export function partyView(party, orders, { now = new Date(), stations = [], menu
     const later = COURSES.map((course) => ({ course, label: COURSE_LABELS[course], lines: by('later').filter((l) => courseOf(l.item) === course) })).filter((g) => g.lines.length);
     const { table } = party;
     const first = (field) => party.tables.map((t) => t[field]).find(Boolean);
-    const due = tableAmountDue(mine);
+    // What the guests pay: the food, and the table's service charge where it has one.
+    const { total: due, service, percent } = billWithService(tableAmountDue(mine), party.tables, restaurant, wholeMoney);
 
     const state = ready.length ? 'ready'
         : unsent.length ? 'unsent'
@@ -145,7 +147,7 @@ export function partyView(party, orders, { now = new Date(), stations = [], menu
 
     return {
         ...party, title: party.tables.map((t) => tableLabel(t.table_number)).join(' + '), state, word: WORDS[state], detail,
-        orders: mine, lines, ready, cooking, later, unsent, served: by('served'), due, paid: mine.length > 0 && !mine.some(isUnpaid),
+        orders: mine, lines, ready, cooking, later, unsent, served: by('served'), due, service, servicePercent: percent, paid: mine.length > 0 && !mine.some(isUnpaid),
         guests, minutes, seats, billAskedAt: first('bill_requested_at') || null, server: first('assigned_server') || '',
         cookingMinutes: oldest(cooking, (o) => new Date(ticketStart(o)).toISOString()),
         readyMinutes: oldest(ready, (o) => readySince(o, ctx)),

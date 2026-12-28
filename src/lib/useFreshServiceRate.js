@@ -1,0 +1,32 @@
+/**
+ * The till and the waiter's phone read the restaurant once, when they open, and may
+ * stay open for days. The owner may change the service charge meanwhile, on another
+ * screen: read it again every two minutes, and at once when a bill is refused because
+ * of it, or the cashier would be refused until somebody reloads the page.
+ */
+import { useEffect, useRef } from 'react';
+import { base44 } from '@/api/base44Client';
+import { chargeRate } from '@/lib/service-charge';
+
+const EVERY_MS = 2 * 60 * 1000;
+const ASK = 'mealdrop:service-rate';
+export const askForServiceRate = () => window.dispatchEvent(new Event(ASK));
+
+export default function useFreshServiceRate(restaurant, onChange) {
+    const now = useRef({});
+    now.current = { rate: chargeRate(restaurant?.service_charge_percent), onChange };
+    const id = restaurant?.id;
+    useEffect(() => {
+        if (!id) return undefined;
+        let stopped = false;
+        const read = async () => {
+            if (!navigator.onLine) return;
+            const [fresh] = await base44.entities.Restaurant.filter({ id }).catch(() => []);
+            if (stopped || !fresh || chargeRate(fresh.service_charge_percent) === now.current.rate) return;
+            now.current.onChange({ service_charge_percent: fresh.service_charge_percent ?? null });
+        };
+        const timer = setInterval(read, EVERY_MS);
+        window.addEventListener(ASK, read);
+        return () => { stopped = true; clearInterval(timer); window.removeEventListener(ASK, read); };
+    }, [id]);
+}

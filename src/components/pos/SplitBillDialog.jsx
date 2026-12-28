@@ -5,6 +5,7 @@ import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { POS_FOCUS } from '@/lib/posDesign';
 import { getRegion } from '@/lib/region';
+import { serviceChargeOn } from '@/lib/service-charge';
 import { billUnits, evenShares, itemShares } from '@/lib/split-bill';
 
 const MAX_PEOPLE = 20;
@@ -18,7 +19,7 @@ const r2 = (n) => Math.round(n * 100) / 100;
  * Each share is taken as a part payment on the payment screen, which records it,
  * opens the drawer and prints.
  */
-export default function SplitBillDialog({ open, onClose, orders = [], title = '', country, isDark = true }) {
+export default function SplitBillDialog({ open, onClose, orders = [], serviceRate = 0, title = '', country, isDark = true }) {
     const v2 = usePosV2();
     const { money } = useMoney();
     const { wholeMoney } = getRegion(country);
@@ -27,7 +28,9 @@ export default function SplitBillDialog({ open, onClose, orders = [], title = ''
     const [person, setPerson] = useState(0);
     const [owner, setOwner] = useState({});   // item key → person
 
-    const total = r2(orders.reduce((sum, o) => sum + Number(o.total || 0), 0));
+    const food = r2(orders.reduce((sum, o) => sum + Number(o.total || 0), 0));
+    const service = serviceChargeOn(food, serviceRate, wholeMoney);
+    const total = r2(food + service);
     const units = useMemo(() => billUnits(orders), [orders]);
     const itemsTotal = units.reduce((sum, u) => sum + u.price, 0);
     const left = units.filter((u) => owner[u.key] === undefined);
@@ -59,7 +62,7 @@ export default function SplitBillDialog({ open, onClose, orders = [], title = ''
             <DialogContent className={`${c.sheet} max-w-2xl p-6 max-h-[92dvh] flex flex-col gap-4 overflow-hidden`}>
                 <DialogHeader>
                     <DialogTitle className="text-xl font-extrabold flex items-center gap-2"><Scissors className="h-5 w-5" aria-hidden="true" />Split bill {title}</DialogTitle>
-                    <DialogDescription className={`${c.muted} text-sm font-medium`}>What each person owes. Take each share as a part payment on the payment screen.</DialogDescription>
+                    <DialogDescription className={`${c.muted} text-sm font-medium`}>What each person owes{service > 0 ? `, with the ${money(service)} service charge` : ''}. Take each share as a part payment on the payment screen.</DialogDescription>
                 </DialogHeader>
 
                 <div className="flex flex-wrap items-center gap-3">

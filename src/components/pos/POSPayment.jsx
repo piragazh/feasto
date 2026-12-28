@@ -22,6 +22,8 @@ import { warmPosBackend, notePosBackendUsed } from '@/lib/posWarmup';
 import { paidByText, receiptFailedText } from '@/lib/receipt-payment';
 import { isNativePrintApp } from '@/lib/nativePrint';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { serviceChargeOn } from '@/lib/service-charge';
+import ServiceChargeLine from './ServiceChargeLine';
 import { useTillOption } from '@/lib/tillOptions';
 import { PosButton, PosSectionLabel, PosTotalRow } from './POSUIKit';
 import { itemColor } from '@/lib/posTileColors';
@@ -83,7 +85,7 @@ const ORDER_TYPE_LABEL = {
     phone_collection: 'Phone · collection', phone_delivery: 'Phone · delivery',
 };
 
-export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, onPaymentComplete, onBackToCart, restaurantId, restaurantName, orderType, posTheme = 'dark', discount: initialDiscount, onApplyDiscount, onRemoveDiscount, restaurant, skipOrderCreation = false, existingOrderIds: existingOrderIdsProp = null, onSettleBill = null, phoneDetails = {}, quickSale = false, terminal = null, ticketTitle = null, ticketActions = null, onOpenTables = null, orderNumber = null }) {
+export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, serviceRate: serviceRateProp = 0, onPaymentComplete, onBackToCart, restaurantId, restaurantName, orderType, posTheme = 'dark', discount: initialDiscount, onApplyDiscount, onRemoveDiscount, restaurant, skipOrderCreation = false, existingOrderIds: existingOrderIdsProp = null, onSettleBill = null, phoneDetails = {}, quickSale = false, terminal = null, ticketTitle = null, ticketActions = null, onOpenTables = null, orderNumber = null }) {
     const { money, prefix, country } = useMoney();
     const { wholeMoney, quickCashSteps } = getRegion(country);
     const toRaw = (amount) => keypadRaw(amount, wholeMoney);
@@ -95,6 +97,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
     const cart = paidBill ? paidBill.cart : cartProp;
     const cartTotal = paidBill ? paidBill.cartTotal : cartTotalProp;
     const existingOrderIds = paidBill ? paidBill.existingOrderIds : existingOrderIdsProp;
+    // Held too: once paid, joined tables come apart and may have another rate.
+    const serviceRate = paidBill ? paidBill.serviceRate : serviceRateProp;
     // This bill's payment, the same id on every try - see posSettleTable.
     const settlementIdRef = useRef(null);
     const isDark = posTheme === 'dark';
@@ -262,7 +266,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
      *
      * effectiveTotal stays the ORDER TOTAL - that is what revenue reports read,
      * and tips are not revenue. amountDue is what the customer actually hands
-     * over: total + tip.
+     * over: total + service charge + tip.
      *
      * Every "is it paid / how much change" calculation below must use amountDue,
      * not effectiveTotal. Using effectiveTotal would hand the tip straight back
@@ -274,8 +278,16 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
     // every sale irritates customers and slows the queue, so it is opt-in via
     // restaurant.tips_on_takeaway rather than on everywhere.
     const tipsEnabled = restaurant?.tips_enabled !== false
-        && (orderType === 'dine_in' || restaurant?.tips_on_takeaway === true);
-    const amountDue = Math.round((effectiveTotal + tipAmount) * 100) / 100;
+        && (orderType === 'dine_in' || restaurant?.tips_on_takeaway === true)
+        && !(serviceRate > 0);   // a table with a service charge is not asked for a tip as well
+    // A table's service charge (src/lib/service-charge.js): on the food after any
+    // discount, beside the order total like a tip. off: { reason, override }.
+    const [serviceOff, setServiceOff] = useState(null);
+    const serviceDue = serviceChargeOn(effectiveTotal, serviceRate, wholeMoney);
+    const serviceCharge = serviceOff ? 0 : serviceDue;
+    const billTotal = Math.round((effectiveTotal + serviceCharge) * 100) / 100;
+    const serviceFields = serviceCharge > 0 ? { service_charge: serviceCharge, service_charge_percent: serviceRate } : {};
+    const amountDue = Math.round((billTotal + tipAmount) * 100) / 100;
 
     const totalPaid = payments.reduce((s, p) => s + p.amount, 0);
     const remaining = Math.max(0, amountDue - totalPaid);
@@ -344,11 +356,12 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             discount: (manualDiscountAmount > 0 || couponDiscountAmount > 0)
                 ? { amount: manualDiscountAmount + couponDiscountAmount }
                 : null,
-            total: effectiveTotal,
+            service: serviceCharge > 0 ? { amount: serviceCharge, percent: serviceRate } : null,
+            total: billTotal,
             remaining,
             paymentMethod: activeMethod,
         });
-    }, [cart, discount, coupon, effectiveTotal, remaining, activeMethod, isProcessing]);
+    }, [cart, discount, coupon, effectiveTotal, serviceCharge, remaining, activeMethod, isProcessing]);
 
     // A tip is paid in whatever tender the customer used; with a split payment we
     // attribute it to the card portion if any, since a card tip cannot be taken
@@ -369,6 +382,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             cash_tendered: given,
             change_due: given > 0 ? Math.max(0, Math.round((sum() - amountDue) * 100) / 100) : 0,
             ...(tipAmount > 0 ? { tip_amount: tipAmount, tip_method: dominantTipMethod(paid) } : {}),
+            ...serviceFields,
         };
     };
 
@@ -387,6 +401,9 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                 coupon_code: coupon?.coupon_code || undefined,
                 tip_amount: tipAmount,
                 tip_method: tipAmount > 0 ? (dominantTipMethod(paymentSummary) || 'cash') : undefined,
+                // Worked out again by the server from the table's own setting.
+                ...(serviceRate > 0 ? { service_charge: serviceCharge, service_charge_percent: serviceRate } : {}),
+                ...(serviceOff && serviceDue > 0 ? { service_charge_off: true, service_charge_off_reason: serviceOff.reason, service_charge_override: serviceOff.override } : {}),
                 // Card is the exact figure; the server works cash out as the rest.
                 card_amount: Math.round(paymentSummary
                     .filter(p => p.method === 'card')
@@ -620,7 +637,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
         setNotSaved(null);
         if (skipOrderCreation) {
             if (!settlementIdRef.current) settlementIdRef.current = newOfflineId();
-            setPaidBill({ cart, cartTotal, existingOrderIds });
+            setPaidBill({ cart, cartTotal, existingOrderIds, serviceRate });
         }
 
         // Same shape that createOrder builds
@@ -846,6 +863,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             to_pay: remaining,
             paid_so_far: payments,
             ...(tipAmount > 0 ? { tip_amount: tipAmount } : {}),
+            ...serviceFields,
             order_type: orderType || (skipOrderCreation ? 'dine_in' : 'takeaway'),
             ...(skipOrderCreation && ticketTitle && !orderNumber ? { table_number: ticketTitle } : {}),
             ...(orderNumber ? { order_number: orderNumber } : {}),
@@ -872,6 +890,11 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                 </div>
             )}
         </div>
+    );
+
+    const serviceLine = serviceRate > 0 && serviceDue > 0 && (
+        <ServiceChargeLine percent={serviceRate} amount={serviceDue} off={serviceOff} onChange={setServiceOff} disabled={payments.length > 0 || isProcessing}
+            restaurant={restaurant} orderId={existingOrderIds?.[0]} terminal={terminal} isDark={isDark} text={t.text} muted={t.subtext} />
     );
 
     const itemCount = cart.reduce((n, i) => n + (Number(i.quantity) || 0), 0);
@@ -997,8 +1020,10 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                                 {couponDiscountAmount > 0 && <PosTotalRow label="Coupon" value={`−${money(couponDiscountAmount)}`} tone="success" />}
                             </>
                         )}
+                        {serviceLine && !(manualDiscountAmount > 0 || couponDiscountAmount > 0) && <PosTotalRow label="Food" value={money(effectiveTotal)} />}
+                        {serviceLine}
                         {tipAmount > 0 && <PosTotalRow label="Tip" value={money(tipAmount)} />}
-                        <PosTotalRow label="Total" value={money(effectiveTotal)} strong className="pt-1" />
+                        <PosTotalRow label="Total" value={money(billTotal)} strong className="pt-1" />
                     </div>
                 </div>
             </section>
@@ -1015,6 +1040,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                             {money(remaining > 0 ? remaining : amountDue)}
                         </p>
                         {tipAmount > 0 && <p className="mt-2 text-sm font-semibold text-pos-muted">Includes {money(tipAmount)} tip</p>}
+                        {serviceCharge > 0 && <p className="mt-2 text-sm font-semibold text-pos-muted">Includes {money(serviceCharge)} service charge</p>}
                     </div>
                     {payments.length > 0 && remaining <= 0 && changeOwed > 0.005 && (
                         <div className="pos-tone-success rounded-2xl px-5 py-3 text-right">
@@ -1294,11 +1320,12 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                             <span>Already taken off this bill</span><span>−{money(alreadyOff)}</span>
                         </p>
                     )}
+                    {serviceLine}
                     <div className={`${t.totalBox} px-4 py-3 rounded-xl flex items-baseline justify-between gap-3`}>
                         <p className={`${t.totalTxt} text-xs font-semibold uppercase tracking-wide`}>
                             Total{(manualDiscountAmount > 0 || couponDiscountAmount > 0) ? ` (was ${money(cartSubtotal)})` : ''}
                         </p>
-                        <p className={`${t.totalAmt} text-4xl font-bold tabular-nums leading-none`}>{money(effectiveTotal)}</p>
+                        <p className={`${t.totalAmt} text-4xl font-bold tabular-nums leading-none`}>{money(billTotal)}</p>
                     </div>
 
                     {payments.length > 0 && (

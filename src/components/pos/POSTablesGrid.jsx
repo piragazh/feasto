@@ -7,15 +7,18 @@ import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { tableAmountDue, joinedBill, joinedTables, wantsBill } from '@/lib/pos-table-logic';
 import WantsBill from './WantsBill';
+import { billWithService } from '@/lib/service-charge';
+import { getRegion } from '@/lib/region';
 
 export default function POSTablesGrid({
-    t, isDark, tables, tableOrders,
+    t, isDark, tables, tableOrders, restaurant,
     onBack, onTablePay,
     refetchTables, refetchTableOrders,
     tableActionsOpen, setTableActionsOpen,
     selectedTableForActions, setSelectedTableForActions,
 }) {
-    const { money } = useMoney();
+    const { money, country } = useMoney();
+    const billOf = (table) => billWithService(tableAmountDue(partyOrders(table)), joinedTables(tables, table), restaurant, getRegion(country).wholeMoney).total;
     const v2 = usePosV2();
     const openActions = (table) => { setSelectedTableForActions(table); setTableActionsOpen(true); };
     const getTableOrders = (tableId) => tableOrders.filter(o => o.table_id === tableId);
@@ -58,7 +61,7 @@ export default function POSTablesGrid({
             {v2 ? (
                 <div className="flex-1 min-h-0 overflow-y-auto p-0.5 grid content-start grid-cols-[repeat(auto-fill,minmax(170px,1fr))] auto-rows-[170px] gap-3">
                     {tables.map(table => (
-                        <POSTableTileV2 key={table.id} table={table} orderCount={partyOrders(table).length} total={tableAmountDue(partyOrders(table))} joinedTo={joinedTo(table)} billAsked={wantsBill(tables, table, partyOrders(table))}
+                        <POSTableTileV2 key={table.id} table={table} orderCount={partyOrders(table).length} total={billOf(table)} joinedTo={joinedTo(table)} billAsked={wantsBill(tables, table, partyOrders(table))}
                             onPay={() => onTablePay(table)} onActions={() => openActions(table)} />
                     ))}
                 </div>
@@ -66,7 +69,7 @@ export default function POSTablesGrid({
                 <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
                     {tables.map(table => {
                         const orders = partyOrders(table);
-                        const total = tableAmountDue(orders);
+                        const total = billOf(table);
                         const hasOrders = orders.length > 0;
                         const s = statusStyles[table.status] || statusStyles.available;
 

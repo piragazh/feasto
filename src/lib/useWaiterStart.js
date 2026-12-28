@@ -3,6 +3,7 @@
  * there. The same checks as the till (POSDashboard), and like the till it opens
  * from the copy on the device when there is no internet.
  */
+import useFreshServiceRate from '@/lib/useFreshServiceRate';
 import { useCallback, useEffect, useState } from 'react';
 import { base44 } from '@/api/base44Client';
 import { listStaff } from '@/lib/restaurantData';
@@ -74,6 +75,8 @@ export default function useWaiterStart() {
         window.addEventListener('online', read);
         return () => { stopped = true; clearInterval(timer); window.removeEventListener('online', read); };
     }, [fromDevice, restaurant?.id]);
+
+    useFreshServiceRate(restaurant, (patch) => setStart((s) => ({ ...s, restaurant: { ...s.restaurant, ...patch } })));
 
     return { ...start, retry: () => open(), choose: open };
 }

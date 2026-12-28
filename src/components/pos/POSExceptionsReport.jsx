@@ -33,6 +33,7 @@ const TYPES = {
     'order.refund':       { label: 'Refunds',          icon: Undo2,       tone: 'red' },
     'order.refund_undone':{ label: 'Undone refunds',   icon: Undo2,       tone: 'amber' },
     'discount.apply':     { label: 'Manual discounts', icon: Percent,     tone: 'amber' },
+    'service_charge.remove': { label: 'Service charge off', icon: Percent, tone: 'amber' },
     'coupon.apply':       { label: 'Coupons',          icon: Percent,     tone: 'slate' },
     'order.edit':         { label: 'Order edits',      icon: Pencil,      tone: 'blue' },
     'staff.login_failed': { label: 'Failed logins',    icon: KeyRound,    tone: 'red' },

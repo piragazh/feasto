@@ -53,9 +53,12 @@ export default function WaiterTable({ view, notSent, notice, busy, sheet, may, t
             footer={(
                 <>
                     {!nothing && (
-                        <div className="flex items-baseline justify-between mb-3">
-                            <span className="text-lg font-bold text-pos-muted">{view.paid ? 'Paid' : 'Bill so far'}</span>
-                            <span className="text-3xl font-extrabold tracking-tight">{money(view.paid ? view.orders.reduce((n, o) => n + (Number(o.total) || 0), 0) : view.due)}</span>
+                        <div className="flex items-baseline justify-between gap-3 mb-3">
+                            <span className="text-lg font-bold text-pos-muted leading-tight">
+                                {view.paid ? 'Paid' : 'Bill so far'}
+                                {!view.paid && view.service > 0 && <span className="block text-base font-semibold">with {money(view.service)} service charge</span>}
+                            </span>
+                            <span className="flex-shrink-0 whitespace-nowrap text-3xl font-extrabold tracking-tight">{money(view.paid ? view.orders.reduce((n, o) => n + (Number(o.total) || 0) + (Number(o.service_charge) || 0), 0) : view.due)}</span>
                         </div>
                     )}
                     <div className="flex gap-3">

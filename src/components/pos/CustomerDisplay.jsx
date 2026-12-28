@@ -32,7 +32,7 @@ export default function CustomerDisplay() {
     }, []);
 
     // Active order — extract state first (hooks below must come before early returns)
-    const { items = [], subtotal = 0, discount, total = 0, remaining, paymentMethod, restaurantName, logoUrl } = state || {};
+    const { items = [], subtotal = 0, discount, service, total = 0, remaining, paymentMethod, restaurantName, logoUrl } = state || {};
     const effectiveTotal = total;
     // The till publishes its restaurant's country; prices follow it (UK = £ as before).
     const money = (amount) => formatMoney(amount, state?.country);
@@ -125,6 +125,12 @@ export default function CustomerDisplay() {
                                 <div className="flex justify-between text-green-400">
                                     <span>Discount</span>
                                     <span>-{money(discount.amount)}</span>
+                                </div>
+                            )}
+                            {service && (
+                                <div className="flex justify-between text-gray-300">
+                                    <span>Service charge {service.percent}%</span>
+                                    <span>{money(service.amount)}</span>
                                 </div>
                             )}
                         </div>

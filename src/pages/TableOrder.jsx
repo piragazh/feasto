@@ -7,6 +7,8 @@ import { Plus, Minus, X, CheckCircle, Search } from 'lucide-react';
 import { sellsAt, inHours, restaurantTz } from '@/lib/item-availability';
 import { formatMoney } from '@/lib/money';
 import { optionPrice } from '@/lib/item-pricing';
+import { wholeMoney } from '@/lib/region';
+import { percentText, serviceChargeOn, tableChargeRate } from '@/lib/service-charge';
 import TableItemOptions from '@/components/tableorder/TableItemOptions';
 
 // tableCreateOrder charges the POS price when set (dine-in is served in store),
@@ -200,6 +202,9 @@ export default function TableOrder() {
     // ── Loading ──
     // Prices in this restaurant's currency (src/lib/money.js); UK shops show £ as before.
     const money = (amount) => formatMoney(amount, restaurant);
+    // Said on the menu, before anything is ordered; staff add it when the guests pay.
+    const serviceRate = tableChargeRate(table, restaurant);
+    const serviceNote = serviceRate > 0 && `A ${percentText(serviceRate)} service charge is added to the bill at this table.`;
     if (step === 'loading') return (
         <div className="min-h-screen bg-orange-50 flex items-center justify-center">
             <div className="text-center">
@@ -312,6 +317,7 @@ export default function TableOrder() {
                     <span className="text-gray-600">Total</span>
                     <span className="text-xl font-bold text-gray-900">{money(cartTotal)}</span>
                 </div>
+                {serviceNote && <p role="note" className="-mt-1 mb-3 text-sm text-gray-600">{serviceNote} That is {money(serviceChargeOn(cartTotal, serviceRate, wholeMoney(restaurant)))} on this order.</p>}
                 <Button
                     className="w-full bg-orange-500 hover:bg-orange-600 h-14 text-lg font-semibold"
                     onClick={placeOrder}
@@ -340,6 +346,7 @@ export default function TableOrder() {
                     </div>
                     <h1 className="text-xl font-bold text-gray-900">{restaurant?.name}</h1>
                     <p className="text-sm text-gray-500">Dine-in menu · Pay at table</p>
+                    {serviceNote && <p role="note" className="mt-2 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-sm font-medium text-amber-900">{serviceNote}</p>}
 
                     {/* Search */}
                     <div className="relative mt-3">

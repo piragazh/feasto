@@ -14,12 +14,12 @@ const after = (o, plan, over = {}) => ({ ...o, refunds: [...(o.refunds || []), {
 
 describe('what can be refunded', () => {
     it('one item charged by mistake', () => {
-        expect(planRefund(order(), { items: [{ line: 1, quantity: 1 }] })).toEqual({ amount: 1.5, tip: 0, cash: 1.5, card: 0, full: false, items: [{ line: 1, name: 'Cola', quantity: 1, amount: 1.5 }] });
+        expect(planRefund(order(), { items: [{ line: 1, quantity: 1 }] })).toEqual({ amount: 1.5, tip: 0, service: 0, cash: 1.5, card: 0, full: false, items: [{ line: 1, name: 'Cola', quantity: 1, amount: 1.5 }] });
         expect(planRefund(order(), { items: [{ line: 0, quantity: 1 }] }).amount).toBe(3);
     });
     it('the whole order, with its tip, the way it was paid', () => {
         const split = order({ total: 7.5, tip_amount: 1, tip_method: 'card', cash_amount: 3, card_amount: 5.5 });
-        expect(planRefund(split, { full: true })).toMatchObject({ amount: 7.5, tip: 1, cash: 3, card: 5.5, full: true });
+        expect(planRefund(split, { full: true })).toMatchObject({ amount: 7.5, tip: 1, service: 0, cash: 3, card: 5.5, full: true });
     });
     it('after a discount, what the customer really paid for it; every item together is exactly the total', () => {
         const o = order({ items: [{ name: 'Whisky', price: 56.99, quantity: 1 }, { name: 'Bag', price: 1.5, quantity: 1 }], subtotal: 58.49, discount: 5.85, total: 52.64, cash_amount: 52.64 });
@@ -100,7 +100,7 @@ describe('where a refund counts', () => {
     });
     it('a tip given back is no longer owed to staff', () => {
         const o = after({ ...sale, staff_id: 's1', staff_name: 'Ann' }, planRefund(sale, { full: true })); expect(sumTips([o])).toBe(0); expect(tipsByStaff([o])).toEqual([]);
-        expect(refundedSoFar(o)).toEqual({ amount: 7.5, tip: 1, cash: 8.5, card: 0 });
+        expect(refundedSoFar(o)).toEqual({ amount: 7.5, tip: 1, service: 0, cash: 8.5, card: 0 });
     });
 });
 

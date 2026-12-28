@@ -208,6 +208,12 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                                     <span className={`${t.text} font-semibold`}>{money(stats.tips[k])}</span>
                                 </div>
                             ))}
+                            {[['cash', 'Service charge, cash'], ['card', 'Service charge, card']].filter(([k]) => stats.service[k] > 0).map(([k, label]) => (
+                                <div key={k} data-pay={`${k}-service`} className="flex items-center justify-between text-sm">
+                                    <span className={t.textMuted}>{label} (not in sales)</span>
+                                    <span className={`${t.text} font-semibold`}>{money(stats.service[k])}</span>
+                                </div>
+                            ))}
                             {stats.totalDiscount > 0 && (
                                 <div className={`flex items-center justify-between text-sm`}>
                                     <span className={t.textMuted}>Discounts Applied</span>
@@ -224,7 +230,7 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                         <Banknote className="h-4 w-4 text-green-400" /> Cash Summary
                     </h3>
                     <div className="space-y-3">
-                        {[['cash-sales', `Cash sales (${stats.byMethod.cash?.count || 0})`, stats.cashTotal], ['cash-tips-in', 'Cash tips', stats.tips.cash]].map(([key, label, value]) => (
+                        {[['cash-sales', `Cash sales (${stats.byMethod.cash?.count || 0})`, stats.cashTotal], ['cash-tips-in', 'Cash tips', stats.tips.cash], ...(stats.service.cash > 0 ? [['cash-service-in', 'Service charge', stats.service.cash]] : [])].map(([key, label, value]) => (
                             <div key={key} className={`flex justify-between py-2 border-b ${t.divider}`}>
                                 <span className={t.textMuted}>{label}</span>
                                 <span className={`${t.text} font-semibold`}>{money(value)}</span>
@@ -287,7 +293,7 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                             <li key={`${r.order.id}-${r.id}`} className={`flex items-center justify-between gap-3 py-2 px-3 rounded-xl border ${t.divider}`}>
                                 <div className="min-w-0">
                                     <span className={`${t.text} font-semibold text-sm`}>{r.order.order_number || `#${r.order.id.slice(-6)}`}</span>
-                                    <p className={`${t.textMuted} text-xs mt-0.5`}>{[refundOf(r, r.order), REFUND_REASONS[r.reason], r.note, r.tip > 0 && `with the ${money(r.tip)} tip`, r.staff_name, r.authorised_by && `approved by ${r.authorised_by}`].filter(Boolean).join(' · ')}</p>
+                                    <p className={`${t.textMuted} text-xs mt-0.5`}>{[refundOf(r, r.order), REFUND_REASONS[r.reason], r.note, r.tip > 0 && `with the ${money(r.tip)} tip`, r.service > 0 && `with ${money(r.service)} service charge`, r.staff_name, r.authorised_by && `approved by ${r.authorised_by}`].filter(Boolean).join(' · ')}</p>
                                 </div>
                                 <div className="text-right flex-shrink-0">
                                     <span className={`${t.text} font-bold`}>−{money(Number(r.cash || 0) + Number(r.card || 0))}</span>

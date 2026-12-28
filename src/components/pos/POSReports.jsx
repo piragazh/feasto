@@ -175,6 +175,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
                 { label: 'Total Orders', value: filteredOrders.length },
                 { label: 'Total Revenue', value: `${money(totalRevenue)}` },
                 ...(refunds.count > 0 ? [{ label: 'Refunds (taken off)', value: `${money(refunds.total)}` }] : []),
+                ...(takings.service.total > 0 ? [{ label: 'Service charge (not in revenue)', value: `${money(takings.service.total)}` }] : []),
                 { label: 'Cash Revenue', value: `${money(cashRevenue)}` },
                 { label: 'Card Revenue', value: `${money(cardRevenue)}` },
                 { label: 'Average Order', value: `${money(averageOrder)}` },
@@ -210,6 +211,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
             ['Total Orders', filteredOrders.length],
             ['Total Revenue', `${money(totalRevenue)}`],
             ...(refunds.count > 0 ? [['Refunds (taken off)', `${money(refunds.total)}`]] : []),
+            ...(takings.service.total > 0 ? [['Service charge (not in revenue)', `${money(takings.service.total)}`]] : []),
             ['Cash Revenue', `${money(cashRevenue)}`],
             ['Card Revenue', `${money(cardRevenue)}`],
             ['Average Order', `${money(averageOrder)}`],
@@ -393,6 +395,12 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
             {refunds.count > 0 && (
                 <p role="status" className={`rounded-2xl border px-4 py-3 text-sm font-semibold ${v2 ? 'border-pos-line bg-pos-surface text-pos-text' : `${t.panel} ${t.text}`}`}>
                     Refunds: {money(refunds.total)} given back ({refunds.count}), already taken off revenue, cash and card. Items and hours below show sales before refunds.
+                </p>
+            )}
+
+            {takings.service.total > 0 && (
+                <p role="status" data-service-line="" className={`rounded-2xl border px-4 py-3 text-sm font-semibold ${v2 ? 'border-pos-line bg-pos-surface text-pos-text' : `${t.panel} ${t.text}`}`}>
+                    Service charge: {money(takings.service.total)} taken on top, not counted in revenue.
                 </p>
             )}
 

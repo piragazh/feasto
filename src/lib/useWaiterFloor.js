@@ -15,7 +15,7 @@ import { isConnectionProblem } from '@/lib/tillOffline';
 import { undoFor } from '@/lib/kds-board';
 import { normaliseStations } from '@/lib/kds-stations';
 import { menuAsSoldNow } from '@/lib/pos-schedule-logic';
-import { getRestaurantTimeZone } from '@/lib/region';
+import { getRestaurantTimeZone, wholeMoney } from '@/lib/region';
 import { withUsableOptions } from '@/lib/option-groups';
 import { menuThumb, precacheMenuImages } from '@/lib/menuImages';
 import { partyView, serveUpdate, tableParties } from '@/lib/waiter-logic';
@@ -96,8 +96,8 @@ export default function useWaiterFloor({ restaurantId, restaurant, staff, on }) 
     const tables = useMemo(() => (tablesQ.data || NONE).map((t) => ({ ...t, ...doing.tables[t.id]?.patch })), [tablesQ.data, doing.tables]);
     const orders = useMemo(() => bills.map((o) => ({ ...o, ...doing.orders[o.id]?.patch })), [bills, doing.orders]);
     const parties = useMemo(
-        () => tableParties(tables).map((p) => partyView(p, orders, { now, stations, menuById })),
-        [tables, orders, now, stations, menuById],
+        () => tableParties(tables).map((p) => partyView(p, orders, { now, stations, menuById, restaurant, wholeMoney: wholeMoney(restaurant) })),
+        [tables, orders, now, stations, menuById, restaurant],
     );
 
     /** Record that food went to the table. Returns how to take it back. */

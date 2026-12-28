@@ -28,6 +28,8 @@ import POSKitchenStationSettings from '@/components/pos/POSKitchenStationSetting
 import POSSetupNotices from '@/components/pos/POSSetupNotices.jsx';
 import POSReceiptDetailsSettings from '@/components/pos/POSReceiptDetailsSettings.jsx';
 import POSTipSettings from '@/components/pos/POSTipSettings.jsx';
+import ServiceChargeSettings from '@/components/pos/ServiceChargeSettings';
+import useFreshServiceRate from '@/lib/useFreshServiceRate';
 import POSSoundSettings from '@/components/pos/POSSoundSettings.jsx';
 import POSQuickSaleSettings from '@/components/pos/POSQuickSaleSettings.jsx';
 import POSPermissionSettings from '@/components/pos/POSPermissionSettings.jsx';
@@ -417,6 +419,7 @@ export default function POSDashboard() {
         })();
         return () => { cancelled = true; };
     }, [activeTab, restaurant?.id]);
+    useFreshServiceRate(restaurant, (patch) => setRestaurant((r) => ({ ...r, ...patch })));
     const cartSubtotal = cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
     const cartTotal = discount ? Math.max(0, cartSubtotal - discount.amount) : cartSubtotal;
 
@@ -921,6 +924,7 @@ export default function POSDashboard() {
                             <POSKitchenStationSettings restaurantId={restaurant.id} restaurant={restaurant} />
                             <POSReceiptDetailsSettings restaurantId={restaurant.id} restaurant={restaurant} />
                             <POSTipSettings restaurantId={restaurant.id} restaurant={restaurant} />
+                            <ServiceChargeSettings restaurantId={restaurant.id} restaurant={restaurant} onSaved={(patch) => setRestaurant(r => ({ ...r, ...patch }))} />
                         </div>
                     </div>
                 )}

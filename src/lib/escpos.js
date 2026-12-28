@@ -2,7 +2,7 @@ import { formatMoney } from './money.js';
 import { PRINTER_TEXT_INIT, encodePrinterText, printerTextWidth } from './printer-text.js';
 import { needsPicture, pictureColumns, pictureLine, VALUE_MARK } from './printer-picture.js';
 import { getRestaurantTimeZone } from './region.js';
-import { receiptPaymentLines } from './receipt-payment.js';
+import { receiptPaymentLines, receiptTotal } from './receipt-payment.js';
 /**
  * Client-side ESC/POS byte builders — ported from the networkPrint backend function.
  * Generates raw ESC/POS command bytes for thermal printers, used by QZ Tray
@@ -337,8 +337,10 @@ export function buildReceiptBytes(order, restaurant, config, openCashDrawer = fa
             line('-');
         }
 
+        const pay = receiptTotal(order);
+        if (pay.service > 0) add(`${rPad(pay.label, formatMoney(pay.service, restaurant), W)}\n`);
         add(cmd.boldOn, cmd.doubleHeight, cmd.alignCenter);
-        add(`TOTAL: ${formatMoney((order.total || 0), restaurant)}\n`);
+        add(`TOTAL: ${formatMoney(pay.total, restaurant)}\n`);
         add(cmd.normal, cmd.boldOff, cmd.alignLeft);
 
         if (!isMinimal) {
@@ -450,11 +452,17 @@ export function buildEODBytes(restaurant, stats, reportDate, config = {}) {
         if (stats.tips.cash > 0) rPadLine('  Cash tips:', cash(stats.tips.cash));
         if (stats.tips.card > 0) rPadLine('  Card tips:', cash(stats.tips.card));
     }
+    if (stats.service?.total > 0) {
+        add('Service charge, not in sales:\n');
+        if (stats.service.cash > 0) rPadLine('  Paid in cash:', cash(stats.service.cash));
+        if (stats.service.card > 0) rPadLine('  Paid by card:', cash(stats.service.card));
+    }
     line('-');
 
     add(cmd.boldOn, 'CASH SUMMARY\n', cmd.boldOff);
     rPadLine('Cash sales:', cash(stats.cashTotal));
     if (stats.tips?.cash > 0) rPadLine('Cash tips:', cash(stats.tips.cash));
+    if (stats.service?.cash > 0) rPadLine('Service charge:', cash(stats.service.cash));
     rPadLine('Cash taken:', cash(stats.cashTaken));
     line('-');
 

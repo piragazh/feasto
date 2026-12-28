@@ -1,7 +1,7 @@
 import { formatMoney } from '@/lib/money';
 import { needsPicture, pictureLine, VALUE_MARK } from '@/lib/printer-picture';
 import { PRINTER_TEXT_INIT, encodePrinterText } from '@/lib/printer-text';
-import { receiptPaymentLines } from '@/lib/receipt-payment';
+import { receiptPaymentLines, receiptTotal } from '@/lib/receipt-payment';
 // Bluetooth Thermal Printer Service
 // Supports dual printers (A/B), heartbeat monitoring, auto-reconnect
 
@@ -383,9 +383,14 @@ export class PrinterService {
                 }
             }
 
+            const pay = receiptTotal(order);
+            if (pay.service > 0) {
+                const charge = formatMoney(pay.service, restaurant);
+                await this.sendText(`${pay.label}${' '.repeat(Math.max(1, lineWidth - pay.label.length - charge.length))}${charge}\n`);
+            }
             await this.sendCommand(cmd.boldOn);
             if (config.template === 'itemized') await this.sendCommand(cmd.doubleHeight);
-            const total = `${formatMoney((order.total || 0), restaurant)}`;
+            const total = `${formatMoney(pay.total, restaurant)}`;
             await this.sendText(`TOTAL:${' '.repeat(Math.max(1, lineWidth - 6 - total.length))}${total}\n`);
             await this.sendCommand(cmd.normal);
             await this.sendCommand(cmd.boldOff);

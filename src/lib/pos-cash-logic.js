@@ -56,7 +56,7 @@ export function cashTakenForOrder(order) {
     if (order.payment_method !== 'cash') return { cash: 0, legacy_split: false };
     const looksSplit = /\bcard\s*:\s*(?:£|Rs\b)/i.test(String(order.notes || ''));
     if (looksSplit) return { cash: 0, legacy_split: true };
-    return { cash: r2(Number(order.total || 0) + Number(order.tip_amount || 0)), legacy_split: false };
+    return { cash: r2(Number(order.total || 0) + Number(order.tip_amount || 0) + Number(order.service_charge || 0)), legacy_split: false };
 }
 
 /**
@@ -69,7 +69,7 @@ export function moneyToGiveBack(order) {
     if (!order || isUnpaid(order) || order.order_source === 'third_party' || String(order.payment_intent_id || '').startsWith('pi_')) return { cash: 0, card: 0 };
     const recorded = order.cash_amount !== undefined && order.cash_amount !== null && order.card_amount !== undefined && order.card_amount !== null;
     if (recorded) return { cash: r2(order.cash_amount), card: r2(order.card_amount) };
-    const all = r2(Number(order.total || 0) + Number(order.tip_amount || 0));
+    const all = r2(Number(order.total || 0) + Number(order.tip_amount || 0) + Number(order.service_charge || 0));
     return order.payment_method === 'cash' ? { cash: all, card: 0 } : { cash: 0, card: all };
 }
 

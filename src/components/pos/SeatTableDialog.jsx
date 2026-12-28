@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { PosButton, PosSectionLabel } from './POSUIKit';
 import { seatPatch, SEATING_RESET, minutesSeated, formatSeated } from '@/lib/pos-table-logic';
+import { percentText } from '@/lib/service-charge';
 import { saveTable } from '@/lib/tillTables';
 import { staffErrorMessage } from '@/lib/function-errors';
 
@@ -15,7 +16,7 @@ import { staffErrorMessage } from '@/lib/function-errors';
  * Same flow as Toast / Lightspeed: the host seats, the table timer starts, and
  * the server rings the order against a table that is already marked occupied.
  */
-export default function SeatTableDialog({ open, onClose, table, onSeated, onStartOrder, isDark = true }) {
+export default function SeatTableDialog({ open, onClose, table, onSeated, onStartOrder, serviceRate = 0, isDark = true }) {
     const v2 = usePosV2();
     const seated = table?.status === 'occupied' && !!table?.seated_at;
     const [size, setSize] = useState(() => Math.min(Number(table?.capacity) || 2, 2) || 2);
@@ -72,6 +73,10 @@ export default function SeatTableDialog({ open, onClose, table, onSeated, onStar
                         {seated && ` · ${table.party_size || '?'} seated ${formatSeated(minutesSeated(table))} ago`}
                     </p>
                 </DialogHeader>
+
+                {serviceRate > 0 && (
+                    <p role="note" className="rounded-xl p-3 text-base font-bold pos-tone-info">A {percentText(serviceRate)} service charge is added at this table. Tell the guests before they order.</p>
+                )}
 
                 {seated ? (
                     <div className="space-y-3">

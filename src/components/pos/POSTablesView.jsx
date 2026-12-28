@@ -19,6 +19,8 @@ import { useMoney } from '@/lib/MoneyContext';
 import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue, joinedTables, joinedName, joinedBill, minutesSeated, seatedTone, formatSeated, floorSummary, wantsBill } from '@/lib/pos-table-logic';
 import { isHeldItem, waitingToBeServed } from '@/lib/kds-board';
 import WantsBill from './WantsBill';
+import { billWithService, partyChargeRate, percentText, tableChargeRate } from '@/lib/service-charge';
+import { getRegion } from '@/lib/region';
 import { printForKitchen } from '@/lib/waiterSend';
 import SeatTableDialog from './SeatTableDialog';
 import { usePosStaff } from '@/lib/PosStaffContext';
@@ -46,8 +48,12 @@ function JoinedLine({ others, v2, short = false }) {
     );
 }
 
+/** On a table's tile: a service charge is added here. */
+const ServiceMark = ({ percent, v2 }) => <p className={`${v2 ? 'text-pos-muted' : 'text-accent-400'} text-[11px] font-bold leading-tight`}>+{percentText(percent)} service</p>;
+
 export default function POSTablesView({ restaurantId, posTheme = 'dark', restaurant = null, onStartOrder = null }) {
-    const { money } = useMoney();
+    const { money, country } = useMoney();
+    const { wholeMoney } = getRegion(country);
     // This view was hardcoded dark (text-white / bg-gray-800), so the whole
     // Tables tab stayed dark when the operator switched the POS to light mode.
     const isDark = posTheme === 'dark';
@@ -272,6 +278,8 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     const partyTables = (table) => joinedTables(tables, tables.find(tb => tb.id === table.id) || table);
     const partyOrders = (table) => joinedBill(tables, tables.find(tb => tb.id === table.id) || table, tableOrders);
     const joinedTo = (table) => partyTables(table).slice(1);
+    // What the guests will pay: the food, and the table's service charge.
+    const billOf = (table) => billWithService(tableAmountDue(partyOrders(table)), partyTables(table), restaurant, wholeMoney);
 
     // New design: a table takes its status colour the way a menu tile takes its
     // category's (pos-tint-*). Free green, in use orange, booked blue, to clean amber.
@@ -349,6 +357,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     ticketTitle={joinedName(party)}
                     cart={allItems}
                     cartTotal={total}
+                    serviceRate={partyChargeRate(party, restaurant)}
                     skipOrderCreation
                     existingOrderIds={ordersForTable.map(o => o.id)}
                     onSettleBill={(payment) => settleBill(payment, party)}
@@ -369,7 +378,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
     if (viewingTable && !showPayment) {
         const party = partyTables(viewingTable);
         const ordersForTable = partyOrders(viewingTable);
-        const total = tableAmountDue(ordersForTable);
+        const { total, service, percent } = billOf(viewingTable);
         const seats = party.reduce((n, tb) => n + (Number(tb.capacity) || 0), 0);
         const otherTables = tables.filter(tb => tb.id !== viewingTable.id && tb.is_active !== false);
 
@@ -520,6 +529,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     <div>
                         <p className={`${t.textSub} text-xs ${v2 ? 'font-extrabold uppercase tracking-wider' : 'font-semibold uppercase tracking-wide'}`}>Amount due</p>
                         <p className={`${t.text} ${v2 ? 'text-4xl font-extrabold tracking-tight' : 'text-3xl font-bold'} tabular-nums leading-none mt-1`}>{money(total)}</p>
+                        {service > 0 && <p className={`${t.textSub} mt-1.5 text-sm font-semibold`}>With {money(service)} service charge ({percentText(percent)})</p>}
                     </div>
                     <div className="flex items-center gap-3">
                     {/* More for the same table: a new order on the same bill, with its
@@ -748,7 +758,8 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     {tables.map((table, idx) => {
                         const pos = positionOf(table, { x: (idx % 6) * 110 + 20, y: Math.floor(idx / 6) * 110 + 20 });
                         const orders = partyOrders(table);
-                        const total = tableAmountDue(orders);
+                        const { total } = billOf(table);
+                        const rate = tableChargeRate(table, restaurant);
                         const hasOrders = orders.length > 0;
                         const w = (table.shape === 'rect') ? 130 : TABLE_W;
                         // A 90px tile holds the name and three lines above the gear button. What it
@@ -759,7 +770,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                         const seated = minutesSeated(table, now) != null;
                         const fits = new Set([
                             joined && 'joined', 'state', bill && 'bill', hasOrders && foodReady && 'ready', seated && 'seats',
-                            table.assigned_server && 'server', hasOrders && !joined && 'orders', !hasOrders && table.status !== 'needs_cleaning' && 'seats',
+                            table.assigned_server && 'server', hasOrders && !joined && 'orders', rate > 0 && 'service', !hasOrders && table.status !== 'needs_cleaning' && 'seats',
                         ].filter(Boolean).slice(0, 3));
 
                         return (
@@ -807,6 +818,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                 ) : (
                                     <p className={`${v2 ? 'pos-tile-ink text-xs font-bold' : `${t.textSub} text-[11px]`} capitalize text-center leading-tight mt-0.5`}>{table.status?.replace('_', ' ')}</p>
                                 )}
+                                {fits.has('service') && <ServiceMark percent={rate} v2={v2} />}
                                 {fits.has('seats') && <SeatedLine table={table} />}
                             </div>
                         );
@@ -827,7 +839,8 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                     <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
                         {tables.map(table => {
                             const orders = partyOrders(table);
-                            const total = tableAmountDue(orders);
+                            const { total } = billOf(table);
+                            const rate = tableChargeRate(table, restaurant);
                             const hasOrders = orders.length > 0;
 
                             return (
@@ -865,6 +878,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                                             <p className={`${v2 ? 'pos-tile-ink text-base font-bold' : `${t.textSub} text-[11px]`} capitalize`}>{table.status?.replace('_', ' ')}</p>
                                         )}
                                         <SeatedLine table={table} />
+                                        {rate > 0 && <ServiceMark percent={rate} v2={v2} />}
                                     </div>
                                 </div>
                             );
@@ -877,6 +891,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                 <SeatTableDialog
                     open={!!seatingTable}
                     table={seatingTable}
+                    serviceRate={partyChargeRate(partyTables(seatingTable), restaurant)}
                     isDark={isDark}
                     onClose={() => setSeatingTable(null)}
                     onSeated={() => { refetchTables(); }}

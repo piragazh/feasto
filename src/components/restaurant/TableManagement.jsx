@@ -1,3 +1,4 @@
+import ServiceChargeSettings from '@/components/pos/ServiceChargeSettings';
 import React, { useState, useRef } from 'react';
 import useTableDrag from '@/components/pos/useTableDrag';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -125,6 +126,8 @@ export default function TableManagement({ restaurantId }) {
                     </Button>
                 </div>
             </div>
+
+            <ServiceChargeSettings restaurantId={restaurantId} restaurant={restaurant} />
 
             {/* QR ordering switch */}
             <div className={`flex items-center justify-between gap-4 p-3 rounded-xl border ${

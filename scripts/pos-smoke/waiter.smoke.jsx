@@ -106,6 +106,14 @@ describe('taking an order', () => {
     expect(tile(1).textContent).not.toMatch(/not sent/);
   });
 
+  it('a table with a service charge says so before the order, and on the bill', async () => {
+    setCase('service'); await start({ restaurant: { service_charge_percent: 10 }, tables: { t1: { service_charge: true } } });
+    expect(tile(1).textContent).toMatch(/\+10% service/); expect(tile(2).textContent).not.toMatch(/service/);
+    fireEvent.click(tile(1)); await flush(60, 2); expect(shown()).toMatch(/This table has a 10% service charge\. Tell the guests/); await tap(/^2 guests$/, 120);
+    await tap(/^Add Masala Dosai$/); await tap(/See the order/); await tap(/^Send to kitchen$/, 200); await tap(/^Back to tables$/, 150);
+    fireEvent.click(tile(1)); await flush(80, 2); expect(shown()).toMatch(/Bill so far ?with Rs 30\.00 service charge ?Rs 330\.00/);
+  });
+
   it('shows what is sold out, and never what is only sold online', async () => {
     setCase('menu'); await start(); await seatTable1();
     expect(shown()).toMatch(/Panneer Dosai ?Sold out today/);

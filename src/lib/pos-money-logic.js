@@ -336,6 +336,9 @@ export function revenueByTender(order) {
         if (tip > 0) {
             if (order.tip_method === 'card') card -= tip; else cash -= tip;
         }
+        // A table's service charge is handed over with the food, and is not sales either.
+        const service = Number(order.service_charge || 0);
+        if (order.service_charge_method === 'card') card -= service; else cash -= service;
         const r = (n) => Math.max(0, Math.round(n * 100) / 100);
         return { cash: r(cash), card: r(card) };
     }

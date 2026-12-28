@@ -45,6 +45,7 @@ export function dayTakings(orders = [], refunds = refundsGiven(orders)) {
         byMethod[method] = { count: row.count + n, total: r2(row.total + amount) };
     };
     const tips = { cash: 0, card: 0, total: 0 };
+    const service = { cash: 0, card: 0, total: 0 };   // table service charges, beside sales like tips
     let splitCount = 0;
     for (const o of paid) {
         const { cash, card } = revenueByTender(o);
@@ -53,20 +54,25 @@ export function dayTakings(orders = [], refunds = refundsGiven(orders)) {
         if (card > 0) add(WALLETS.includes(o.payment_method) ? o.payment_method : 'card', card);
         const tip = Number(o.tip_amount || 0);
         if (tip > 0) { tips[o.tip_method === 'card' ? 'card' : 'cash'] += tip; tips.total += tip; }
+        const charge = Number(o.service_charge || 0);
+        if (charge > 0) { service[o.service_charge_method === 'card' ? 'card' : 'cash'] += charge; service.total += charge; }
     }
     const back = { count: refunds.length, total: 0, cash: 0, card: 0, list: refunds };
     for (const r of refunds) {
         const tip = Number(r.tip || 0);
         const onCard = r.order?.tip_method === 'card';
-        const cash = r2(Number(r.cash || 0) - (onCard ? 0 : tip));
-        const card = r2(Number(r.card || 0) - (onCard ? tip : 0));
+        const charge = Number(r.service || 0);
+        const chargeOnCard = r.order?.service_charge_method === 'card';
+        const cash = r2(Number(r.cash || 0) - (onCard ? 0 : tip) - (chargeOnCard ? 0 : charge));
+        const card = r2(Number(r.card || 0) - (onCard ? tip : 0) - (chargeOnCard ? charge : 0));
         if (cash) add('cash', -cash, 0);
         if (card) add('card', -card, 0);
         if (tip > 0) { tips[onCard ? 'card' : 'cash'] -= tip; tips.total -= tip; }
+        if (charge > 0) { service[chargeOnCard ? 'card' : 'cash'] -= charge; service.total -= charge; }
         back.total += Number(r.amount || 0); back.cash += cash; back.card += card;
     }
     for (const k of ['total', 'cash', 'card']) back[k] = r2(back[k]);
-    for (const k of Object.keys(tips)) tips[k] = r2(tips[k]);
+    for (const k of Object.keys(tips)) { tips[k] = r2(tips[k]); service[k] = r2(service[k]); }
     const cashTotal = byMethod.cash?.total || 0;
 
     return {
@@ -80,9 +86,10 @@ export function dayTakings(orders = [], refunds = refundsGiven(orders)) {
         byMethod,
         splitCount,
         tips,
+        service,
         cashTotal,                             // cash SALES
         cardTotal: r2(Object.entries(byMethod).reduce((s, [m, row]) => (m === 'cash' ? s : s + row.total), 0)),
-        cashTaken: r2(cashTotal + tips.cash),  // cash handed over, tips included
+        cashTaken: r2(cashTotal + tips.cash + service.cash),  // cash handed over, tips and service charges included
         unpaid: { ...sumOf(owed), tables: sumOf(owed.filter(o => o.order_type === 'dine_in')), others: sumOf(owed.filter(o => o.order_type !== 'dine_in')) },
         cancelled: orders.filter(o => o.status === 'cancelled'),
         refunded: orders.filter(o => ['refunded', 'refund_requested'].includes(o.status)),

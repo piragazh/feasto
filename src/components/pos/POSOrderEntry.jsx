@@ -46,6 +46,7 @@ import { getRestaurantTimeZone } from '@/lib/region';
 import { useMoney } from '@/lib/MoneyContext';
 import { menuThumb, precacheMenuImages } from '@/lib/menuImages';
 import { settleTableBill } from '@/lib/settleTable';
+import { partyChargeRate } from '@/lib/service-charge';
 import { loadTables, refreshTillTables, saveTable, useTableBills } from '@/lib/tillTables';
 import { noteTillNumbers, readyTillNumbers, takeTillNumber } from '@/lib/tillNumbers';
 import { itemColor } from '@/lib/posTileColors';
@@ -410,7 +411,9 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                 document.querySelector('[data-pos-search]')?.focus();
                 return;
             }
-            if (e.key === 'Enter' && optimisticCart.length > 0) {
+            // Not in Dine In, which has no Charge button: the food goes to a table first,
+            // or it is paid without the table's service charge.
+            if (e.key === 'Enter' && optimisticCart.length > 0 && orderType !== 'dine_in') {
                 e.preventDefault();
                 setShowPayment(true);
                 return;
@@ -425,7 +428,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [searchQuery, showPayment, customizationOpen, optimisticCart.length, categories]);
+    }, [searchQuery, showPayment, customizationOpen, optimisticCart.length, categories, orderType]);
 
     // Per-device grid density (see POSMenuGrid). Read once; the settings screen
     // reloads the POS when it changes, like light/dark.
@@ -734,7 +737,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                 {!newDesign && <div className="flex items-center justify-between mb-4">
                     <div>
                         <h2 className={`${t.text} font-bold text-xl`}>{joinedName(party)}</h2>
-                        <p className={`${t.textSub} text-xs`}>Payment · {money(total)}</p>
+                        <p className={`${t.textSub} text-xs`}>Payment</p>
                     </div>
                     <div className="flex gap-2">
                         <button onClick={() => setSplitBillOpen(true)} className="px-4 py-2 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 text-purple-400 text-sm font-semibold rounded-xl transition-colors flex items-center gap-2">
@@ -750,8 +753,8 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                             <Scissors className="h-5 w-5" aria-hidden="true" /> Split bill
                         </button>
                     )}
-                    cart={ordersForTable.flatMap(o => o.items || [])} cartTotal={total} onPaymentComplete={handlePaymentComplete} onBackToCart={() => { setShowPayment(false); setViewMode('tables'); }} posTheme={posTheme} restaurant={restaurant} restaurantId={restaurantId} restaurantName={restaurant?.name} skipOrderCreation={true} existingOrderIds={ordersForTable.map(o => o.id)} onSettleBill={settleBill} />
-                {splitBillOpen && <SplitBillDialog open orders={ordersForTable} title={joinedName(party)} country={restaurant?.country} onClose={() => setSplitBillOpen(false)} isDark={isDark} />}
+                    cart={ordersForTable.flatMap(o => o.items || [])} cartTotal={total} serviceRate={partyChargeRate(party, restaurant)} onPaymentComplete={handlePaymentComplete} onBackToCart={() => { setShowPayment(false); setViewMode('tables'); }} posTheme={posTheme} restaurant={restaurant} restaurantId={restaurantId} restaurantName={restaurant?.name} skipOrderCreation={true} existingOrderIds={ordersForTable.map(o => o.id)} onSettleBill={settleBill} />
+                {splitBillOpen && <SplitBillDialog open orders={ordersForTable} serviceRate={partyChargeRate(party, restaurant)} title={joinedName(party)} country={restaurant?.country} onClose={() => setSplitBillOpen(false)} isDark={isDark} />}
             </div>
         );
     }
@@ -766,7 +769,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                         <button onClick={() => setViewMode('entry')} className="px-4 py-2 bg-accent-500/10 hover:bg-accent-500/20 border border-accent-500/30 text-accent-400 text-sm font-semibold rounded-xl transition-colors">Back to Orders</button>
                     </div>
                 </div>
-                <FloorPlanView tables={tables} tableOrders={tableOrders} onRefresh={() => { refetchTables(); refetchTableOrders(); }} onTableClick={(table) => { setViewingTable(table); setShowPayment(true); }} />
+                <FloorPlanView tables={tables} tableOrders={tableOrders} restaurant={restaurant} onRefresh={() => { refetchTables(); refetchTableOrders(); }} onTableClick={(table) => { setViewingTable(table); setShowPayment(true); }} />
                 {paymentOverrideDialog}
             </div>
         );
@@ -776,7 +779,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         return (
             <>
             <POSTablesGrid
-                t={t} isDark={isDark} tables={tables} tableOrders={tableOrders}
+                t={t} isDark={isDark} tables={tables} tableOrders={tableOrders} restaurant={restaurant}
                 onBack={() => setViewMode('entry')}
                 onTablePay={(table) => { setViewingTable(table); setShowPayment(true); }}
                 refetchTables={refetchTables} refetchTableOrders={refetchTableOrders}

@@ -50,11 +50,12 @@ for (let n = 0; n < 60000; n++) {
     const discount = rnd(4) ? 0 : rnd(bill + 1);
     const tip = rnd(3) ? 0 : rnd(bill - discount + 1);
     const card = [0, bill - discount + tip, rnd(bill + tip + 1)][rnd(3)];
-    const rows = splitBill({ bills, discount, tip, card });
-    const owed = bill - discount + tip;
-    const good = sum(rows, 'discount') === discount && sum(rows, 'total') === bill - discount && sum(rows, 'tip') === tip
+    const service = rnd(3) ? 0 : Math.round((bill - discount) * rnd(26) / 100);
+    const rows = splitBill({ bills, discount, tip, service, card });
+    const owed = bill - discount + tip + service;
+    const good = sum(rows, 'discount') === discount && sum(rows, 'total') === bill - discount && sum(rows, 'tip') === tip && sum(rows, 'service') === service
         && sum(rows, 'card') === Math.min(card, owed) && sum(rows, 'cash') + sum(rows, 'card') === owed
-        && rows.every((r) => [r.discount, r.total, r.tip, r.card, r.cash].every((x) => Number.isInteger(x) && x >= 0) && r.cash + r.card === r.total + r.tip);
+        && rows.every((r) => [r.discount, r.total, r.tip, r.service, r.card, r.cash].every((x) => Number.isInteger(x) && x >= 0) && r.cash + r.card === r.total + r.tip + r.service && Math.max(r.card, r.cash) >= Math.min(r.service, r.total));
     if (!good) { if (!bad++) console.log('  first bad split', JSON.stringify({ bills, discount, tip, card, rows })); }
 }
 ck('60,000 random bills: every penny lands on exactly one order', bad === 0, `${bad} wrong`);
@@ -76,7 +77,8 @@ let couponSubtotal;
 const reset = (user = till) => {
     failUpdates = null;
     db = {
-        Restaurant: [UK, LK], RestaurantManager: [{ user_email: 'till@x', is_active: true, restaurant_ids: ['uk', 'lk'] }], PosAuditLog: [],
+        Restaurant: [UK, LK], RestaurantTable: [{ id: 't1', restaurant_id: 'lk' }, { id: 't7', restaurant_id: 'lk' }, { id: 't2', restaurant_id: 'uk' }],
+        RestaurantManager: [{ user_email: 'till@x', is_active: true, restaurant_ids: ['uk', 'lk'] }], PosAuditLog: [],
         Coupon: [{ id: 'c1', code: 'TEN', usage_count: 3 }, { id: 'c2', code: 'REWARD', loyalty_owner: 'phone:07123456789' }],
         Order: [
             { id: 'a', restaurant_id: 'lk', table_id: 't1', table_number: 'Table 1', order_type: 'dine_in', order_source: 'pos', status: 'preparing', payment_method: 'cash', payment_status: 'pending_payment', total: 1200, subtotal: 1200, staff_id: 's9', staff_name: 'Waiter' },
@@ -143,6 +145,45 @@ ck('sending it again finishes the bill to the penny', r.success && tot('total') 
 
 reset(); let once2 = true; failUpdates = (id) => id === 'b' && once2 && !(once2 = false); r = await call(lk());
 ck('one blip while saving is retried without anyone noticing', r.success && get('b').status === 'delivered');
+
+// ── 3. Service charge ─────────────────────────────────────────────────────────
+const marked = (f) => fs.readFileSync(path.join(root, f), 'utf8').match(/\/\/ service-charge:start[\s\S]*?\/\/ service-charge:end/)?.[0];
+ck('the service charge rules are the same on the till and the server', !!marked('src/lib/service-charge.js') && marked('src/lib/service-charge.js') === marked('base44/functions/posSettleTable/entry.ts'));
+const premium = (over = {}) => { reset(); LK.service_charge_percent = 10; Object.assign(db.RestaurantTable[0], { service_charge: true, ...over }); };
+const session = async (p) => { const b = btoa(JSON.stringify(p)); const k = await webcrypto.subtle.importKey('raw', new TextEncoder().encode(SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']); return `${b}.${Buffer.from(await webcrypto.subtle.sign('HMAC', k, new TextEncoder().encode(b))).toString('hex')}`; };
+const all = (k) => Math.round([get('a'), get('b')].reduce((x, o) => x + (o[k] || 0), 0) * 100) / 100;
+premium(); r = await call(lk({ service_charge: 153, service_charge_percent: 10 }));
+ck('10% at a premium table: beside the food, in the drawer, not in sales', r.success && r.paid === 1683 && r.service_charge === 153 && all('total') === 1530 && all('service_charge') === 153 && all('cash_amount') === 1683
+    && get('a').service_charge_percent === 10 && get('a').service_charge_method === 'cash' && revenueByTender(get('a')).cash === 1200 && cashTakenForOrder(get('a')).cash + cashTakenForOrder(get('b')).cash === 1683, JSON.stringify(r));
+ck('and it is in the owner\'s record', db.PosAuditLog.some((l) => l.action === 'table.payment_taken' && /includes Rs 153\.00 service charge/.test(l.detail)));
+premium(); r = await call(lk({ service_charge: 138, discount: 153, discount_reason_code: 'other', card_amount: 1515 }));
+ck('worked out after the discount, in whole rupees, on the card', r.success && r.paid === 1515 && all('total') === 1377 && all('card_amount') === 1515 && get('a').service_charge_method === 'card' && revenueByTender(get('a')).card + revenueByTender(get('b')).card === 1377, JSON.stringify(r));
+for (const [name, body] of [['less', { service_charge: 100 }], ['more', { service_charge: 500 }], ['none', { service_charge: 0 }]]) { premium(); r = await call(lk(body)); ck(`${name} than the table's charge is refused`, r.status === 409 && r.code === 'BILL_CHANGED' && get('a').payment_status === 'pending_payment', JSON.stringify(r)); }
+premium({ service_charge: false }); r = await call(lk({ service_charge: 153 }));
+ck('refused at an ordinary table', r.status === 409 && get('a').payment_status === 'pending_payment');
+premium(); r = await call(lk());
+ck('a till page from before still takes payment, with none', r.success && r.paid === 1530 && !('service_charge' in get('a')));
+premium({ service_charge_percent: 15 }); get('b').table_id = 't7'; r = await call(lk({ table_id: undefined, table_ids: ['t7', 't1'], service_charge: 230, service_charge_percent: 15 }));
+ck('joined tables: the highest rate, on the whole bill', r.success && r.paid === 1760, JSON.stringify(r));
+premium(); r = await call(lk({ service_charge: 153, bill_total: 1530, paid_at: new Date(Date.now() - 3600000).toISOString() })); ck('paid with no internet: saved', r.success && all('service_charge') === 153);
+premium({ service_charge: false }); r = await call(lk({ service_charge: 153, service_charge_percent: 10, paid_at: new Date(Date.now() - 3600000).toISOString() })); ck('even if it was switched off since', r.success && all('service_charge') === 153);
+premium(); r = await call(lk({ service_charge: 900, paid_at: new Date(Date.now() - 3600000).toISOString() })); ck('but never a silly amount', r.status === 409);
+const waiter = await session({ staff_id: 'w', staff_name: 'Wani', role: 'cashier', restaurant_id: 'lk' }), boss = await session({ staff_id: 'm', staff_name: 'Mala', role: 'manager', restaurant_id: 'lk' });
+const ok = await session({ kind: 'override', permission: 'discount.over_limit', restaurant_id: 'lk', approver_id: 'm', approver_name: 'Mala', exp: new Date(Date.now() + 60000).toISOString() });
+const wrong = await session({ kind: 'override', permission: 'order.void', restaurant_id: 'lk', approver_id: 'm', approver_name: 'Mala' });
+const none = { service_charge: 0, service_charge_off: true, service_charge_off_reason: 'Guest complaint' };
+premium(); r = await call(lk({ ...none, staff_session: waiter })); ck('a cashier can not take it off', r.status === 403 && r.requires_override && get('a').payment_status === 'pending_payment');
+r = await call(lk({ ...none, staff_session: waiter, service_charge_override: wrong })); ck('nor with approval for something else', r.status === 403);
+r = await call(lk({ ...none, staff_session: waiter, service_charge_override: ok })); let gone = db.PosAuditLog.find((l) => l.action === 'service_charge.remove');
+ck('with a manager\'s approval, and both names are recorded', r.success && r.paid === 1530 && gone?.outcome === 'overridden' && gone.staff_name === 'Wani' && gone.authorised_by_name === 'Mala' && gone.amount === 153 && gone.reason === 'Guest complaint', JSON.stringify(gone));
+const other = await session({ kind: 'override', permission: 'discount.over_limit', order_id: 'zz', restaurant_id: 'lk', approver_id: 'm', approver_name: 'Mala' }), old = await session({ kind: 'override', permission: 'discount.over_limit', order_id: 'a', restaurant_id: 'lk', approver_id: 'm', approver_name: 'Mala', exp: new Date(Date.now() - 3600000).toISOString() });
+premium(); r = await call(lk({ ...none, staff_session: waiter, service_charge_override: other })); ck('approval for another bill does not count', r.status === 403);
+r = await call(lk({ ...none, staff_session: waiter, service_charge_override: old })); ck('nor one from an hour ago', r.status === 403);
+premium(); r = await call(lk({ ...none, service_charge_off_reason: ' ', staff_session: boss })); ck('a manager still has to say why', r.status === 400);
+r = await call(lk({ ...none, staff_session: boss })); ck('a manager can take it off', r.success && r.paid === 1530 && db.PosAuditLog.some((l) => l.action === 'service_charge.remove' && l.outcome === 'allowed'));
+premium(); const partly = lk({ service_charge: 153, service_charge_percent: 10, card_amount: 900 }); failUpdates = (id) => id === 'b'; await call(partly); failUpdates = null; r = await call(partly);
+ck('half saved, then finished: to the rupee', r.success && all('service_charge') === 153 && all('card_amount') === 900 && all('cash_amount') === 783, JSON.stringify([get('a'), get('b')]));
+delete LK.service_charge_percent;
 
 reset(); r = await call(lk({ bill_total: 1200 }));
 ck('refused when the bill has changed, and says the new amount', r.status === 409 && r.code === 'BILL_CHANGED' && /Rs 1530\.00/.test(r.error) && get('a').status === 'preparing');

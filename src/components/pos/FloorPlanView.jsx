@@ -6,9 +6,11 @@ import TableActionsDialog from './TableActionsDialog';
 import { useMoney } from '@/lib/MoneyContext';
 import { tableAmountDue, joinedBill, joinedTables } from '@/lib/pos-table-logic';
 import { updateRecord } from '@/lib/restaurantData';
+import { billWithService } from '@/lib/service-charge';
+import { getRegion } from '@/lib/region';
 
-export default function FloorPlanView({ tables, tableOrders, onRefresh, onTableClick }) {
-    const { money } = useMoney();
+export default function FloorPlanView({ tables, tableOrders, restaurant, onRefresh, onTableClick }) {
+    const { money, country } = useMoney();
     const [isDragging, setIsDragging] = useState(null);
     const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
     const [dragMoved, setDragMoved] = useState(false);
@@ -112,7 +114,7 @@ export default function FloorPlanView({ tables, tableOrders, onRefresh, onTableC
             >
                 {tables.map(table => {
                     const orders = joinedBill(tables, table, tableOrders);
-                    const total = tableAmountDue(orders);
+                    const { total } = billWithService(tableAmountDue(orders), joinedTables(tables, table), restaurant, getRegion(country).wholeMoney);
                     const hasOrders = orders.length > 0;
                     const joinedTo = joinedTables(tables, table).slice(1).map(tb => tb.table_number).join(', ');
                     const position = table.position || { x: 0, y: 0 };

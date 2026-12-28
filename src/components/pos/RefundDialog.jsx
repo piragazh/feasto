@@ -51,6 +51,7 @@ export default function RefundDialog({ order, open, onClose, onRefunded, restaur
     const lines = useMemo(() => refundLines(order, wholeMoney), [order, wholeMoney]);
     const before = refundedSoFar(order);
     const tipPaid = Number(order?.tip_amount) || 0;
+    const servicePaid = Number(order?.service_charge) || 0;
     const typed = keypadValue(raw, wholeMoney);
     const items = Object.entries(picked).filter(([, n]) => n > 0).map(([line, quantity]) => ({ line: Number(line), quantity }));
     const ask = { ...(mode === 'all' ? { full: true } : mode === 'items' ? { items } : { amount: typed }), ...(prefer ? { prefer } : {}) };
@@ -132,7 +133,7 @@ export default function RefundDialog({ order, open, onClose, onRefunded, restaur
                 <div className={`px-5 pt-5 pb-3 border-b ${c.line}`}>
                     <DialogTitle className={`${c.text} text-xl font-extrabold flex items-center gap-2`}><Undo2 className="h-6 w-6 text-accent-500" aria-hidden="true" />{given ? 'Refund recorded' : `Refund order ${number}`}</DialogTitle>
                     <DialogDescription className={`${c.sub} text-sm font-semibold mt-1`}>
-                        {given ? `Order ${number}` : `${money((Number(order?.total) || 0) + tipPaid)} paid${tipPaid > 0 ? `, with a ${money(tipPaid)} tip` : ''}${before.amount > 0 ? ` · ${money(before.amount + before.tip)} already refunded` : ''}${order?.guest_name ? ` · ${order.guest_name}` : ''}`}
+                        {given ? `Order ${number}` : `${money((Number(order?.total) || 0) + tipPaid + servicePaid)} paid${tipPaid > 0 ? `, with a ${money(tipPaid)} tip` : ''}${before.amount > 0 ? ` · ${money(before.amount + before.tip + before.service)} already refunded` : ''}${order?.guest_name ? ` · ${order.guest_name}` : ''}`}
                     </DialogDescription>
                 </div>
 
@@ -143,6 +144,7 @@ export default function RefundDialog({ order, open, onClose, onRefunded, restaur
                                 {/cash/.test(words) ? <Banknote className="h-8 w-8 flex-shrink-0" aria-hidden="true" /> : <CreditCard className="h-8 w-8 flex-shrink-0" aria-hidden="true" />}{words}
                             </p>
                         ))}
+                        {given.service > 0 && <p className={`${c.sub} text-sm font-semibold`}>That includes {money(given.service)} of the service charge.</p>}
                         {given.tip > 0 && <p className={`${c.sub} text-sm font-semibold`}>That includes the {money(given.tip)} tip.</p>}
                         {kitchen && <p className={`${c.bad} rounded-xl px-4 py-3 text-base font-bold`}>Tell the kitchen not to make: {given.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}</p>}
                     </div>
@@ -216,7 +218,7 @@ export default function RefundDialog({ order, open, onClose, onRefunded, restaur
                     <div className={`p-4 border-t ${c.line} space-y-3`}>
                         {!online && <p role="alert" className={`${c.give} rounded-xl px-4 py-3 text-sm font-bold flex items-center gap-2`}><WifiOff className="h-5 w-5 flex-shrink-0" aria-hidden="true" />Refunds need the internet. Try again when the connection is back.</p>}
                         {problem && <p role="alert" className={`${c.bad} rounded-xl px-4 py-3 text-sm font-bold`}>{problem}</p>}
-                        {!plan.error && <p className={`${c.text} text-base font-bold`}>{giveText(plan).map((t, i) => (i ? t.replace(/^R/, 'r') : t)).join(', and ')}{plan.tip > 0 ? `, including the ${money(plan.tip)} tip` : ''}.</p>}
+                        {!plan.error && <p className={`${c.text} text-base font-bold`}>{giveText(plan).map((t, i) => (i ? t.replace(/^R/, 'r') : t)).join(', and ')}{plan.service > 0 ? `, including ${money(plan.service)} service charge` : ''}{plan.tip > 0 ? `, including the ${money(plan.tip)} tip` : ''}.</p>}
                         <div className="flex gap-3">
                             <button type="button" onClick={onClose} disabled={busy} className={`h-14 px-6 rounded-xl border text-base font-bold disabled:opacity-50 ${c.btn}`}>Cancel</button>
                             <button type="button" onClick={refund} disabled={!ready} className="h-14 flex-1 rounded-xl bg-red-700 hover:bg-red-800 text-white text-lg font-extrabold flex items-center justify-center gap-2 disabled:opacity-40">

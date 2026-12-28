@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Armchair, CalendarCheck, Clock, ConciergeBell, CookingPot, ReceiptText, RefreshCw, Sparkles, Utensils, WifiOff } from 'lucide-react';
 import { PosEmpty } from '@/components/pos/POSUIKit';
+import { percentText } from '@/lib/service-charge';
 import { gather, isMine, minutesText } from '@/lib/waiter-logic';
 import { Chip, TAP, WaiterScreen, cx } from './WaiterKit';
 
@@ -18,7 +19,7 @@ function TableTile({ view, notSent, small, onOpen }) {
     const short = view.name.length <= 3;
     return (
         <button type="button" onClick={onOpen} data-table-tile={view.name} data-state={view.state}
-            aria-label={`${view.title}. ${view.word}. ${[view.detail, notSent && `${notSent} not sent yet`].filter(Boolean).join('. ')}`}
+            aria-label={`${view.title}. ${view.word}. ${[view.detail, view.servicePercent > 0 && `${percentText(view.servicePercent)} service charge`, notSent && `${notSent} not sent yet`].filter(Boolean).join('. ')}`}
             className={cx(TAP, small ? 'min-h-[128px] p-3' : 'min-h-[150px] p-4', 'min-w-0 rounded-2xl border-2 flex flex-col text-left', tint ? `pos-tint-${tint} pos-tile-tint` : 'bg-pos-surface', !strong && 'border-pos-line')}
             style={strong ? { borderColor: 'rgb(var(--tile-ink))' } : undefined}>
             <span className="flex items-start justify-between gap-2">
@@ -30,6 +31,7 @@ function TableTile({ view, notSent, small, onOpen }) {
                 {notSent
                     ? <span className="mt-1 inline-block rounded-xl px-2 py-1 text-sm font-extrabold bg-red-700 text-white">{notSent} not sent{small ? '' : ' yet'}</span>
                     : <span className={cx('block font-semibold leading-snug', small ? 'text-sm' : 'text-base')}>{view.detail || '\u00a0'}</span>}
+                {view.servicePercent > 0 && <span className={cx('block font-bold leading-snug', small ? 'text-xs' : 'text-sm', tint ? 'pos-tile-ink' : 'text-pos-muted')}>+{percentText(view.servicePercent)} service</span>}
             </span>
         </button>
     );
