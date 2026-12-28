@@ -105,6 +105,12 @@ function printerTextWidth(str) {
 // ── END PRINTER TEXT ─────────────────────────────────────────────────────────
 
 // ── RECEIPT PAYMENT (shared - keep identical in every copy) ──────────────────
+/** How it was paid, by the money taken: a guest's QR order still says "pay at counter" once it is paid. */
+function paidWith(order) {
+    const told = order.payment_method;
+    if (told !== 'pay_at_counter') return told;
+    return Number(order.card_amount) > 0 ? 'card' : Number(order.cash_amount) > 0 ? 'cash' : told;
+}
 /** A table's service charge goes above the total, and is in it: the big figure is what the guests pay. */
 function receiptTotal(order) {
     const service = Math.round(Number(order.service_charge || 0) * 100) / 100, percent = Number(order.service_charge_percent || 0);
@@ -133,7 +139,7 @@ function receiptPaymentLines(order, showCash = true) {
         lines.push([by('card'), card]);
         if (!(tendered > 0)) lines.push([by('cash'), cash]);
     } else {
-        lines.push([`Payment: ${(order.payment_method || 'N/A').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}`]);
+        lines.push([`Payment: ${(paidWith(order) || 'N/A').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}`]);
     }
     // The change matters for cash trade: the customer can check it on the spot,
     // and the paper shows it when the till is counted.

@@ -32,7 +32,7 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 // till-refund:start
 const inPence = (v) => Math.round((Number(v) || 0) * 100);
 const inPounds = (p) => Math.round(p) / 100;
-const RUNG_AT_TILL = ['pos', 'kiosk'];
+const RUNG_AT_TILL = ['pos', 'kiosk', 'qr'];   // paid for at the till: guests who order by the table's QR code pay there too
 const REFUND_REASONS = {
     charged_by_mistake: 'Charged by mistake',
     item_unavailable: 'Item not available',

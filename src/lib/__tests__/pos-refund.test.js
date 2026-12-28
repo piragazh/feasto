@@ -67,6 +67,12 @@ describe('what can be refunded', () => {
         // Old till sales kept the field's default and were paid all the same.
         expect(refundable(order({ payment_status: 'pending_payment', cash_amount: undefined, card_amount: undefined }))).toMatchObject({ ok: true, cash: 7.5 });
     });
+    it('an order the guest made with the table\'s QR code, once it is paid at the till', () => {
+        const qr = { order_source: 'qr', order_type: 'dine_in', payment_method: 'pay_at_counter' };
+        expect(refundable(order({ ...qr, payment_status: 'pending_payment' })).why).toBe('unpaid');
+        expect(planRefund(order({ ...qr, status: 'delivered' }), { full: true })).toMatchObject({ amount: 7.5, cash: 7.5, card: 0, full: true });
+        expect(planRefund(order({ ...qr, status: 'delivered', cash_amount: 0, card_amount: 7.5 }), { full: true })).toMatchObject({ cash: 0, card: 7.5 });
+    });
     it('the kitchen is left with what was not refunded', () => {
         const o = after(order(), planRefund(order(), { items: [{ line: 0, quantity: 1 }, { line: 1, quantity: 1 }] }));
         expect(itemsLeft(o).map(i => [i.name, i.quantity])).toEqual([['Chips', 1]]); expect(itemsLeft(order())).toHaveLength(2);

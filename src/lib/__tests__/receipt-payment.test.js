@@ -18,6 +18,11 @@ describe('how an order was paid, on its receipt', () => {
         const r = print({ payment_method: 'card', card_amount: 33, cash_amount: 0, tip_amount: 3 });
         expect(r).toContain('TOTAL: £30.00'); expect(r).toContain('Tip: £3.00'); expect(r).toContain('Total with tip: £33.00'); expect(r).toContain('Payment: Card');
     });
+    it('a guest\'s QR order says how it was paid, not "pay at counter"', () => {
+        const qr = { payment_method: 'pay_at_counter', payment_status: 'payment_confirmed' };
+        expect(print({ ...qr, cash_amount: 30, card_amount: 0 })).toContain('Payment: Cash'); expect(print({ ...qr, cash_amount: 0, card_amount: 30 })).toContain('Payment: Card');
+        expect(paidByText({ ...qr, total: 30, cash_amount: 30, card_amount: 0 }, money)).toBe('Paid by Cash'); expect(print(qr)).toContain('Payment: Pay At Counter');
+    });
     it('a plain sale prints as it always did', () => {
         const r = print({ card_amount: 0, cash_amount: 30, cash_tendered: 40, change_due: 10 });
         expect(r).toMatch(/Payment: Cash\n-+\nCash Tendered: £40\.00\n.*Change Due: £10\.00/s); expect(r).not.toContain('Tip');
