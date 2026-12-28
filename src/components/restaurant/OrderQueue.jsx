@@ -693,8 +693,7 @@ export default function OrderQueue({ restaurantId, onOrderUpdate }) {
                 onClose={() => setRejectingOrder(null)}
                 onReject={(reason) => handleReject(rejectingOrder.id, reason)}
                 orderNumber={rejectingOrder?.id.slice(-6)}
-                paymentMethod={rejectingOrder?.payment_method}
-                paymentIntentId={rejectingOrder?.payment_intent_id}
+                order={rejectingOrder}
             />
         </div>
     );

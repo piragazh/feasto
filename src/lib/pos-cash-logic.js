@@ -62,10 +62,11 @@ export function cashTakenForOrder(order) {
 /**
  * What to hand back when an order is voided: { cash, card }, tip included.
  * A cash sale was voided with nothing to say its money was still in the drawer;
- * only card ones said so. Paid online is refunded by the server, not the till.
+ * only card ones said so. Paid online is refunded by the server, not the till; an
+ * Uber Eats, Deliveroo or Just Eat order was paid to them, and they refund it.
  */
 export function moneyToGiveBack(order) {
-    if (!order || isUnpaid(order) || String(order.payment_intent_id || '').startsWith('pi_')) return { cash: 0, card: 0 };
+    if (!order || isUnpaid(order) || order.order_source === 'third_party' || String(order.payment_intent_id || '').startsWith('pi_')) return { cash: 0, card: 0 };
     const recorded = order.cash_amount !== undefined && order.cash_amount !== null && order.card_amount !== undefined && order.card_amount !== null;
     if (recorded) return { cash: r2(order.cash_amount), card: r2(order.card_amount) };
     const all = r2(Number(order.total || 0) + Number(order.tip_amount || 0));

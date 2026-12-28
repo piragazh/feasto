@@ -17,6 +17,7 @@ import { useRestaurantTimeZone } from '@/lib/useRestaurantTimeZone';
 import { toast } from 'sonner';
 import { motion } from 'framer-motion';
 import RejectOrderDialog from './RejectOrderDialog';
+import { giveBackText, tellsCustomer } from '@/lib/cancel-money';
 import DriverLocationMap from '@/components/driver/DriverLocationMap';
 import { staffErrorMessage } from '@/lib/function-errors';
 import UberPushWarning from '@/components/pos/UberPushWarning';
@@ -362,10 +363,10 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
         toast.success('Order accepted! Preparing...');
     };
 
-    const handleReject = async (orderId, reason) => {
+    const handleReject = async (order, reason) => {
         try {
             const response = await base44.functions.invoke('rejectOrderWithRefund', {
-                order_id: orderId,
+                order_id: order.id,
                 rejection_reason: reason,
             });
             const result = response?.data;
@@ -377,7 +378,9 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
             } else if (result?.requires_manual_action) {
                 toast.error(result?.message || 'Order rejected but refund needs manual review');
             } else {
-                toast.success('Order rejected and customer notified');
+                const giveBack = giveBackText(order, money);
+                if (giveBack) toast.warning(`Order cancelled. ${giveBack}`, { duration: 30000, closeButton: true });
+                else toast.success(tellsCustomer(order) ? 'Order cancelled and customer notified' : 'Order cancelled');
             }
         } catch (error) {
             const message = staffErrorMessage(error, 'Failed to reject order');
@@ -1262,10 +1265,9 @@ export default function LiveOrders({ restaurantId, onOrderUpdate }) {
             <RejectOrderDialog
                 open={!!rejectingOrder}
                 onClose={() => setRejectingOrder(null)}
-                onReject={(reason) => handleReject(rejectingOrder.id, reason)}
+                onReject={(reason) => handleReject(rejectingOrder, reason)}
                 orderNumber={rejectingOrder?.order_number || rejectingOrder?.id.slice(-6)}
-                paymentMethod={rejectingOrder?.payment_method}
-                paymentIntentId={rejectingOrder?.payment_intent_id}
+                order={rejectingOrder}
                 notDelivered={rejectingOrder?.delivery_problem && !rejectingOrder.driver_id ? rejectingOrder.delivery_problem.reason : ''}
             />
 

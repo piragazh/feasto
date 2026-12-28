@@ -405,7 +405,7 @@ Deno.serve(async (req) => {
             card_paid_flagged_for_review: cardPaid && !refund?.refunded,
             refunded: refund?.refunded === true,
             ...(refund && !refund.refunded ? { refund_error: 'The order is voided, but the automatic refund failed. MealDrop has been alerted - do not refund by hand yet.' } : {}),
-            ...(cardPaid && !stripePaid ? { refund_on_card_machine: true } : {}),
+            ...(cardPaid && !stripePaid && order.order_source !== 'third_party' ? { refund_on_card_machine: true } : {}),
         });
 
     } catch (error) {

@@ -4,7 +4,9 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
-import { AlertCircle, Info, CheckCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle, HandCoins } from 'lucide-react';
+import { useMoney } from '@/lib/MoneyContext';
+import { giveBackText, refundsItself, tellsCustomer } from '@/lib/cancel-money';
 
 const REJECTION_REASONS = [
   "Restaurant is too busy",
@@ -15,10 +17,12 @@ const REJECTION_REASONS = [
   "Other (specify below)"
 ];
 
-export default function RejectOrderDialog({ open, onClose, onReject, orderNumber, paymentMethod, paymentIntentId, notDelivered = '' }) {
+export default function RejectOrderDialog({ open, onClose, onReject, order, orderNumber, notDelivered = '' }) {
+    const { money } = useMoney();
     const [selectedReason, setSelectedReason] = useState(REJECTION_REASONS[0]);
     const [customReason, setCustomReason] = useState('');
-    const isCardPayment = paymentMethod === 'card' && !!paymentIntentId;
+    const giveBack = giveBackText(order, money);
+    const told = tellsCustomer(order);
     // Food that came back: the customer reads the driver's reason, not "too busy".
     const reasons = notDelivered ? [`We could not deliver your order: ${notDelivered.charAt(0).toLowerCase()}${notDelivered.slice(1)}`, REJECTION_REASONS[REJECTION_REASONS.length - 1]] : REJECTION_REASONS;
     const first = reasons[0];
@@ -44,17 +48,23 @@ export default function RejectOrderDialog({ open, onClose, onReject, orderNumber
                         {notDelivered ? 'Cancel' : 'Reject'} order #{orderNumber}
                     </DialogTitle>
                     <DialogDescription>
-                        {notDelivered ? 'Choose what the customer is told. They get a message.' : 'Please select a reason for rejecting this order. The customer will be notified.'}
+                        {told ? (notDelivered ? 'Choose what the customer is told. They get a message.' : 'Please select a reason for rejecting this order. The customer will be notified.') : 'Choose a reason. The customer gets no message for this order: tell them yourself.'}
                     </DialogDescription>
                 </DialogHeader>
                 <div className="space-y-4">
-                    {isCardPayment && (
+                    {giveBack && (
+                        <div role="alert" className="p-4 bg-amber-50 border-2 border-amber-400 rounded flex items-start gap-3">
+                            <HandCoins className="h-6 w-6 text-amber-800 shrink-0" aria-hidden="true" />
+                            <p className="text-base font-bold text-amber-900">This order is paid. {giveBack}</p>
+                        </div>
+                    )}
+                    {refundsItself(order) && (
                         <div className="p-3 bg-blue-50 border border-blue-200 rounded flex items-start gap-2">
                             <CheckCircle className="h-5 w-5 text-blue-600 mt-0.5 shrink-0" />
                             <div>
-                                <p className="text-sm font-semibold text-blue-900">Auto-Refund Enabled</p>
+                                <p className="text-sm font-semibold text-blue-900">Paid online</p>
                                 <p className="text-xs text-blue-800">
-                                    Since this order was paid by card, an automatic refund will be issued immediately upon rejection.
+                                    The refund goes back to the customer by itself.
                                 </p>
                             </div>
                         </div>
