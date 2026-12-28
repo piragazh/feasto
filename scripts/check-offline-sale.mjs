@@ -191,6 +191,14 @@ reset(); { const make = (over) => run('posCreateOrder', { restaurant_id: 'uk', i
   const n1 = (await make({ order_number: 'P-001' })).order?.order_number, a = (await make()).order?.order_number, n2 = (await make({ order_number: 'P-002' })).order?.order_number, b = (await make()).order?.order_number;
   ck("REGRESSION: a waiter's order never takes a number the till is about to use", new Set([n1, a, n2, b]).size === 4 && n1 === 'P-001' && n2 === 'P-002' && a === 'W-001' && b === 'W-002', JSON.stringify([n1, a, n2, b])); }
 
+// ── A phone order to be paid when it is handed over ─────────────────────────────
+for (const fn of ['posCreateOrder', 'syncOfflineOrder']) { reset(); const at = fn === 'posCreateOrder' ? 'saved' : 'synced';
+  const make = async (over) => (await run(fn, { ...sale({ payment_method: 'cash', card_amount: undefined, tip_amount: undefined, order_type: 'collection', guest_name: 'Ann', phone: '0771234567', offline_id: `offline_${Math.random()}`, ...over }) })).order;
+  let x = await make({ pay_on: 'collection' }); ck(`pay on collection, ${at}: owed, and nothing in the drawer`, x?.pay_on === 'collection' && x.payment_status === 'pending_payment' && x.payment_method === 'cash' && cashTakenForOrder(x).cash === 0, JSON.stringify(x));
+  x = await make({ pay_on: 'delivery', order_type: 'delivery', delivery_address: '1 Main St', payment_method: 'card', card_amount: 1200, tip_amount: 50 }); ck(`pay on delivery, ${at}: whatever else was sent, no money has been taken`, x?.pay_on === 'delivery' && x.payment_status === 'pending_payment' && x.payment_method === 'cash' && !x.card_amount && !x.cash_amount && !x.tip_amount, JSON.stringify(x));
+  x = await make({ pay_on: 'never' }); ck(`anything else, ${at}: an ordinary paid sale`, x?.pay_on === undefined && x.payment_status === 'payment_confirmed', JSON.stringify(x));
+  x = await make({ refunds: [{ id: 'x', cash: 5 }], refund_amount: 5, till_refunded: true }); ck(`a sale is never ${at} with a refund on it`, x && !x.refunds && !x.refund_amount && !x.till_refunded, JSON.stringify(x)); }
+
 const good = results.filter(Boolean).length;
 console.log(`${good}/${results.length} offline-sale, discount and coupon checks correct`);
 process.exit(good === results.length ? 0 : 1);

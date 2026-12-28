@@ -16,18 +16,19 @@ import { updateRecord } from '@/lib/restaurantData';
 import { SAVE_TIMEOUT_MS, isConnectionProblem, withTimeout } from '@/lib/tillOffline';
 import { SEATING_RESET, inTableOrder, tableBills } from '@/lib/pos-table-logic';
 import {
-    cacheTables, dropTableChange, getAllPendingTableOrders, getCachedTables, getPendingSettlements, getTableChanges, keepTableChange,
+    cacheTables, dropTableChange, getAllPendingTableOrders, getPendingPhoneOrders, getCachedTables, getPendingSettlements, getTableChanges, keepTableChange,
 } from '@/components/pos/POSOfflineDB';
 
 // ── Orders and paid bills waiting on this till ───────────────────────────────
-let held = { orders: [], paid: new Set() };
+// orders: for tables. phone: to be paid for when handed over. paid: ids of either, paid here.
+let held = { orders: [], phone: [], paid: new Set() };
 const watchers = new Set();
 
 /** Call after keeping, changing or sending a table order or payment. */
 export async function refreshTillTables() {
     try {
-        const [orders, payments] = await Promise.all([getAllPendingTableOrders(), getPendingSettlements()]);
-        held = { orders, paid: new Set(payments.flatMap((r) => r.settlement?.order_ids || [])) };
+        const [orders, phone, payments] = await Promise.all([getAllPendingTableOrders(), getPendingPhoneOrders(), getPendingSettlements()]);
+        held = { orders, phone, paid: new Set(payments.flatMap((r) => r.settlement?.order_ids || [])) };
     } catch { /* no local storage on this device: nothing can be waiting either */ }
     watchers.forEach((fn) => fn(held));
 }
@@ -38,22 +39,23 @@ export function onTillTables(fn) {
     return () => { watchers.delete(fn); };
 }
 
-/** The table orders to show: `openOrders` from the server with this till's own work over them. */
-export function useTableBills(restaurantId, openOrders, refetch) {
+/** What this till holds, kept up until the server's copy of it is on the screen. */
+function useHeld(refetch) {
     const [shown, setShown] = useState(held);
     const refetchRef = useRef(refetch);
     refetchRef.current = refetch;
     useEffect(() => {
         let last = held;
         const watch = async (next) => {
-            const sent = last.orders.filter((o) => !next.orders.some((x) => x.offline_id === o.offline_id));
+            const gone = (key) => last[key].filter((o) => !next[key].some((x) => x.offline_id === o.offline_id));
+            const sent = gone('orders'), sentPhone = gone('phone');
             const settled = [...last.paid].some((id) => !next.paid.has(id));
             const before = last;
             last = next;
-            if (sent.length || settled) {
+            if (sent.length || sentPhone.length || settled) {
                 // Just sent: ours stays up until the server's copy is here, or the
                 // bill would blink off the table - or a paid one back on to it.
-                setShown({ orders: [...next.orders, ...sent], paid: new Set([...before.paid, ...next.paid]) });
+                setShown({ orders: [...next.orders, ...sent], phone: [...next.phone, ...sentPhone], paid: new Set([...before.paid, ...next.paid]) });
                 try { await refetchRef.current?.(); } catch { /* the next poll brings it */ }
             }
             if (last === next) setShown(next);
@@ -62,9 +64,24 @@ export function useTableBills(restaurantId, openOrders, refetch) {
         refreshTillTables();
         return stop;
     }, []);
+    return shown;
+}
+
+/** The table orders to show: `openOrders` from the server with this till's own work over them. */
+export function useTableBills(restaurantId, openOrders, refetch) {
+    const shown = useHeld(refetch);
     return useMemo(
         () => tableBills(openOrders, shown.orders.filter((o) => o.restaurant_id === restaurantId), shown.paid),
         [openOrders, shown, restaurantId],
+    );
+}
+
+/** The same for the Orders board: phone orders to be paid later that are not sent yet, less those paid here. */
+export function usePhoneBills(restaurantId, orders, refetch) {
+    const shown = useHeld(refetch);
+    return useMemo(
+        () => tableBills(orders, shown.phone.filter((o) => o.restaurant_id === restaurantId), shown.paid),
+        [orders, shown, restaurantId],
     );
 }
 

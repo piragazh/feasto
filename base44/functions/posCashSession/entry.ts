@@ -28,13 +28,15 @@ const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 
 // ── Mirrors of the tested logic ────────────────────────────────────────────
 const REVENUE_STATUSES = ['confirmed', 'preparing', 'ready_for_collection', 'out_for_delivery', 'delivered', 'collected'];
-const countsAsRevenue = (o) => REVENUE_STATUSES.includes(o?.status);
+// Refunded in full at the till: the sale counts, and its refund is taken off below.
+const countsAsRevenue = (o) => REVENUE_STATUSES.includes(o?.status) || (o?.status === 'refunded' && o.refunds?.length > 0);
 const isUnpaid = (o) => !o?.payment_status || o.payment_status === 'pending_payment' || o.payment_status === 'failed_payment';
-// notPaidYet mirrors src/lib/pos-table-logic.js: a table's bill, or an online / kiosk / QR cash order not handed over yet.
+// notPaidYet mirrors src/lib/pos-table-logic.js: a table's bill, a phone order to be paid when it is
+// handed over (pay_on), or an online / kiosk / QR cash order not handed over yet.
 const HANDED_OVER = ['collected', 'delivered'];
 function notPaidYet(order) {
     if (!order || !isUnpaid(order) || ['cancelled', 'refunded', 'refund_requested'].includes(order.status)) return false;
-    if (order.order_type === 'dine_in') return true;
+    if (order.order_type === 'dine_in' || order.pay_on) return true;
     return !!order.order_source && order.order_source !== 'pos' && !HANDED_OVER.includes(order.status);
 }
 
@@ -58,13 +60,14 @@ function paidAt(order) {
         || (order?.offline_created && order.offline_created_at) || order?.created_date || null;
 }
 
-function expectedCash({ openingFloat = 0, orders = [], movements = [] }) {
+function expectedCash({ openingFloat = 0, orders = [], movements = [], refunds = [] }) {
     let sales = 0, legacySplitCount = 0;
     for (const o of orders) {
         const { cash, legacy_split } = cashTakenForOrder(o);
         sales += cash;
         if (legacy_split) legacySplitCount += 1;
     }
+    const cashRefunds = refunds.reduce((s, r) => s + Number(r?.cash || 0), 0);
     let paidIn = 0, paidOut = 0;
     for (const m of movements) {
         const a = Math.abs(Number(m?.amount || 0));
@@ -72,8 +75,8 @@ function expectedCash({ openingFloat = 0, orders = [], movements = [] }) {
         else if (m?.type === 'paid_out') paidOut += a;
     }
     return {
-        expected: r2(Number(openingFloat || 0) + sales + paidIn - paidOut),
-        cashSales: r2(sales), paidIn: r2(paidIn), paidOut: r2(paidOut), legacySplitCount,
+        expected: r2(Number(openingFloat || 0) + sales - cashRefunds + paidIn - paidOut),
+        cashSales: r2(sales), cashRefunds: r2(cashRefunds), paidIn: r2(paidIn), paidOut: r2(paidOut), legacySplitCount,
     };
 }
 
@@ -116,7 +119,7 @@ function roleHas(rolePermissions, role, permission) {
 
 /** A session as the till may see it WHILE OPEN - with no expected figure. */
 function blindView(s) {
-    const { expected_cash, cash_sales, variance, paid_in, paid_out, ...rest } = s;
+    const { expected_cash, cash_sales, cash_refunds, variance, paid_in, paid_out, ...rest } = s;
     return rest;
 }
 
@@ -282,20 +285,25 @@ Deno.serve(async (req) => {
             const recent = await base44.asServiceRole.entities.Order.filter(
                 { restaurant_id }, '-created_date', 3000,
             );
-            const inSession = recent.filter(o => {
-                const at = paidAt(o);
+            // Single-till shops predate the terminal field; treat an unstamped
+            // order as belonging to till 1.
+            const thisDrawer = (at, terminal) => {
                 const t = at ? new Date(at) : null;
                 if (!t || t < openedAt || t > closedAt) return false;
-                // Single-till shops predate the terminal field; treat an
-                // unstamped order as belonging to till 1.
-                const orderTerm = Number.isInteger(Number(o.terminal)) && Number(o.terminal) > 0 ? Number(o.terminal) : 1;
-                return orderTerm === term;
-            });
+                return (Number.isInteger(Number(terminal)) && Number(terminal) > 0 ? Number(terminal) : 1) === term;
+            };
+            const inSession = recent.filter(o => thisDrawer(paidAt(o), o.terminal));
+            // Refunds given from this drawer, however old the sale (posRefund).
+            const refunded = await base44.asServiceRole.entities.Order.filter(
+                { restaurant_id, till_refunded: true }, '-last_refund_at', 500,
+            );
+            const refunds = (refunded || []).filter(countsAsRevenue).flatMap(o => o.refunds || []).filter(r => thisDrawer(r?.at, r?.terminal));
 
             const calc = expectedCash({
                 openingFloat: open.opening_float,
                 orders: inSession,
                 movements: open.movements || [],
+                refunds,
             });
             const variance = r2(counted - calc.expected);
             const needsSignOff = Math.abs(variance) > SIGN_OFF_TOLERANCE;
@@ -308,6 +316,7 @@ Deno.serve(async (req) => {
                 counted_denominations: body.counted_denominations || undefined,
                 expected_cash: calc.expected,
                 cash_sales: calc.cashSales,
+                cash_refunds: calc.cashRefunds,
                 paid_in: calc.paidIn,
                 paid_out: calc.paidOut,
                 variance,
@@ -323,6 +332,7 @@ Deno.serve(async (req) => {
                     `Counted ${P}${r2(counted).toFixed(2)}, expected ${P}${calc.expected.toFixed(2)}`,
                     `${variance < 0 ? 'SHORT' : variance > 0 ? 'OVER' : 'exact'} ${P}${Math.abs(variance).toFixed(2)}`,
                     `${inSession.length} orders`,
+                    calc.cashRefunds ? `${P}${calc.cashRefunds.toFixed(2)} refunded in cash` : null,
                     calc.legacySplitCount ? `${calc.legacySplitCount} legacy split(s) not counted` : null,
                     needsSignOff ? 'needs manager sign-off' : null,
                 ].filter(Boolean).join(' · '),

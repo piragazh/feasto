@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { base44 } from '@/api/base44Client';
 import { Button } from "@/components/ui/button";
-import { DollarSign, CreditCard, AlertCircle, Trash2, WifiOff, CheckCircle, XCircle, Loader2, Monitor, FileText, Tag, Printer, ArrowLeft, Banknote, Keyboard } from 'lucide-react';
+import { DollarSign, CreditCard, AlertCircle, Trash2, WifiOff, CheckCircle, XCircle, Loader2, Monitor, FileText, Tag, Printer, ArrowLeft, Banknote, Keyboard, Clock } from 'lucide-react';
 import { toast } from 'sonner';
 import NumericKeypad, { keypadValue, keypadRaw } from './NumericKeypad';
 import POSDiscountPanel from './POSDiscountPanel';
@@ -33,6 +33,7 @@ import {
 import { useMoney } from '@/lib/MoneyContext';
 import { hasCardPayments, getRegion } from '@/lib/region';
 import { readyTillNumbers, takeTillNumber } from '@/lib/tillNumbers';
+import { refreshTillTables } from '@/lib/tillTables';
 import { optionsText } from '@/lib/item-options-text';
 
 /**
@@ -82,7 +83,7 @@ const ORDER_TYPE_LABEL = {
     phone_collection: 'Phone · collection', phone_delivery: 'Phone · delivery',
 };
 
-export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, onPaymentComplete, onBackToCart, restaurantId, restaurantName, orderType, posTheme = 'dark', discount: initialDiscount, onApplyDiscount, onRemoveDiscount, restaurant, skipOrderCreation = false, existingOrderIds: existingOrderIdsProp = null, onSettleBill = null, phoneDetails = {}, quickSale = false, terminal = null, ticketTitle = null, ticketActions = null, onOpenTables = null }) {
+export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, onPaymentComplete, onBackToCart, restaurantId, restaurantName, orderType, posTheme = 'dark', discount: initialDiscount, onApplyDiscount, onRemoveDiscount, restaurant, skipOrderCreation = false, existingOrderIds: existingOrderIdsProp = null, onSettleBill = null, phoneDetails = {}, quickSale = false, terminal = null, ticketTitle = null, ticketActions = null, onOpenTables = null, orderNumber = null }) {
     const { money, prefix, country } = useMoney();
     const { wholeMoney, quickCashSteps } = getRegion(country);
     const toRaw = (amount) => keypadRaw(amount, wholeMoney);
@@ -293,7 +294,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
      */
     const phoneOrderMissing = (() => {
         const isPhone = orderType === 'phone_collection' || orderType === 'phone_delivery';
-        if (!isPhone) return [];
+        // Taken already, details and all: this is its customer paying for it (the Orders board).
+        if (!isPhone || skipOrderCreation) return [];
         const missing = [];
         if (!phoneDetails?.name?.trim()) missing.push('customer name');
         if (!phoneDetails?.phone?.trim()) missing.push('phone number');
@@ -301,6 +303,15 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
         return missing;
     })();
     const blockedForPhoneDetails = phoneOrderMissing.length > 0;
+
+    /**
+     * A phone order can be paid for when it is handed over: it goes to the kitchen
+     * now, and the Orders board asks for the money. It used to be saved as paid the
+     * moment it was keyed, before anybody had paid.
+     */
+    const payOn = skipOrderCreation ? null : { phone_collection: 'collection', phone_delivery: 'delivery' }[orderType] || null;
+    const canPayLater = !!payOn && payments.length === 0;
+    const payingLater = canPayLater && tenderType === 'later';
 
     // Quick sale: land ready to confirm exact cash. The cashier's second tap is
     // the confirmation - we deliberately do NOT auto-complete, so an accidental
@@ -361,7 +372,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
         };
     };
 
-    const createOrder = async (paymentSummary) => {
+    const createOrder = async (paymentSummary, later = false) => {
         if (blockedForPhoneDetails) {
             throw new Error(`Add the ${phoneOrderMissing.join(' and ')} before taking payment`);
         }
@@ -418,6 +429,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             status: 'confirmed',
             order_type: isPhoneOrder ? (orderType === 'phone_delivery' ? 'delivery' : 'collection') : (orderType || 'collection'),
             payment_method: dominantMethod,
+            ...(later ? { pay_on: payOn, payment_status: 'pending_payment' } : {}),
             notes: orderNotes,
             ...(isPhoneOrder && phoneDetails.phone ? { phone: phoneDetails.phone } : {}),
             // A loyalty customer chosen at the till: the order earns for this phone.
@@ -436,21 +448,22 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             ...orderData,
             // Sent separately from total and validated server-side. Tips are
             // not revenue, so they must never be folded into the order total.
-            tip_amount: tipAmount > 0 ? tipAmount : undefined,
+            tip_amount: tipAmount > 0 && !later ? tipAmount : undefined,
             // Structured tender breakdown. Only the CARD figure is sent - it is
             // exact, because card terminals never give change - and the server
             // derives cash as the remainder so the two always reconcile. A split
             // used to be recorded as the whole bill in cash.
-            card_amount: Math.round(paymentSummary
+            card_amount: later ? undefined : Math.round(paymentSummary
                 .filter(p => p.method === 'card')
                 .reduce((sum, p) => sum + Number(p.amount || 0), 0) * 100) / 100,
             // Which till, so each cash drawer counts only its own sales.
             terminal: terminal ?? undefined,
-            tip_method: tipAmount > 0 ? (dominantTipMethod(paymentSummary) || 'cash') : undefined,
+            tip_method: tipAmount > 0 && !later ? (dominantTipMethod(paymentSummary) || 'cash') : undefined,
             staff_session: getStaffSessionToken(restaurantId),
         };
         // Signed in while offline: no signed session, so say who it was.
-        const queued = () => savePendingOrder({ ...sale, offline_staff_id: activeStaffMember?.id });
+        // One to be paid for later is on the Orders board straight away, sent or not.
+        const queued = async () => { await savePendingOrder({ ...sale, offline_staff_id: activeStaffMember?.id }); if (later) await refreshTillTables(); };
 
         if (!navigator.onLine) {
             // Save to IndexedDB for later sync (offline path — coupon limits won't be enforced until sync)
@@ -526,11 +539,11 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             // No printer set up at all is a choice, not a fault to report on every sale.
             if (result.printed.length === 0 && (result.failed.length > 0 || restaurant?.printer_config?.centralized_printers?.length > 0)) {
                 console.error('[POS-PRINT] Receipt auto-print failed after payment:', result.failed, { restaurantId, orderTotal: effectiveTotal });
-                toast.error(receiptFailedText({ online: navigator.onLine, inApp: isNativePrintApp() }), { duration: 6000 });
+                toast.error(receiptFailedText({ online: navigator.onLine, inApp: isNativePrintApp(), later: orderData.pay_on && orderData.payment_status === 'pending_payment' }), { duration: 6000 });
             }
         } catch (e) {
             console.error('[POS-PRINT] Receipt auto-print failed after payment:', e?.message || e, { restaurantId, orderTotal: effectiveTotal });
-            toast.error(receiptFailedText({ online: navigator.onLine, inApp: isNativePrintApp() }), { duration: 6000 });
+            toast.error(receiptFailedText({ online: navigator.onLine, inApp: isNativePrintApp(), later: orderData.pay_on && orderData.payment_status === 'pending_payment' }), { duration: 6000 });
             result = { printed: [], failed: [e?.message || 'error'], drawerOpened: false };
         }
         if (openDrawer && !result.drawerOpened) {
@@ -580,8 +593,11 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
      * ONE notification per sale: the paid screen when there is change to give or a
      * printer to reprint on, otherwise a single toast. Parent screens must not
      * add their own "payment completed" toast on top.
+     *
+     * later: a phone order to be paid for when it is handed over. The same save and
+     * the same tickets, with nothing taken and the drawer left shut.
      */
-    const completePayment = async (finalPayments) => {
+    const completePayment = async (finalPayments, { later = false } = {}) => {
         if (completingRef.current) return;
         // Checked before anything prints: a phone order without contact details
         // must not produce a receipt for a sale that cannot be saved.
@@ -595,7 +611,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
 
         const hasCash = finalPayments.find(p => p.method === 'cash');
         const totalPaidNow = finalPayments.reduce((s, p) => s + p.amount, 0);
-        const changeNow = Math.max(0, totalPaidNow - amountDue);
+        const changeNow = later ? 0 : Math.max(0, totalPaidNow - amountDue);
 
         // This sale's number, on the receipt AND the saved order.
         // Taken again after a refusal, it is still the same sale: same number, same id.
@@ -610,7 +626,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
         // Same shape that createOrder builds
         const orderDataForPrint = {
                 restaurant_id: restaurantId,
-                ...(orderNumberRef.current ? { order_number: orderNumberRef.current } : {}),
+                ...(orderNumberRef.current || orderNumber ? { order_number: orderNumberRef.current || orderNumber } : {}),
                 restaurant_name: restaurantName || 'POS Order',
                 items: cart.map(i => ({ menu_item_id: i.menu_item_id || i.id, name: i.name, price: i.price, quantity: i.quantity, customizations: i.customizations || {}, ...noteOf(i), ...(i.category ? { category: i.category } : {}) })),
                 subtotal: cartSubtotal + alreadyOff,
@@ -620,11 +636,11 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                 total: effectiveTotal,
                 status: 'confirmed',
                 order_type: (() => { const isPh = orderType === 'phone_collection' || orderType === 'phone_delivery'; return isPh ? (orderType === 'phone_delivery' ? 'delivery' : 'collection') : (orderType || (skipOrderCreation ? 'dine_in' : 'collection')); })(),
-                ...(skipOrderCreation && ticketTitle ? { table_number: ticketTitle } : {}),
+                ...(skipOrderCreation && ticketTitle && !orderNumber ? { table_number: ticketTitle } : {}),
                 payment_method: mainMethod(finalPayments),
                 // How it was paid, for the receipt (receipt-payment.js). This went in the
                 // notes before, so it printed as "!! NOTES" and the kitchen saw it too.
-                ...tenderFields(finalPayments),
+                ...(later ? { pay_on: payOn, payment_status: 'pending_payment' } : tenderFields(finalPayments)),
                 notes: (() => {
                     const isPh = orderType === 'phone_collection' || orderType === 'phone_delivery';
                     return [isPh && phoneDetails.notes ? phoneDetails.notes : null, isPh && phoneDetails.collectionTime && orderType === 'phone_collection' ? `Ready in: ${phoneDetails.collectionTime}` : null].filter(Boolean).join(' | ') || undefined;
@@ -640,7 +656,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
         if (printedRef.current !== printed) printReceiptAfterPayment(orderDataForPrint, finalPayments, { openDrawer: !!hasCash });
         printedRef.current = printed;
         publishCustomerDisplay({
-            status: 'paid',
+            status: later ? 'idle' : 'paid',
             restaurantName,
             logoUrl: restaurant?.logo_url,
             country: restaurant?.country,
@@ -649,13 +665,13 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
 
         // Kept for Reprint too, with the cash fields, so a reprint is the ORIGINAL
         // receipt exactly, change line included.
-        const showPaidScreen = canReprint || (hasCash && changeNow > 0.005);
+        const showPaidScreen = !later && (canReprint || (hasCash && changeNow > 0.005));
         if (showPaidScreen) {
             setCompletedOrder(orderDataForPrint);
         }
 
         try {
-            const result = await createOrder(finalPayments);
+            const result = await createOrder(finalPayments, later);
 
             if (result?.offline) {
                 playAlert();
@@ -664,6 +680,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                         ? 'The server had a problem, so this is kept on this till and sent again by itself. Carry on.'
                         : skipOrderCreation
                         ? 'Payment saved on this till. It will sync when the connection returns.'
+                        : later ? `Order ${orderNumberRef.current} is saved on this till, ${money(effectiveTotal)} to pay on ${payOn}. It will sync when the connection returns.`
                         : `Order saved offline. Will sync when connection restores.`,
                     { icon: <WifiOff className="h-4 w-4 text-yellow-400" />, duration: 4000 }
                 );
@@ -671,7 +688,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                 playSuccess();
                 // Table bills: the table screen confirms once it has marked the
                 // orders paid. With the paid screen, that is the confirmation.
-                if (!showPaidScreen && !skipOrderCreation) toast.success('Payment complete');
+                if (later) toast.success(`Order ${orderNumberRef.current} saved: ${money(effectiveTotal)} to pay on ${payOn}`, { duration: 6000 });
+                else if (!showPaidScreen && !skipOrderCreation) toast.success('Payment complete');
             }
             // Nothing to hand back and nothing to reprint: straight to the next sale.
             if (!showPaidScreen) onPaymentComplete();
@@ -692,8 +710,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             // is dealt with: the message went after a few seconds and left
             // "Paid in full" over a sale that was not recorded.
             const reason = String(staffErrorMessage(e, 'Unknown error')).trim().replace(/([^.!?])$/, '$1.');
-            setNotSaved({ reason, cash: !!hasCash });
-            toast.error(`Sale NOT saved: ${reason}`, { duration: 8000 });
+            setNotSaved({ reason, cash: !!hasCash, later });
+            toast.error(`${later ? 'Order' : 'Sale'} NOT saved: ${reason}`, { duration: 8000 });
         } finally {
             setIsProcessing(false);
         }
@@ -829,7 +847,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             paid_so_far: payments,
             ...(tipAmount > 0 ? { tip_amount: tipAmount } : {}),
             order_type: orderType || (skipOrderCreation ? 'dine_in' : 'takeaway'),
-            ...(skipOrderCreation && ticketTitle ? { table_number: ticketTitle } : {}),
+            ...(skipOrderCreation && ticketTitle && !orderNumber ? { table_number: ticketTitle } : {}),
+            ...(orderNumber ? { order_number: orderNumber } : {}),
         };
         try {
             const result = await printWithCentralizedConfig(orderData, restaurant, 'pos_order', undefined, { role: 'receipt' });
@@ -842,9 +861,10 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
 
     const notSavedNotice = notSaved && !isProcessing && (
         <div data-not-saved="" role="alert" className={`${v2 ? 'mt-4 pos-tone-danger p-4 rounded-2xl' : 'mb-3 p-4 rounded-xl border border-red-500/50 bg-red-500/10 text-red-500'}`}>
-            <p className="text-lg font-extrabold">{notSaved.part ? 'Only part of this bill is saved' : 'This sale is NOT saved'}</p>
+            <p className="text-lg font-extrabold">{notSaved.part ? 'Only part of this bill is saved' : `This ${notSaved.later ? 'order' : 'sale'} is NOT saved`}</p>
             <p className="mt-1 text-sm font-semibold">{notSaved.reason}</p>
-            {!notSaved.part && <p className="mt-1 text-sm font-medium">The receipt has already printed{notSaved.cash ? ' and the drawer has opened' : ''}. Put it right and try again, or give the money back.</p>}
+            {notSaved.later && <p className="mt-1 text-sm font-medium">The kitchen may already have its ticket. Put it right and save the order again, or tell the kitchen not to make it.</p>}
+            {!notSaved.part && !notSaved.later && <p className="mt-1 text-sm font-medium">The receipt has already printed{notSaved.cash ? ' and the drawer has opened' : ''}. Put it right and try again, or give the money back.</p>}
             {remaining <= 0 && (
                 <div className="mt-3 flex flex-wrap gap-2">
                     <button type="button" onClick={() => completePayment(payments)} className="h-12 px-5 rounded-xl bg-red-700 hover:bg-red-800 text-white text-base font-bold">Try again</button>
@@ -881,8 +901,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
             <section aria-label="Order" className={`${flipped ? 'order-2' : ''} min-h-0 flex flex-col rounded-2xl bg-pos-surface border border-pos-line shadow-sm overflow-hidden`}>
                 <div className="flex items-center gap-3 px-5 py-3 border-b border-pos-line flex-shrink-0">
                     {onBackToCart && (
-                        <PosButton variant="soft" size="lg" icon={ArrowLeft} onClick={onBackToCart} aria-label="Back to the order">
-                            Edit
+                        <PosButton variant="soft" size="lg" icon={ArrowLeft} onClick={onBackToCart} aria-label={skipOrderCreation ? 'Back' : 'Back to the order'}>
+                            {skipOrderCreation ? 'Back' : 'Edit'}
                         </PosButton>
                     )}
                     <div className="min-w-0">
@@ -1057,18 +1077,33 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
 
                         {/* Cash and card as two coloured tiles, like the menu: cash is
                             always green, card always blue, on every screen of the till. */}
-                        <div role="radiogroup" aria-label="Payment method" className="mt-5 grid grid-cols-2 gap-3">
-                            {[{ value: 'cash', label: 'Cash', icon: Banknote, color: 'green' }, { value: 'card', label: 'Card', icon: CreditCard, color: 'blue' }].map(({ value, label, icon: Icon, color }) => {
+                        <div role="radiogroup" aria-label="Payment method" className={`mt-5 grid gap-3 ${canPayLater ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                            {[{ value: 'cash', label: 'Cash', icon: Banknote, color: 'green' }, { value: 'card', label: 'Card', icon: CreditCard, color: 'blue' }, ...(canPayLater ? [{ value: 'later', label: `Pay on ${payOn}`, icon: Clock, color: 'amber' }] : [])].map(({ value, label, icon: Icon, color }) => {
                                 const on = tenderType === value;
                                 return (
                                     <button key={value} type="button" role="radio" aria-checked={on} onClick={() => setTenderType(value)}
                                         className={`pos-tint-${color} pos-tile-tint ${on ? 'pos-tile-selected' : ''} h-20 rounded-2xl px-4 flex items-center gap-3 text-left text-pos-text transition-transform active:scale-[0.98]`}>
-                                        <span className={`w-12 h-12 rounded-xl flex items-center justify-center ${on ? 'pos-tile-chosen' : 'bg-pos-surface pos-tile-ink'}`} aria-hidden="true"><Icon className="h-6 w-6" /></span>
-                                        <span className="text-2xl font-extrabold">{label}</span>
+                                        <span className={`w-12 h-12 flex-shrink-0 rounded-xl flex items-center justify-center ${on ? 'pos-tile-chosen' : 'bg-pos-surface pos-tile-ink'}`} aria-hidden="true"><Icon className="h-6 w-6" /></span>
+                                        <span className={value === 'later' ? 'text-base font-extrabold leading-tight' : 'text-2xl font-extrabold'}>{label}</span>
                                     </button>
                                 );
                             })}
                         </div>
+
+                        {payingLater && (
+                            <>
+                                <div className="pos-tint-amber pos-tile-tint mt-5 [@media(max-height:700px)]:mt-3 flex-1 min-h-[160px] [@media(max-height:700px)]:min-h-0 [@media(max-height:700px)]:flex-none flex flex-col items-center justify-center text-center rounded-2xl p-6 [@media(max-height:700px)]:py-3">
+                                    <span className="w-16 h-16 flex-shrink-0 rounded-2xl pos-tile-chosen flex items-center justify-center [@media(max-height:700px)]:hidden" aria-hidden="true"><Clock className="h-8 w-8" /></span>
+                                    <p className="mt-3 text-lg font-extrabold text-pos-text">The customer pays {money(effectiveTotal)} {payOn === 'delivery' ? 'when it is delivered' : 'when they collect it'}</p>
+                                    <p className="mt-1 text-sm font-semibold pos-tile-ink max-w-sm">The kitchen gets the order now. Take the money from the Orders board.</p>
+                                </div>
+                                <div className="pt-5 [@media(max-height:700px)]:pt-3">
+                                    <PosButton variant="primary" size="hero" block icon={Clock} disabled={blockedForPhoneDetails || isProcessing} onClick={() => { setTipAmount(0); completePayment([], { later: true }); }}>
+                                        {isProcessing ? 'Saving…' : 'Save order, pay later'}
+                                    </PosButton>
+                                </div>
+                            </>
+                        )}
 
                         {tenderType === 'cash' && (
                             <>
@@ -1094,8 +1129,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
 
                         {tenderType === 'card' && (
                             <>
-                                <div className="pos-tint-blue pos-tile-tint mt-5 flex-1 min-h-[160px] flex flex-col items-center justify-center text-center rounded-2xl p-6">
-                                    <span className="w-16 h-16 rounded-2xl pos-tile-chosen flex items-center justify-center" aria-hidden="true"><CreditCard className="h-8 w-8" /></span>
+                                <div className="pos-tint-blue pos-tile-tint mt-5 [@media(max-height:700px)]:mt-3 flex-1 min-h-[160px] [@media(max-height:700px)]:min-h-0 [@media(max-height:700px)]:flex-none flex flex-col items-center justify-center text-center rounded-2xl p-6 [@media(max-height:700px)]:py-3">
+                                    <span className="w-16 h-16 flex-shrink-0 rounded-2xl pos-tile-chosen flex items-center justify-center [@media(max-height:700px)]:hidden" aria-hidden="true"><CreditCard className="h-8 w-8" /></span>
                                     <p className="mt-3 text-lg font-extrabold text-pos-text">
                                         {hasConfiguredTerminal ? `Sends to ${cardTerminal.reader_label || cardTerminal.reader_id}` : 'Take the card on the card machine'}
                                     </p>
@@ -1103,7 +1138,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                                         {hasConfiguredTerminal ? 'The customer taps or inserts their card on the reader.' : 'Then confirm here to record the payment.'}
                                     </p>
                                 </div>
-                                <div className="pt-5 grid grid-cols-2 gap-3">
+                                <div className="pt-5 [@media(max-height:700px)]:pt-3 grid grid-cols-2 gap-3">
                                     <PosButton variant="secondary" size="hero" icon={Keyboard} disabled={blockedForPhoneDetails} onClick={() => { setRawValue(''); setActiveMethod('card'); }}>
                                         Part amount
                                     </PosButton>
@@ -1355,10 +1390,11 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                             Both being equally prominent gave no sense of which tender
                             was selected, and the primary action below could contradict
                             it (e.g. "Charge to Card" while Cash was highlighted). */}
-                        <div className={`grid grid-cols-2 gap-1 p-1 rounded-xl mb-4 ${t.segTrack}`}>
+                        <div className={`grid ${canPayLater ? 'grid-cols-3' : 'grid-cols-2'} gap-1 p-1 rounded-xl mb-4 ${t.segTrack}`}>
                             {[
                                 { key: 'cash', label: 'Cash', icon: DollarSign },
                                 { key: 'card', label: 'Card', icon: CreditCard },
+                                ...(canPayLater ? [{ key: 'later', label: `Pay on ${payOn}`, icon: Clock }] : []),
                             ].map(({ key, label, icon: Icon }) => (
                                 <button
                                     key={key}
@@ -1369,10 +1405,20 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, o
                                         tenderType === key ? t.segActive : t.segIdle
                                     }`}
                                 >
-                                    <Icon className="h-5 w-5" />{label}
+                                    <Icon className="h-5 w-5 flex-shrink-0" />{label}
                                 </button>
                             ))}
                         </div>
+
+                        {payingLater && (<>
+                            <div className={`rounded-xl p-4 ${t.row}`}>
+                                <p className={`${t.text} text-base font-bold`}>The customer pays {money(effectiveTotal)} {payOn === 'delivery' ? 'when it is delivered' : 'when they collect it'}</p>
+                                <p className={`${t.subtext} text-sm mt-1`}>The kitchen gets the order now. Take the money from the Queue.</p>
+                            </div>
+                            <Button onClick={() => { setTipAmount(0); completePayment([], { later: true }); }} disabled={blockedForPhoneDetails || isProcessing} className={`w-full h-16 text-xl font-bold mt-auto disabled:opacity-40 ${t.cardBtn}`}>
+                                {isProcessing ? 'Saving…' : 'Save order, pay later'}
+                            </Button>
+                        </>)}
 
                         {tenderType === 'cash' && (
                         <>

@@ -32,7 +32,7 @@
  * for the last portion processed at the same instant can both succeed. That is
  * reported as an oversell rather than prevented - see applySale.
  *
- * SYNC RULE: stockDemand / applySale / applyRestore mirror
+ * SYNC RULE: stockDemand / stockToReturn / applySale / applyRestore mirror
  * src/lib/pos-stock-logic.js. Keep them in step.
  */
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
@@ -53,6 +53,24 @@ function stockDemand(order) {
         demand.set(id, (demand.get(id) || 0) + qty);
     }
     return demand;
+}
+
+/**
+ * What a cancelled or refunded order puts back: everything it took, less anything
+ * a refund at the till has put back already (posRefund, refunds[].stock_returned).
+ */
+function stockToReturn(order) {
+    const back = stockDemand(order);
+    for (const r of order?.refunds || []) {
+        if (!r?.stock_returned) continue;
+        for (const x of r.items || []) {
+            const id = order.items?.[x?.line]?.menu_item_id;
+            if (!back.has(id)) continue;
+            const left = back.get(id) - Math.floor(Number(x.quantity || 0));
+            if (left > 0) back.set(id, left); else back.delete(id);
+        }
+    }
+    return back;
 }
 
 function applySale(item, qty) {
@@ -135,7 +153,7 @@ Deno.serve(async (req) => {
             ? { stock_applied: true }
             : { stock_restored: true });
 
-        const demand = stockDemand(order);
+        const demand = mode === 'sale' ? stockDemand(order) : stockToReturn(order);
         if (demand.size === 0) return Response.json({ mode, items: 0 });
 
         const menu = await base44.asServiceRole.entities.MenuItem.filter({ restaurant_id: order.restaurant_id });

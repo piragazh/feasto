@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { base44 } from '@/api/base44Client';
-import { getAllPendingUnsynced, markOrderSynced, markOrderSyncFailed, getAllPendingStatusUpdates, markStatusUpdateSynced, getLastCachedAt, getAllPendingTableOrders, markTableOrderSynced, markTableOrderSyncFailed, getRetryablePendingOrders, getRetryableTableOrders, getStuckOrders, getStuckTableOrders, resetOrderSyncAttempts, resetTableOrderSyncAttempts, discardPendingOrder, discardPendingTableOrder, MAX_SYNC_ATTEMPTS, getStuckSettlements, markSettlementFailed, resetSettlementSyncAttempts, discardPendingSettlement, getPendingSettlements, getTableChanges, dropTableChange, setSending } from './POSOfflineDB';
+import { getAllPendingUnsynced, markOrderSynced, markOrderSyncFailed, getAllPendingStatusUpdates, markStatusUpdateSynced, getLastCachedAt, getAllPendingTableOrders, getPendingPhoneOrders, markTableOrderSynced, markTableOrderSyncFailed, getRetryablePendingOrders, getRetryableTableOrders, getStuckOrders, getStuckTableOrders, resetOrderSyncAttempts, resetTableOrderSyncAttempts, discardPendingOrder, discardPendingTableOrder, MAX_SYNC_ATTEMPTS, getStuckSettlements, markSettlementFailed, resetSettlementSyncAttempts, discardPendingSettlement, getPendingSettlements, getTableChanges, dropTableChange, setSending } from './POSOfflineDB';
 import { checkBackendReachable } from '@/lib/networkStatus';
 import { SAVE_TIMEOUT_MS, isConnectionProblem, withTimeout } from '@/lib/tillOffline';
 import { sendSettlement } from '@/lib/settleTable';
@@ -220,7 +220,7 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
             }
 
             // 3. Table payments, and status updates
-            const notSent = new Set((await getAllPendingTableOrders()).map(o => o.offline_id));
+            const notSent = new Set([...await getAllPendingTableOrders(), ...await getPendingPhoneOrders()].map(o => o.offline_id));
             const statusUpdates = await getAllPendingStatusUpdates();
             for (const update of statusUpdates) {
                 if (cut) break;

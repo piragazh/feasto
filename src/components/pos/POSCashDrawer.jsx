@@ -151,6 +151,7 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
                 </div>
                 {result.opening_float !== undefined && <p className={`${t.sub} text-xs`}>
                     Float {money(Number(result.opening_float || 0))} + cash taken, tips included {money(Number(result.cash_sales || 0))}
+                    {result.cash_refunds > 0 && <> − cash refunds {money(Number(result.cash_refunds))}</>}
                     {' '}+ paid in {money(Number(result.paid_in || 0))} − paid out {money(Number(result.paid_out || 0))}
                 </p>}
                 {result.legacy_split_count > 0 && (

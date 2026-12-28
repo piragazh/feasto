@@ -30,15 +30,19 @@ export const isUnpaid = (order) =>
  * in the drawer. Its payment_method reads 'cash' only because it WILL be paid so.
  *  - a table's bill, until it is paid on the Tables screen;
  *  - an online, kiosk or QR order to be paid in cash, until it is handed over
- *    (the server then marks it paid). End of Day counted these as cash collected.
+ *    (the server then marks it paid). End of Day counted these as cash collected;
+ *  - a phone order to be paid when it is handed over (pay_on), until it is paid.
  * A counter sale is paid as it is rung up; old ones never had a payment status.
  */
 const HANDED_OVER = ['collected', 'delivered'];
 export function notPaidYet(order) {
     if (!order || !isUnpaid(order) || ['cancelled', 'refunded', 'refund_requested'].includes(order.status)) return false;
-    if (order.order_type === 'dine_in') return true;
+    if (order.order_type === 'dine_in' || order.pay_on) return true;
     return !!order.order_source && order.order_source !== 'pos' && !HANDED_OVER.includes(order.status);
 }
+
+/** A phone order whose customer pays when it is handed over, and has not yet. */
+export const paysLater = (order) => !!order?.pay_on && notPaidYet(order);
 
 /** Tables in the order staff count them: 1, 2, 10, then the named ones. */
 export const inTableOrder = (tables) => [...(tables || [])].sort((a, b) =>
@@ -69,7 +73,7 @@ export function isOpenTableOrder(order) {
 /** An order taken with no connection, as the tables and the payment screen read an order. */
 export function keptTableOrder(record) {
     const total = Math.round((record.items || []).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.quantity) || 1), 0) * 100) / 100;
-    return { ...record, id: record.offline_id, kept_on_till: true, payment_status: 'pending_payment', subtotal: total, total, created_date: record.created_at };
+    return { order_source: 'pos', ...record, id: record.offline_id, kept_on_till: true, payment_status: 'pending_payment', subtotal: total, total, created_date: record.created_at };
 }
 
 /**

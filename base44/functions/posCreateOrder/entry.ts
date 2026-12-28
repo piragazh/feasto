@@ -759,8 +759,12 @@ Deno.serve(async (req) => {
         // record an arbitrary tip. Rejected rather than clamped: silently reducing
         // a tip would charge the customer an amount they never agreed to.
         // Stored beside total, never inside it - tips are not revenue.
+        // A phone order the customer pays for when it is handed over: no money has been
+        // taken, whatever else was sent. posSettleTable records it when it is. Kept as a
+        // cash order, as online ones are, so a driver is told what to collect.
+        const payOn = orderData.pay_on === orderData.order_type && ['collection', 'delivery'].includes(orderData.pay_on) ? orderData.pay_on : undefined;
         let tipAmount = 0;
-        if (orderData.tip_amount !== undefined && orderData.tip_amount !== null && orderData.tip_amount !== '') {
+        if (!payOn && orderData.tip_amount !== undefined && orderData.tip_amount !== null && orderData.tip_amount !== '') {
             const t = Number(orderData.tip_amount);
             if (!Number.isFinite(t) || t < 0) {
                 return Response.json({ error: 'Invalid tip amount' }, { status: 400 });
@@ -791,7 +795,7 @@ Deno.serve(async (req) => {
         // legacy rather than guessing.
         let cashAmount;
         let cardAmount;
-        if (orderData.payment_method && orderData.card_amount !== undefined && orderData.card_amount !== null) {
+        if (!payOn && orderData.payment_method && orderData.card_amount !== undefined && orderData.card_amount !== null) {
             const owed = Math.round((serverTotal + tipAmount) * 100) / 100;
             const card = Number(orderData.card_amount);
             if (!Number.isFinite(card) || card < 0) {
@@ -814,6 +818,11 @@ Deno.serve(async (req) => {
             staff_session: _ss,
             offline_staff_id: _osi,
             offline_created_at: _oca,
+            refunds: _rf,
+            till_refunded: _tr,
+            last_refund_at: _lr,
+            refund_amount: _ra,
+            pay_on: _po,
             ...safeOrderData
         } = orderData;
 
@@ -884,7 +893,8 @@ Deno.serve(async (req) => {
             // A cart sent to a table is genuinely unpaid (the bill is settled
             // later), so it stays pending. Anything created with a payment method
             // has been paid at the counter.
-            payment_status: orderData.payment_status
+            ...(payOn ? { pay_on: payOn } : {}),
+            payment_status: payOn ? 'pending_payment' : orderData.payment_status
                 || (orderData.payment_method ? (orderData.payment_method === 'card' ? 'paid_card' : 'payment_confirmed') : 'pending_payment'),
             items: verifiedItems,
             subtotal: serverSubtotal,
@@ -899,7 +909,7 @@ Deno.serve(async (req) => {
             // sent to a table (from the POS or the waiter app) has NO tender yet -
             // the bill is settled later - and recording it as cash makes an unpaid
             // table order look like money already taken.
-            payment_method: orderData.payment_method ?? undefined,
+            payment_method: payOn ? 'cash' : orderData.payment_method ?? undefined,
             order_type: orderData.order_type || 'collection'
         });
 

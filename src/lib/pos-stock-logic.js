@@ -12,7 +12,7 @@
  * sale the moment its stock reaches zero, on every channel at once.
  *
  * SYNC RULE: any change here MUST be applied to functions/applyOrderStock →
- *   stockDemand, applySale, applyRestore
+ *   stockDemand, stockToReturn, applySale, applyRestore
  */
 
 /** Items whose menu_item_id marks a hand-keyed price have no stock record. */
@@ -37,6 +37,24 @@ export function stockDemand(order) {
         demand.set(id, (demand.get(id) || 0) + qty);
     }
     return demand;
+}
+
+/**
+ * What a cancelled or refunded order puts back: everything it took, less anything
+ * a refund at the till has put back already (posRefund, refunds[].stock_returned).
+ */
+export function stockToReturn(order) {
+    const back = stockDemand(order);
+    for (const r of order?.refunds || []) {
+        if (!r?.stock_returned) continue;
+        for (const x of r.items || []) {
+            const id = order.items?.[x?.line]?.menu_item_id;
+            if (!back.has(id)) continue;
+            const left = back.get(id) - Math.floor(Number(x.quantity || 0));
+            if (left > 0) back.set(id, left); else back.delete(id);
+        }
+    }
+    return back;
 }
 
 /**

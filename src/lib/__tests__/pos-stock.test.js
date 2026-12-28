@@ -123,3 +123,11 @@ describe('round trip', () => {
         expect(back.is_available).toBe(true);
     });
 });
+
+describe('stock when an order is refunded', () => {
+    it('puts back what has not gone back already', async () => {
+        const { stockToReturn } = await import('../pos-stock-logic.js');
+        const order = { items: [{ menu_item_id: 'p', quantity: 3 }, { menu_item_id: 'c', quantity: 1 }], refunds: [{ stock_returned: true, items: [{ line: 0, quantity: 1 }, { line: 1, quantity: 1 }] }, { items: [{ line: 0, quantity: 1 }] }] };
+        expect([...stockToReturn(order)]).toEqual([['p', 2]]); expect([...stockToReturn({ items: order.items })]).toEqual([['p', 3], ['c', 1]]);
+    });
+});

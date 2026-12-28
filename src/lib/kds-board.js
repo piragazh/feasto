@@ -9,6 +9,8 @@
  *   drift, the kitchen and the till disagree about what is ready to cook.
  */
 import { isAwaitingKioskPayment } from './kiosk-payment.js';
+import { paysLater } from './pos-table-logic.js';
+import { itemsLeft } from './pos-refund-logic.js';
 import { courseOf } from './pos-course-logic.js';
 import { saleTime } from './saleTime.js';
 
@@ -234,6 +236,7 @@ export function unpaidDineIn(order) {
 export function bumpClosesOrder(order) {
     if (order?.order_type === 'delivery') return false;        // the driver finishes it
     if (order?.order_type === 'dine_in' && (order.table_id || unpaidDineIn(order))) return false; // the bill does
+    if (paysLater(order)) return false;                         // the till does, when the customer pays
     return true;
 }
 
@@ -281,7 +284,8 @@ export function kitchenAction(order, action, { now = new Date(), by } = {}) {
     if (action === 'bump') {
         const status = bumpClosesOrder(order) && !TERMINAL_STATUSES.includes(order.status)
             ? (kiosk ? statusUpdateFor(order, { order_status: 'completed' }) : { status: 'collected', ...cashSettledOnCompletion(order, 'collected') })
-            : {};
+            // Made, and waiting at the counter for its customer: the till shows it as ready.
+            : paysLater(order) && order.order_type !== 'delivery' && order.status !== 'ready_for_collection' ? { status: 'ready_for_collection' } : {};
         return { update: { ...status, kitchen: clean({ ...base, stage: 'bumped', ready_at: base.ready_at || at, bumped_at: at, bumped_by: by }) } };
     }
 
@@ -313,6 +317,7 @@ export function actionLabel(order, stage) {
     if (order?.order_type === 'delivery') return 'Sent out';
     if (order?.order_type === 'dine_in') return 'Served';
     if (order?.order_source === 'third_party') return 'Picked up';
+    if (paysLater(order)) return 'Done';        // it is collected when it is paid for, at the till
     return 'Collected';
 }
 
@@ -435,5 +440,6 @@ export function allDaySummary(orders = []) {
 
 /** A fingerprint of what is to be cooked, to spot an order edited while on the board. */
 export function itemsSignature(order) {
-    return JSON.stringify((order?.items || []).map(i => [i?.name, i?.quantity, i?.customizations || null, itemNote(i), i?.fired === true]));
+    // Less anything refunded at the till, so the ticket says it has changed.
+    return JSON.stringify(itemsLeft(order).map(i => [i?.name, i?.quantity, i?.customizations || null, itemNote(i), i?.fired === true]));
 }

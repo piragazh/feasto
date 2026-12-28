@@ -440,6 +440,10 @@ export function buildEODBytes(restaurant, stats, reportDate, config = {}) {
     for (const [method, data] of Object.entries(stats.byMethod || {})) {
         rPadLine(`${method.replace(/_/g, ' ').toUpperCase()} (${data.count}):`, cash(data.total));
     }
+    if (stats.refunds?.count > 0) {
+        rPadLine(`Refunds given (${stats.refunds.count}):`, `-${cash(stats.refunds.total)}`);
+        add('  Taken off the figures above\n');
+    }
     if (stats.splitCount > 0) add(`${stats.splitCount} split payment${stats.splitCount !== 1 ? 's' : ''}: each part counted where paid\n`);
     if (stats.tips?.total > 0) {
         add('Tips, not in sales:\n');
@@ -461,6 +465,13 @@ export function buildEODBytes(restaurant, stats, reportDate, config = {}) {
         line('-');
     }
 
+    if (stats.refunds?.count > 0) {
+        add(cmd.boldOn, `REFUNDS (${stats.refunds.count})\n`, cmd.boldOff);
+        for (const r of stats.refunds.list) {
+            const num = r.order?.order_number || `#${(r.order?.id || '').slice(-6)}`;
+            rPadLine(`  ${num} ${r.staff_name || ''}`.slice(0, W - 14), `-${cash(Number(r.cash || 0) + Number(r.card || 0))}`);
+        }
+    }
     add(cmd.boldOn, `CANCELLED (${(stats.cancelled || []).length})\n`, cmd.boldOff);
     if (!stats.cancelled || stats.cancelled.length === 0) {
         add('  None\n');
@@ -510,6 +521,7 @@ export function buildReportBytes(restaurant, reportData, config = {}) {
     line('-');
     rPadLine('Total Orders:', String(reportData.filteredOrders?.length || 0));
     rPadLine('Total Revenue:', `${formatMoney((reportData.totalRevenue || 0), restaurant)}`);
+    if (reportData.refunds?.total > 0) rPadLine('Refunds, taken off:', `${formatMoney(reportData.refunds.total, restaurant)}`);
     rPadLine('Cash:', `${formatMoney((reportData.cashRevenue || 0), restaurant)}`);
     rPadLine('Card:', `${formatMoney((reportData.cardRevenue || 0), restaurant)}`);
     rPadLine('Avg Order:', `${formatMoney((reportData.averageOrder || 0), restaurant)}`);

@@ -224,6 +224,10 @@ Deno.serve(async (req) => {
             payment_method: _pm,
             order_source: _os,
             refund_amount: _ra,
+            refunds: _rfs,
+            till_refunded: _tr,
+            last_refund_at: _lr,
+            pay_on: _po,
             refund_paid_by: _rp,
             stripe_fee: _sf,
             kiosk_scan_to_pay: _ksp,
@@ -248,10 +252,17 @@ Deno.serve(async (req) => {
             return Response.json({
                 error: paidByStripe
                     ? `This order is already paid by card (${was}), so its total can't change. Refund an item after it's delivered, or cancel it and ask the customer to re-order.`
-                    : `This order is already paid (${was}), so its total can't change. Ring up anything extra as a new sale. To take something off, void it, give the money back and ring it up again.`,
+                    : `This order is already paid (${was}), so its total can't change. Ring up anything extra as a new sale. To take something off, use Refund.`,
                 code: 'PAID_TOTAL_FIXED',
             }, { status: 409 });
         };
+        // A refund names the items it was for, by their place on the order.
+        if (existingOrder.refunds?.length && (Array.isArray(safeUpdates.items) || safeUpdates.discount !== undefined || sentCoupon || sentCoupons?.length)) {
+            return Response.json({
+                error: 'Part of this order has been refunded, so its items can\'t be changed. Use Refund to take anything else off.',
+                code: 'PART_REFUNDED',
+            }, { status: 409 });
+        }
         if (alreadyPaid) {
             delete safeUpdates.delivery_fee;
             delete safeUpdates.small_order_surcharge;

@@ -12,10 +12,10 @@ import { PosSegmented, PosButton, PosStat } from './POSUIKit';
 import { generateReportPDF } from '@/lib/generatePDF';
 import { toast } from 'sonner';
 import moment from 'moment';
-import { dayTakings } from '@/lib/day-takings';
+import { dayTakings, refundsGiven } from '@/lib/day-takings';
 import { useMoney } from '@/lib/MoneyContext';
 import { hourlySales } from '@/lib/pos-report-logic';
-import { ordersSince, saleTime } from '@/lib/salesHistory';
+import { salesAndRefunds, saleTime } from '@/lib/salesHistory';
 import POSReportNotice, { useReportConnection } from './POSReportNotice';
 import { getRestaurantTimeZone } from '@/lib/region';
 
@@ -87,10 +87,11 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
     const periodStart = effectiveStart.valueOf();
     const ordersQuery = useQuery({
         queryKey: ['pos-reports-orders', restaurantId, periodStart],
-        queryFn: () => ordersSince(restaurantId, new Date(periodStart)),
+        queryFn: () => salesAndRefunds(restaurantId, new Date(periodStart)),
         enabled: !!restaurantId && Number.isFinite(periodStart),
     });
-    const { data: orders = NO_ORDERS, isFetching: ordersLoading, error: ordersError, refetch: retryOrders } = ordersQuery;
+    const { data: loaded, isFetching: ordersLoading, error: ordersError, refetch: retryOrders } = ordersQuery;
+    const orders = loaded?.orders || NO_ORDERS;
     const { offline, staleAt } = useReportConnection(ordersQuery);
     const notReady = offline || (orders.length === 0 && (!!ordersError || ordersLoading));
 
@@ -105,12 +106,14 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
 
     // What counts - no cancelled, refunded or still-unpaid orders - and how a split
     // payment is shared out are in day-takings.js, the same as End of Day.
-    const takings = useMemo(() => dayTakings(orders.filter(order => moment(saleTime(order)).isBetween(effectiveStart, effectiveEnd, null, '[]'))), [orders, effectiveStart, effectiveEnd]);
+    const takings = useMemo(() => dayTakings(orders.filter(order => moment(saleTime(order)).isBetween(effectiveStart, effectiveEnd, null, '[]')), refundsGiven(loaded?.refunded, effectiveStart.toDate(), effectiveEnd.toDate())), [orders, loaded, effectiveStart, effectiveEnd]);
+    // Taken off revenue on the day they were given; the breakdowns below are of the sales.
+    const refunds = takings.refunds;
     const filteredOrders = takings.paid;
     const totalRevenue = takings.totalSales;
     const cashRevenue = takings.cashTotal;
     const cardRevenue = takings.cardTotal;
-    const averageOrder = filteredOrders.length > 0 ? totalRevenue / filteredOrders.length : 0;
+    const averageOrder = takings.avgOrder;
 
     const salesData = useMemo(() => {
         const map = {};
@@ -118,8 +121,12 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
             const day = moment(saleTime(o)).format('MMM DD');
             map[day] = (map[day] || 0) + (o.total || 0);
         });
+        for (const r of refunds.list) {
+            const day = moment(r.at).format('MMM DD');
+            map[day] = (map[day] || 0) - Number(r.amount || 0);
+        }
         return Object.entries(map).map(([date, total]) => ({ date, total: parseFloat(total.toFixed(2)) }));
-    }, [filteredOrders]);
+    }, [filteredOrders, refunds]);
 
     const menuItemsData = useMemo(() => {
         const map = {};
@@ -167,6 +174,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
             metrics: [
                 { label: 'Total Orders', value: filteredOrders.length },
                 { label: 'Total Revenue', value: `${money(totalRevenue)}` },
+                ...(refunds.count > 0 ? [{ label: 'Refunds (taken off)', value: `${money(refunds.total)}` }] : []),
                 { label: 'Cash Revenue', value: `${money(cashRevenue)}` },
                 { label: 'Card Revenue', value: `${money(cardRevenue)}` },
                 { label: 'Average Order', value: `${money(averageOrder)}` },
@@ -201,6 +209,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
             ['Summary'],
             ['Total Orders', filteredOrders.length],
             ['Total Revenue', `${money(totalRevenue)}`],
+            ...(refunds.count > 0 ? [['Refunds (taken off)', `${money(refunds.total)}`]] : []),
             ['Cash Revenue', `${money(cashRevenue)}`],
             ['Card Revenue', `${money(cardRevenue)}`],
             ['Average Order', `${money(averageOrder)}`],
@@ -246,6 +255,7 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
                 reportLabel,
                 filteredOrders,
                 totalRevenue,
+                refunds,
                 cashRevenue,
                 cardRevenue,
                 averageOrder,
@@ -378,6 +388,12 @@ export default function POSReports({ restaurantId, posTheme = 'dark' }) {
                     </Card>
                 ))}
             </div>
+            )}
+
+            {refunds.count > 0 && (
+                <p role="status" className={`rounded-2xl border px-4 py-3 text-sm font-semibold ${v2 ? 'border-pos-line bg-pos-surface text-pos-text' : `${t.panel} ${t.text}`}`}>
+                    Refunds: {money(refunds.total)} given back ({refunds.count}), already taken off revenue, cash and card. Items and hours below show sales before refunds.
+                </p>
             )}
 
             {/* Empty state. Without it the page shows a full set of £0.00 KPI cards

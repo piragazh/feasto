@@ -118,9 +118,11 @@ function receiptPaymentLines(order, showCash = true) {
     const tip = n(order.tip_amount), card = n(order.card_amount), cash = n(order.cash_amount);
     const tendered = showCash ? n(order.cash_tendered) : 0;
     if (tip > 0) lines.push(['Tip:', tip], ['Total with tip:', n(n(order.total) + tip), true]);
-    if (order.to_pay != null) {
+    // Not paid yet: a phone order to be paid for when it is handed over (pay_on).
+    const later = order.pay_on && (!order.payment_status || order.payment_status === 'pending_payment');
+    if (order.to_pay != null || later) {
         for (const p of order.paid_so_far || []) lines.push([by(p.method), n(p.amount)]);
-        return [...lines, ['TO PAY:', n(order.to_pay), true]];
+        return [...lines, [later ? `TO PAY ON ${String(order.pay_on).toUpperCase()}:` : 'TO PAY:', n(order.to_pay ?? order.total), true]];
     }
     if (card > 0 && cash > 0) {
         lines.push([by('card'), card]);
@@ -131,6 +133,8 @@ function receiptPaymentLines(order, showCash = true) {
     // The change matters for cash trade: the customer can check it on the spot,
     // and the paper shows it when the till is counted.
     if (tendered > 0) lines.push(['---'], ['Cash Tendered:', tendered], ['Change Due:', n(order.change_due), true]);
+    const back = (order.refunds || []).reduce((s, r) => s + Number(r?.amount || 0) + Number(r?.tip || 0), 0);
+    if (back > 0) lines.push(['Refunded:', n(back)]);
     return lines;
 }
 // ── END RECEIPT PAYMENT ──────────────────────────────────────────────────────

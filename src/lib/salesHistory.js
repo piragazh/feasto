@@ -20,6 +20,19 @@ const MAX_PAGES = 60;
  */
 export const ordersSince = (restaurantId, since) => recordsSince('Order', restaurantId, since);
 
+/**
+ * Orders with a refund given at the till, the latest first, whichever day they were
+ * made: a refund counts on the day it is given (day-takings.js).
+ */
+export const refundedAtTill = async (restaurantId) =>
+    await base44.entities.Order.filter({ restaurant_id: restaurantId, till_refunded: true }, '-last_refund_at', 500) || [];
+
+/** The orders since `since`, and every order that may have been refunded in that time. */
+export async function salesAndRefunds(restaurantId, since) {
+    const [orders, refunded] = await Promise.all([ordersSince(restaurantId, since), refundedAtTill(restaurantId)]);
+    return { orders, refunded };
+}
+
 /** The same for any record a report adds up (the till's audit log). */
 export async function recordsSince(entity, restaurantId, since) {
     const seen = new Map();

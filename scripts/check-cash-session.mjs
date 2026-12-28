@@ -93,6 +93,16 @@ ck('an open drawer still never shows what is expected', r.session && !('expected
 reset(); await drawer('open', 'cash', { opening_float: 100 }); (db.Order ||= []).push({ id: 'web', restaurant_id: 'r', order_source: 'online', order_type: 'collection', status: 'collected', payment_method: 'cash', payment_status: 'payment_confirmed', total: 12, created_date: new Date(Date.now() - 86400000).toISOString(), payment_confirmed_at: new Date().toISOString() });
 r = await drawer('close', 'cash', { counted_cash: 112 }); ck('an online cash order handed over now is counted in this drawer, whenever it was placed', r.session?.expected_cash === 112 && r.session?.variance === 0, JSON.stringify(r));
 
+// Refunds given from this drawer come out of it, whenever the sale was made.
+{ const given = (over = {}) => ({ id: 'r', at: 'now', terminal: 1, cash: 5, card: 0, amount: 5, tip: 0, ...over }); const old = '2026-12-01T09:00:00Z';
+  const sold = (id, refunds, over = {}) => ({ id, restaurant_id: 'r', order_source: 'pos', order_type: 'takeaway', status: 'collected', payment_method: 'cash', payment_status: 'payment_confirmed', total: 20, cash_amount: 20, card_amount: 0, terminal: 1, created_date: old, till_refunded: true, last_refund_at: refunds[0].at, refunds, ...over });
+  const count = async (...orders) => { reset(); await drawer('open', 'cash', { opening_float: 100 }); // 'now' is during the shift: after the drawer was opened, not a millisecond before.
+    const now = new Date().toISOString(); for (const o of orders) { if (o.created_date === 'now') o.created_date = now; for (const x of o.refunds) if (x.at === 'now') x.at = now; }
+    (db.Order ||= []).push(...orders); return (await drawer('close', 'cash', { counted_cash: 100 })).session; };
+  s = await count(sold('a', [given()])); ck('a refund on an old sale comes out of the drawer it was given from', s.expected_cash === 95 && s.cash_refunds === 5 && s.cash_sales === 0, JSON.stringify(s));
+  s = await count(sold('a', [given({ cash: 20, amount: 20 })], { status: 'refunded', created_date: 'now' })); ck('sold and refunded in the same shift: nothing either way', s.expected_cash === 100 && s.cash_sales === 20 && s.cash_refunds === 20, JSON.stringify(s));
+  s = await count(sold('a', [given({ terminal: 2 })]), sold('b', [given({ at: '2026-12-02T09:00:00Z' })]), sold('c', [given({ cash: 0, card: 5 })])); ck("not another till's, an earlier day's, or one on the card machine", s.expected_cash === 100 && s.cash_refunds === 0, JSON.stringify(s)); }
+
 [console.warn, console.error] = quiet;
 const good = results.filter(Boolean).length;
 console.log(`${good}/${results.length} cash drawer checks correct`);

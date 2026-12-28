@@ -58,6 +58,7 @@ describe('when the receipt did not print', () => {
     it('says a computer till needs the internet to print, and keeps the usual words otherwise', async () => {
         const { receiptFailedText } = await import('../receipt-payment.js');
         expect(receiptFailedText({ online: false, inApp: false })).toMatch(/can't print without the internet/);
+        expect(receiptFailedText({ online: true, inApp: true, later: true })).toMatch(/Print it from the order/);   // paid later: this screen has no Reprint
         // The Android app prints straight to the printer, so offline is not the reason there.
         for (const c of [{ online: false, inApp: true }, { online: true, inApp: false }, { online: true, inApp: true }]) expect(receiptFailedText(c)).toBe('Receipt did not print — use Reprint button to retry');
     });

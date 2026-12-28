@@ -259,6 +259,9 @@ export async function getRetryablePendingOrders() {
     return all.filter(o => (o.syncAttempts || 0) < MAX_SYNC_ATTEMPTS);
 }
 
+/** Phone orders kept here that are still to be paid for when they are handed over (pay_on). */
+export const getPendingPhoneOrders = async () => (await getAllPendingUnsynced()).filter(o => o.pay_on);
+
 /** Orders that have exhausted their retries and need a manager decision. */
 export async function getStuckOrders(restaurantId) {
     const all = await getAllPendingUnsynced();

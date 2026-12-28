@@ -199,6 +199,20 @@ reset(); r = await call(lk({ order_ids: ['a', 'offline_nowhere'] })); ck('an off
 reset(); get('b').offline_id = 'offline_b'; r = await call(lk({ order_ids: ['b', 'offline_b'], bill_total: 330 })); ck('the same order under both names is charged once', r.success && r.bill_total === 330, JSON.stringify(r));
 reset(); get('other').offline_id = 'offline_o'; r = await call(lk({ order_ids: ['offline_o'], bill_total: 5 })); ck("another restaurant's offline id is not found", r.status === 409 && get('other').status === 'preparing');
 
+// ── A phone order the customer pays for when it is handed over ───────────────
+const later = (over = {}) => { reset(); db.Order.push({ id: 'ph', restaurant_id: 'uk', offline_id: 'offline_ph', order_number: 'P-004', order_type: 'collection', order_source: 'pos', pay_on: 'collection', status: 'ready_for_collection', payment_method: 'cash', payment_status: 'pending_payment', total: 20, subtotal: 20, terminal: 2, ...over }); };
+const ph = (extra = {}) => ({ restaurant_id: 'uk', order_ids: ['ph'], bill_total: 20, settlement_id: `offline_test_${++n}`, card_amount: 0, terminal: 1, ...extra });
+later(); r = await call(ph()); ck('paid in cash as it is collected: finished, and in the drawer of the till that took it', r.success && get('ph').status === 'collected' && get('ph').payment_status === 'payment_confirmed' && cashTakenForOrder(get('ph')).cash === 20 && get('ph').terminal === 1 && !!get('ph').payment_confirmed_at, JSON.stringify([r, get('ph')]));
+ck('and the record says so, not "Table"', /P-004/.test(db.PosAuditLog[0].detail) && !/table/i.test(db.PosAuditLog[0].detail + get('ph').payment_audit_trail[0].note), JSON.stringify(db.PosAuditLog));
+later(); r = await call(ph({ card_amount: 20 })); ck('by card: none of it in the drawer', get('ph').payment_method === 'card' && get('ph').payment_status === 'paid_card' && cashTakenForOrder(get('ph')).cash === 0, JSON.stringify(get('ph')));
+later({ status: 'preparing' }); r = await call(ph()); ck('paid while it is still being made: paid, and still in the kitchen', r.success && get('ph').status === 'preparing' && get('ph').payment_status === 'payment_confirmed', JSON.stringify(get('ph')));
+later({ pay_on: 'delivery', order_type: 'delivery', status: 'out_for_delivery' }); await call(ph()); ck('a delivery is delivered', get('ph').status === 'delivered');
+later({ pay_on: 'delivery', order_type: 'delivery', status: 'out_for_delivery', driver_id: 'd1' }); await call(ph()); ck("unless a driver has it on their app: they finish it", get('ph').status === 'out_for_delivery' && get('ph').payment_status === 'payment_confirmed');
+later(); r = await call(ph({ order_ids: ['offline_ph'] })); ck('by the name the till gave it with no internet', r.success && get('ph').status === 'collected', JSON.stringify(r));
+later(); await call(ph()); r = await call(ph()); ck('it is paid once', r.status === 409 && r.code === 'ALREADY_PAID', JSON.stringify(r));
+later({ pay_on: undefined }); r = await call(ph()); ck('any other order is not settled here', r.status === 409 && get('ph').payment_status === 'pending_payment', JSON.stringify(r));
+later(); r = await call(ph({ table_id: 't2' })); ck('nor on a table', r.status === 409 && get('ph').payment_status === 'pending_payment', JSON.stringify(r));
+
 console.error = quiet; console.warn = quietW;
 const good = results.filter(Boolean).length;
 console.log(`\n  table payments: ${good}/${results.length} correct`);

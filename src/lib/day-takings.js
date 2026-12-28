@@ -9,6 +9,8 @@
  *  - Split payments are part cash, part card (revenueByTender). They used to be
  *    all cash, because that is what payment_method says on a split.
  *  - Tips are not sales. They are money taken, so they have their own lines.
+ *  - Refunds given at the till come off the day they are GIVEN, on the side they
+ *    were given (cash or card). The sale stays on its own day.
  */
 import { countsAsRevenue, revenueByTender } from './pos-money-logic.js';
 import { notPaidYet } from './pos-table-logic.js';
@@ -20,15 +22,27 @@ const WALLETS = ['apple_pay', 'google_pay'];
 /** Counts towards sales: a live order whose money has come in. */
 export const isTakings = (order) => countsAsRevenue(order) && !notPaidYet(order);
 
-export function dayTakings(orders = []) {
+/** The refunds given between two moments (Dates; none = all of them), each with its order. */
+export function refundsGiven(orders = [], from = null, to = null) {
+    return orders.filter(isTakings).flatMap((order) => (order.refunds || []).map((r) => ({ ...r, order }))).filter((r) => {
+        const at = new Date(r.at);
+        return (!from || at >= from) && (!to || at <= to);
+    });
+}
+
+/**
+ * orders: the sales of the period. refunds: those given in it, whichever day the
+ * order was from (refundsGiven); left out, the ones on these orders.
+ */
+export function dayTakings(orders = [], refunds = refundsGiven(orders)) {
     const paid = orders.filter(isTakings);
     const owed = orders.filter(notPaidYet);
-    const totalSales = r2(paid.reduce((s, o) => s + Number(o.total || 0), 0));
+    const sales = r2(paid.reduce((s, o) => s + Number(o.total || 0), 0));
 
     const byMethod = {};
-    const add = (method, amount) => {
+    const add = (method, amount, n = 1) => {
         const row = byMethod[method] || { count: 0, total: 0 };
-        byMethod[method] = { count: row.count + 1, total: r2(row.total + amount) };
+        byMethod[method] = { count: row.count + n, total: r2(row.total + amount) };
     };
     const tips = { cash: 0, card: 0, total: 0 };
     let splitCount = 0;
@@ -40,15 +54,29 @@ export function dayTakings(orders = []) {
         const tip = Number(o.tip_amount || 0);
         if (tip > 0) { tips[o.tip_method === 'card' ? 'card' : 'cash'] += tip; tips.total += tip; }
     }
+    const back = { count: refunds.length, total: 0, cash: 0, card: 0, list: refunds };
+    for (const r of refunds) {
+        const tip = Number(r.tip || 0);
+        const onCard = r.order?.tip_method === 'card';
+        const cash = r2(Number(r.cash || 0) - (onCard ? 0 : tip));
+        const card = r2(Number(r.card || 0) - (onCard ? tip : 0));
+        if (cash) add('cash', -cash, 0);
+        if (card) add('card', -card, 0);
+        if (tip > 0) { tips[onCard ? 'card' : 'cash'] -= tip; tips.total -= tip; }
+        back.total += Number(r.amount || 0); back.cash += cash; back.card += card;
+    }
+    for (const k of ['total', 'cash', 'card']) back[k] = r2(back[k]);
     for (const k of Object.keys(tips)) tips[k] = r2(tips[k]);
     const cashTotal = byMethod.cash?.total || 0;
 
     return {
         paid,
-        totalSales,
+        salesBeforeRefunds: sales,
+        refunds: back,
+        totalSales: r2(sales - back.total),
         totalDiscount: r2(paid.reduce((s, o) => s + Number(o.discount || 0), 0)),
         orderCount: paid.length,
-        avgOrder: paid.length > 0 ? totalSales / paid.length : 0,
+        avgOrder: paid.length > 0 ? sales / paid.length : 0,
         byMethod,
         splitCount,
         tips,

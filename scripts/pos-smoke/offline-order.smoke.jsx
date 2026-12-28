@@ -49,6 +49,6 @@ for (const v2 of [true, false]) it(`Orders board, ${v2 ? 'new' : 'classic'} desi
   mount(<Q restaurantId="r1" restaurant={restaurant} posTheme="light" activeStaffMember={staff[0]} />, { restaurant, staff: staff[0], v2 }); await flush(150, 3);
   const text = document.body.textContent;
   expect(text.match(/#P2?-00\d/g)).toEqual(['#P-004', '#P-003', '#P2-001', '#P-002', '#P-001']);
-  const first = new Date(Date.now() - 50 * 60000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const first = new Date(fx.data.Order.find((o) => o.order_number === 'P-001').offline_created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   if (v2) expect(text).toMatch(/#P-001\D{0,40}50 min/); else expect(text.slice(text.indexOf('#P-001'))).toContain(first);
 });

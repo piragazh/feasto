@@ -481,6 +481,19 @@ Deno.serve(async (req) => {
             if (wrong) return Response.json({ error: wrong.error }, { status: wrong.status });
             if (managerNeedsPin({ ...existing, ...data })) return Response.json({ error: MANAGER_PIN_ERROR }, { status: 400 });
         }
+        // Refunds given at the till, and what is owed on a phone order, are written by the
+        // till's own functions (posRefund, posSettleTable), which check who and how much.
+        if (entity === 'Order') {
+            for (const f of ['refunds', 'till_refunded', 'last_refund_at', 'pay_on']) delete data[f];
+            if (existing.refunds?.length) {
+                delete data.refund_amount;
+                if (data.status && data.status !== existing.status && (existing.status === 'refunded' || ['refunded', 'cancelled'].includes(data.status))) {
+                    return Response.json({ error: existing.status === 'refunded'
+                        ? 'This order was refunded at the till and the money has been given back, so it can not be reopened.'
+                        : 'Part of this order was refunded at the till. Refund the rest there: History, then Refund.' }, { status: 409 });
+                }
+            }
+        }
         if (entity === 'Order') {
             const handled = await paidOrderChange(base44, existing, data, user);
             if (handled) return handled;

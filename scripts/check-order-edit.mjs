@@ -96,7 +96,7 @@ ck('the edit is logged against who made it', db.PosAuditLog[0]?.staff_name === '
 const paid = { payment_status: 'payment_confirmed', order_type: 'takeaway', order_source: 'pos', cash_amount: 450, card_amount: 0, items: [nesto, dosai], subtotal: 450, total: 450 };
 reset(paid); r = await edit({ items: [nesto] });
 ck('REGRESSION GUARD: items cannot come off a paid order - the money taken would no longer match', r.http === 409 && r.code === 'PAID_TOTAL_FIXED' && o().total === 450 && o().items.length === 2, JSON.stringify(r));
-ck('and the till is told what to do instead', /already paid/.test(r.error) && /new sale/.test(r.error) && /void/i.test(r.error), r.error);
+ck('and the till is told what to do instead', /already paid/.test(r.error) && /new sale.*use Refund/.test(r.error), r.error);
 reset(paid); r = await edit({ items: [nesto, dosai, dosai] });
 ck('nor go on', r.http === 409 && o().total === 450);
 reset({ ...paid, payment_method: 'card', payment_status: 'paid_card', cash_amount: 0, card_amount: 450 }); r = await edit({ discount: 50, discount_reason_code: 'other' });
@@ -163,6 +163,14 @@ reset(kept); await run('posVoidOrder', { order_id: 'o', reason_code: 'operator_e
 ck('the signed session comes first', db.PosAuditLog[0].staff_name === 'Mo');
 reset(); r = await run('posVoidOrder', { order_id: 'o', reason_code: 'operator_error', staff_session: token({ role: 'waiter' }) });
 ck('a waiter still cannot void without a manager', r.http === 403 && o().status === 'preparing');
+
+// ── Once part of it has been refunded ────────────────────────────────────────
+const back = { ...paid, refunds: [{ id: 'r1', amount: 1, cash: 1, card: 0, tip: 0, items: [] }], refund_amount: 1 };
+reset(back); r = await run('posVoidOrder', { order_id: 'o', reason_code: 'operator_error', staff_session: token({ role: 'manager' }) });
+ck('it is not voided: the rest is refunded, so nothing is given back twice', r.http === 409 && /refund/i.test(r.error) && o().status === 'preparing', JSON.stringify(r));
+reset(back); r = await edit({ items: [] }); ck('nor are its items changed: the refund says which they were', r.http === 409 && /refund/i.test(r.error) && o().items.length > 0, JSON.stringify(r));
+reset(back); r = await edit({ notes: 'ring the bell' }); ck('a note can still be added', o().notes === 'ring the bell', JSON.stringify(r));
+reset(paid); await edit({ notes: 'x', refunds: [{ id: 'mine', cash: 50 }], till_refunded: true, pay_on: 'collection' }); ck('a refund cannot be typed in with an edit', !o().refunds && !o().till_refunded && !o().pay_on, JSON.stringify(o()));
 
 [console.log, console.warn, console.error] = quiet;
 const good = results.filter(Boolean).length;

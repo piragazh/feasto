@@ -78,6 +78,56 @@
       "type": "number",
       "description": "Amount taken by card for this order, including any card tip. The exact figure - card terminals don't give change - so cash is derived from it rather than the other way round."
     },
+    "pay_on": {
+      "type": "string",
+      "enum": [
+        "collection",
+        "delivery"
+      ],
+      "description": "A phone order taken at the till to be paid for when it is handed over. Kept after it has been paid. Until payment_status says it is paid it is owed: not takings, and not cash in a drawer. Paid through posSettleTable."
+    },
+    "refunds": {
+      "type": "array",
+      "description": "Money given back at the till (posRefund), one entry each time. amount comes off sales and tip off the staff's tips; cash and card are what the customer was handed. Counted on the day, and in the drawer, it was given: see src/lib/pos-refund-logic.js. Written ONLY by posRefund.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "at": { "type": "string", "format": "date-time" },
+          "amount": { "type": "number" },
+          "tip": { "type": "number" },
+          "cash": { "type": "number" },
+          "card": { "type": "number" },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "line": { "type": "number", "description": "Place in the order's items, from 0." },
+                "name": { "type": "string" },
+                "quantity": { "type": "number" },
+                "amount": { "type": "number" }
+              }
+            }
+          },
+          "reason": { "type": "string" },
+          "note": { "type": "string" },
+          "staff_id": { "type": "string" },
+          "staff_name": { "type": "string" },
+          "authorised_by": { "type": "string" },
+          "terminal": { "type": "number" },
+          "stock_returned": { "type": "boolean" }
+        }
+      }
+    },
+    "till_refunded": {
+      "type": "boolean",
+      "description": "Has at least one entry in refunds, so the reports can find the refunds given on a day whichever day the order was made."
+    },
+    "last_refund_at": {
+      "type": "string",
+      "format": "date-time"
+    },
     "terminal": {
       "type": "number",
       "description": "Which till took this order (POS terminal number). A multi-till shop has one cash drawer per till, so a drawer's expected cash must only count its own sales."

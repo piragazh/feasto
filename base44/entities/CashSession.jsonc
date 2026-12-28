@@ -84,10 +84,14 @@
     },
     "expected_cash": {
       "type": "number",
-      "description": "Server-computed: opening float + cash sales on this till in this window + paid in - paid out."
+      "description": "Server-computed: opening float + cash sales on this till in this window - cash refunds given from it + paid in - paid out."
     },
     "cash_sales": {
       "type": "number"
+    },
+    "cash_refunds": {
+      "type": "number",
+      "description": "Cash given back from this drawer in this window (posRefund), whichever day the sales were."
     },
     "paid_in": {
       "type": "number"

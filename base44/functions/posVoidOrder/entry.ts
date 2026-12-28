@@ -193,6 +193,15 @@ Deno.serve(async (req) => {
             }, { status: 409 });
         }
 
+        // Part of it has been given back at the till (posRefund). Voiding would drop the
+        // sale and that refund together, and hand the whole amount back again.
+        if (order.refunds?.length) {
+            return Response.json({
+                error: 'Part of this order has already been refunded, so it can\'t be voided. Use Refund to give back the rest.',
+                code: 'PART_REFUNDED',
+            }, { status: 409 });
+        }
+
         // ── Staff permission check ────────────────────────────────────────────────
         //
         // Enforced HERE, not in the UI. usePermissionGate hides the Void button

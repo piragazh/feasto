@@ -20,7 +20,7 @@ import { staffErrorMessage } from '@/lib/function-errors';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { refreshTillTables, releasePaidTable } from '@/lib/tillTables';
 import { joinedName } from '@/lib/pos-table-logic';
-import { savePendingSettlement, getAllPendingTableOrders } from '@/components/pos/POSOfflineDB';
+import { savePendingSettlement, getAllPendingTableOrders, getPendingPhoneOrders } from '@/components/pos/POSOfflineDB';
 
 const codeOf = (e) => e?.data?.code || e?.originalError?.response?.data?.code || e?.response?.data?.code || null;
 
@@ -44,11 +44,12 @@ export async function sendSettlement(payload) {
 }
 
 /**
- * Record the payment of a table's bill. Resolves { offline } like a counter
+ * Record the payment of a table's bill, or of a phone order paid for when it is
+ * handed over (no table; `label` names it). Resolves { offline } like a counter
  * sale; throws when the server refuses it (the bill changed, already paid...).
  */
 // tables: the tables joined together for this party (joinedTables), when there is more than one.
-export async function settleTableBill({ restaurantId, table, tables = null, terminal, payment, staffId }) {
+export async function settleTableBill({ restaurantId, table = null, label = null, tables = null, terminal, payment, staffId }) {
     const { total, ...money } = payment;
     const payload = {
         restaurant_id: restaurantId,
@@ -60,7 +61,7 @@ export async function settleTableBill({ restaurantId, table, tables = null, term
     const keep = async () => {
         // When it was paid, and who by, are fixed now: it may sync tomorrow, after
         // the staff session has run out.
-        await savePendingSettlement({ ...payload, paid_at: new Date().toISOString(), offline_staff_id: staffId || undefined }, { total, tableNumber: tables?.length > 1 ? joinedName(tables) : table?.table_number });
+        await savePendingSettlement({ ...payload, paid_at: new Date().toISOString(), offline_staff_id: staffId || undefined }, { total, tableNumber: label || (tables?.length > 1 ? joinedName(tables) : table?.table_number) });
         await refreshTillTables();
     };
     // Freed as it is paid. It waited for "New sale": a till restarted before that
@@ -71,7 +72,7 @@ export async function settleTableBill({ restaurantId, table, tables = null, term
     };
     // An order on this bill that has not been sent yet has to get there first, even
     // if the internet is already back: the sync sends orders, then payments.
-    const waiting = (await getAllPendingTableOrders().catch(() => [])).some((o) => payload.order_ids?.includes(o.offline_id));
+    const waiting = (await Promise.all([getAllPendingTableOrders(), getPendingPhoneOrders()]).then((all) => all.flat()).catch(() => [])).some((o) => payload.order_ids?.includes(o.offline_id));
     if (!navigator.onLine || waiting) {
         await keep();
         await free();

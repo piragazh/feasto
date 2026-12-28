@@ -516,12 +516,14 @@ Deno.serve(async (req) => {
         // split payment counted as cash for the whole bill. Card is the exact
         // figure and cash the rest, so cash + card always equals total + tip.
         // Unlike a live sale nothing is refused - the money is already in the till.
-        const tipSent = Number(offlineOrderData.tip_amount || 0);
+        // To be paid when it is handed over (mirrors posCreateOrder): no money was taken.
+        const payOn = offlineOrderData.pay_on === offlineOrderData.order_type && ['collection', 'delivery'].includes(offlineOrderData.pay_on) ? offlineOrderData.pay_on : undefined;
+        const tipSent = payOn ? 0 : Number(offlineOrderData.tip_amount || 0);
         const tipAmount = Number.isFinite(tipSent) && tipSent > 0 ? Math.round(tipSent * 100) / 100 : 0;
         let cashAmount;
         let cardAmount;
         const cardSent = Number(offlineOrderData.card_amount);
-        if (offlineOrderData.payment_method && offlineOrderData.card_amount !== undefined && offlineOrderData.card_amount !== null
+        if (!payOn && offlineOrderData.payment_method && offlineOrderData.card_amount !== undefined && offlineOrderData.card_amount !== null
             && Number.isFinite(cardSent) && cardSent >= 0) {
             const owed = Math.round((serverTotal + tipAmount) * 100) / 100;
             cardAmount = Math.min(Math.round(cardSent * 100) / 100, owed);
@@ -546,6 +548,11 @@ Deno.serve(async (req) => {
             staff_id: _staffId,
             staff_name: _staffName,
             staff_role: _staffRole,
+            refunds: _rf,
+            till_refunded: _tr,
+            last_refund_at: _lr,
+            refund_amount: _ra,
+            pay_on: _po,
             ...safeOrderData
         } = offlineOrderData;
 
@@ -565,7 +572,8 @@ Deno.serve(async (req) => {
             // offline carries no payment_method, and without this check it
             // synced as 'payment_confirmed' - an unpaid table bill marked paid,
             // which then let the Queue and KDS close it with nobody having paid.
-            payment_status: offlineOrderData.payment_status
+            ...(payOn ? { pay_on: payOn, payment_method: 'cash' } : {}),
+            payment_status: payOn ? 'pending_payment' : offlineOrderData.payment_status
                 || (offlineOrderData.payment_method
                     ? (offlineOrderData.payment_method === 'card' ? 'paid_card' : 'payment_confirmed')
                     : 'pending_payment'),

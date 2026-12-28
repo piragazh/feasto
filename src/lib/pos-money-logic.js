@@ -32,6 +32,7 @@
  */
 
 import { roundDiscount } from './region.js';
+import { refundedSoFar } from './pos-refund-logic.js';
 
 // ─── Payment state ────────────────────────────────────────────────────────────
 
@@ -79,13 +80,22 @@ export const REVENUE_STATUSES = [
     'out_for_delivery', 'delivered', 'collected',
 ];
 
+/**
+ * Refunded in full at the till: the sale still happened, on its own day, and its
+ * refund is taken off on the day it was given (day-takings.js). Any other refunded
+ * order has no record of when, so it is left out altogether, as before.
+ */
 export function countsAsRevenue(order) {
-    return REVENUE_STATUSES.includes(order?.status);
+    return REVENUE_STATUSES.includes(order?.status) || (order?.status === 'refunded' && order.refunds?.length > 0);
 }
 
+/** What these orders brought in, less anything refunded on them at the till. */
 export function sumRevenue(orders = []) {
-    return orders.reduce((sum, o) => (countsAsRevenue(o) ? sum + Number(o.total || 0) : sum), 0);
+    return Math.round(orders.reduce((sum, o) => (countsAsRevenue(o) ? sum + Number(o.total || 0) - refundedSoFar(o).amount : sum), 0) * 100) / 100;
 }
+
+/** The staff's tip on an order, less any of it given back. */
+export const tipKept = (order) => Math.round((Number(order?.tip_amount || 0) - refundedSoFar(order).tip) * 100) / 100;
 
 // ─── Quick cash ───────────────────────────────────────────────────────────────
 
@@ -260,7 +270,7 @@ export function amountToCharge(total, tip) {
 
 /** Sum of tips for a set of orders, e.g. per staff member for distribution. */
 export function sumTips(orders = []) {
-    return Math.round(orders.reduce((s, o) => s + Number(o.tip_amount || 0), 0) * 100) / 100;
+    return Math.round(orders.reduce((s, o) => s + tipKept(o), 0) * 100) / 100;
 }
 
 /**
@@ -278,7 +288,7 @@ export function sumTips(orders = []) {
 export function tipsByStaff(orders = []) {
     const map = new Map();
     for (const o of orders) {
-        const tip = Number(o.tip_amount || 0);
+        const tip = tipKept(o);
         if (!(tip > 0) || !countsAsRevenue(o)) continue;
         const key = o.staff_id || '__unattributed';
         const row = map.get(key) || {

@@ -11,7 +11,7 @@ const src = fs.readFileSync(new URL('../base44/functions/applyOrderStock/entry.t
 const start = src.indexOf('const isCustom =');
 const end = src.indexOf('async function audit');
 if (start < 0 || end < 0) { console.error('applyOrderStock: stock logic mirror missing'); process.exit(1); }
-const m = new Function(src.slice(start, end) + '\nreturn { stockDemand, applySale, applyRestore };')();
+const m = new Function(src.slice(start, end) + '\nreturn { stockDemand, stockToReturn, applySale, applyRestore };')();
 
 let checks = 0, mismatches = 0;
 const same = (label, a, b) => {
@@ -25,8 +25,9 @@ const orders = [
   { items: [{ menu_item_id: 'p', quantity: 1 }, { menu_item_id: 'p', quantity: 2 }, { menu_item_id: 'c', quantity: 1 }] },
   { items: [{ menu_item_id: 'custom-9', quantity: 5 }, { menu_item_id: 'x', quantity: 0 }, { menu_item_id: 'y', quantity: -1 }, { menu_item_id: 'z', quantity: 'q' }] },
   { items: [{ menu_item_id: 'p', quantity: 2.9 }] },
+  { items: [{ menu_item_id: 'p', quantity: 3 }, { menu_item_id: 'c', quantity: 1 }], refunds: [{ stock_returned: true, items: [{ line: 0, quantity: 1 }, { line: 1, quantity: 1 }] }, { items: [{ line: 0, quantity: 1 }] }] },
 ];
-for (const o of orders) same('stockDemand', tested.stockDemand(o), m.stockDemand(o));
+for (const o of orders) { same('stockDemand', tested.stockDemand(o), m.stockDemand(o)); same('stockToReturn', tested.stockToReturn(o), m.stockToReturn(o)); }
 
 const items = [];
 for (const track of [true, false, undefined])

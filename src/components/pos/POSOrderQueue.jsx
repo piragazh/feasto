@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Edit2, Split, Percent, Ban, Globe, Store, Monitor, QrCode, Truck, UtensilsCrossed, Bike, Phone, Printer, Loader2, ReceiptText, Search, MoreHorizontal, X } from 'lucide-react';
+import { Edit2, Split, Percent, Ban, Globe, Store, Monitor, QrCode, Truck, UtensilsCrossed, Bike, Phone, Printer, Loader2, ReceiptText, Search, MoreHorizontal, X, Undo2, Banknote } from 'lucide-react';
 import {
     DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -16,6 +16,8 @@ import OrderEditDialog from './OrderEditDialog';
 import SplitBillDialog from './SplitBillDialog';
 import ApplyPromotionDialog from './ApplyPromotionDialog';
 import VoidOrderDialog from './VoidOrderDialog';
+import RefundDialog from './RefundDialog';
+import POSPayment from './POSPayment';
 import usePermissionGate from '@/lib/usePermissionGate';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import POSKioskPaymentLane, { isAwaitingKioskPayment } from './POSKioskPaymentLane';
@@ -26,9 +28,13 @@ import { PERMISSIONS } from '@/lib/posPermissions';
 import { formatMoney } from '@/lib/money';
 import { printOrderTicket } from '@/lib/printUtils';
 import { orderSourceKey, sourceCounts } from '@/lib/order-source';
-import { isUnpaid, tableLabel } from '@/lib/pos-table-logic';
+import { isUnpaid, paysLater, tableLabel } from '@/lib/pos-table-logic';
+import { itemsLeft, refundable, refundedSoFar } from '@/lib/pos-refund-logic';
+import { usePhoneBills } from '@/lib/tillTables';
+import { settleTableBill } from '@/lib/settleTable';
 import { updateRecord } from '@/lib/restaurantData';
 
+const NO_ORDERS = [];
 const newestFirst = (orders) => [...(orders || [])].sort((a, b) => byPlacedTime(b, a));
 
 export default function POSOrderQueue({ restaurantId, posTheme = 'dark', restaurant, activeStaffMember, terminal = null }) {
@@ -111,6 +117,8 @@ function SourceBadge({ order }) {
     const [splittingOrder, setSplittingOrder] = useState(null);
     const [applyingPromo, setApplyingPromo] = useState(null);
     const [voidingOrder, setVoidingOrder] = useState(null);
+    const [refundingOrder, setRefundingOrder] = useState(null);
+    const [payingOrder, setPayingOrder] = useState(null);   // a phone order whose customer is paying now
     const [printingId, setPrintingId] = useState(null);
 
     // Print / reprint an order's ticket - the same routing as Live Orders on the
@@ -132,7 +140,7 @@ function SourceBadge({ order }) {
         }
     };
 
-    const { data: orders = [], refetch, isLoading } = useQuery({
+    const { data: sentOrders = NO_ORDERS, refetch, isLoading } = useQuery({
         queryKey: ['pos-orders', restaurantId],
         queryFn: () => base44.entities.Order.filter({ restaurant_id: restaurantId, status: { $in: ['pending', 'confirmed', 'preparing', 'ready_for_collection', 'out_for_delivery'] } }, '-created_date', 100),
         enabled: !!restaurantId,
@@ -140,6 +148,10 @@ function SourceBadge({ order }) {
         // Newest first by when it was sold: offline sales sync later.
         select: newestFirst,
     });
+    // With phone orders to be paid later that this till has not been able to send, less
+    // any paid for here: with no internet they could be neither found nor paid.
+    const bills = usePhoneBills(restaurantId, sentOrders, refetch);
+    const orders = React.useMemo(() => (bills === sentOrders ? sentOrders : newestFirst(bills)), [bills, sentOrders]);
 
     // New POS design (per-till switch). Search filters as you type.
     const v2 = usePosV2();
@@ -242,6 +254,9 @@ function SourceBadge({ order }) {
                 return;
             }
 
+            // A phone order still to be paid for: the money first, then it is finished.
+            if (TERMINAL_STATUSES.includes(newStatus) && paysLater(order)) { setPayingOrder(order); return; }
+
             if (newStatus === 'cancelled' && order?.payment_method === 'card' && order?.payment_intent_id) {
                 // Use refund workflow for card payments
                 const result = await base44.functions.invoke('rejectOrderWithRefund', {
@@ -311,6 +326,31 @@ function SourceBadge({ order }) {
         refetch();
     };
 
+    // The payment screen for a phone order, in place of the board until it is paid.
+    // Everything it needs is on the order: it was taken with its customer's details.
+    const canRefund = (order) => !order.kept_on_till && refundable(order).ok;
+    const startRefund = (order) => guard(PERMISSIONS.PAYMENT_REFUND, (ovr) => setRefundingOrder({ ...order, __override: ovr }), {
+        label: 'give a refund', orderId: order.id, amount: order.total, context: `Refund on order ${order.order_number || order.id.slice(-6)}`,
+    });
+    if (payingOrder) {
+        const o = payingOrder;
+        const number = `#${o.order_number || o.id.slice(-6)}`;
+        return (
+            <div className="h-full min-h-0 flex flex-col">
+                {!v2 && <h2 className={`${t.text} font-bold text-xl mb-3 flex-shrink-0`}>Payment · {[number, o.guest_name].filter(Boolean).join(' · ')}</h2>}
+                <div className="flex-1 min-h-0">
+                <POSPayment cart={itemsLeft(o)} cartTotal={Number(o.total || 0)} skipOrderCreation existingOrderIds={[o.id]}
+                    ticketTitle={[number, o.guest_name].filter(Boolean).join(' · ')} orderNumber={o.order_number || o.id.slice(-6)}
+                    orderType={o.order_type === 'delivery' ? 'phone_delivery' : 'phone_collection'}
+                    phoneDetails={{ name: o.guest_name, phone: o.phone, address: o.delivery_address }}
+                    onSettleBill={(payment) => settleTableBill({ restaurantId, label: number, terminal, payment, staffId: activeStaffMember?.id })}
+                    onBackToCart={() => setPayingOrder(null)} onPaymentComplete={() => { setPayingOrder(null); refetch(); }}
+                    restaurantId={restaurantId} restaurantName={restaurant?.name} restaurant={restaurant} posTheme={posTheme} terminal={terminal} />
+                </div>
+            </div>
+        );
+    }
+
     const StatusBadge = ({ status }) => {
         const styles = {
             pending: 'bg-red-500',
@@ -343,6 +383,8 @@ function SourceBadge({ order }) {
         const activeCount = Object.values(statusGroups).reduce((n, g) => n + g.length, 0);
 
         const nextAction = (order, stage) => {
+            // Handing it over is taking the money. Not sent yet: that is all that can be done here.
+            if (paysLater(order) && (order.kept_on_till || ['ready', 'out_for_delivery'].includes(stage))) return { label: 'Take payment', pay: true, cls: 'bg-emerald-600 hover:bg-emerald-700' };
             if (stage === 'pending') return { label: order.order_source === 'pos' ? 'Accept' : 'Accept & print', to: 'confirmed', cls: 'bg-yellow-600 hover:bg-yellow-700' };
             if (stage === 'confirmed') return { label: 'Start preparing', to: 'preparing', cls: 'bg-blue-600 hover:bg-blue-700' };
             if (stage === 'preparing') return order.order_type === 'delivery'
@@ -378,7 +420,7 @@ function SourceBadge({ order }) {
                         </div>
                     </header>
                     <ul className="px-3 pt-2 pb-1 space-y-1">
-                        {(order.items || []).map((item, idx) => (
+                        {itemsLeft(order).map((item, idx) => (
                             <li key={idx} className="flex gap-2 text-sm leading-snug">
                                 <span className="font-extrabold tabular-nums text-pos-text flex-shrink-0">{item.quantity}×</span>
                                 <span className="font-semibold text-pos-text min-w-0 break-words">{item.name}</span>
@@ -386,16 +428,23 @@ function SourceBadge({ order }) {
                         ))}
                     </ul>
                     <div className="px-3 pb-2 flex items-baseline justify-between gap-2">
-                        <span className="text-xs font-bold text-pos-muted truncate">{TYPE_LABEL[order.order_type] || ''}{order.payment_status === 'pending_payment' ? ' · Unpaid' : ''}</span>
+                        <span className="text-xs font-bold text-pos-muted truncate">{TYPE_LABEL[order.order_type] || ''}{order.payment_status === 'pending_payment' && !order.pay_on ? ' · Unpaid' : ''}</span>
                         <span className="text-base font-extrabold tabular-nums text-pos-text">{formatMoney(order.total, restaurant)}</span>
                     </div>
+                    {(paysLater(order) || order.kept_on_till || order.refunds?.length > 0) && (
+                        <div className="px-3 pb-2 flex flex-wrap gap-1.5">
+                            {paysLater(order) && <PosBadge tone="warning">To pay on {order.pay_on}</PosBadge>}
+                            {order.kept_on_till && <PosBadge tone="neutral">Waiting to sync</PosBadge>}
+                            {order.refunds?.length > 0 && <PosBadge tone="neutral">{formatMoney(refundedSoFar(order).amount, restaurant)} refunded</PosBadge>}
+                        </div>
+                    )}
                     <div className="px-2"><UberPushWarning order={order} isDark={isDark} onRetried={refetch} /></div>
                     {/* The next step gets the full card width - a column is
                         only ~200px on a landscape tablet. Print and the menu
                         sit beneath it, quieter. */}
                     <footer className="p-2 pt-1 space-y-2">
                         {action && (
-                            <button type="button" onClick={() => updateOrderStatus(order.id, action.to)}
+                            <button type="button" onClick={() => (action.pay ? setPayingOrder(order) : updateOrderStatus(order.id, action.to))}
                                 className={`pos-action w-full px-3 text-white rounded-xl transition-colors ${action.cls}`}>
                                 {action.label}
                             </button>
@@ -407,7 +456,7 @@ function SourceBadge({ order }) {
                             {printingId === order.id ? <Loader2 className="h-5 w-5 animate-spin" /> : <Printer className="h-5 w-5" />}
                             Print
                         </button>
-                        {!isFinished(order) && (
+                        {!isFinished(order) && !order.kept_on_till && (
                             <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                     <button type="button" aria-label="More actions" className="h-11 flex-1 gap-2 px-3 rounded-xl bg-pos-ground hover:bg-pos-line text-pos-text flex items-center justify-center font-bold text-sm">
@@ -415,9 +464,13 @@ function SourceBadge({ order }) {
                                     </button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end" className="w-56">
-                                    <DropdownMenuItem className="h-12 text-base font-semibold" onSelect={() => guard(PERMISSIONS.ORDER_EDIT, () => setEditingOrder(order), {
+                                    {paysLater(order) && (
+                                        <DropdownMenuItem className="h-12 text-base font-semibold" onSelect={() => setPayingOrder(order)}><Banknote className="h-5 w-5 mr-3" />Take payment</DropdownMenuItem>
+                                    )}
+                                    {/* Part of it refunded: the refund names its items by their place, so they stay put. */}
+                                    {!order.refunds?.length && <DropdownMenuItem className="h-12 text-base font-semibold" onSelect={() => guard(PERMISSIONS.ORDER_EDIT, () => setEditingOrder(order), {
                                         label: 'edit an order', orderId: order.id, context: `Edit order ${order.order_number || order.id.slice(-6)}`,
-                                    })}><Edit2 className="h-5 w-5 mr-3" />Edit items</DropdownMenuItem>
+                                    })}><Edit2 className="h-5 w-5 mr-3" />Edit items</DropdownMenuItem>}
                                     {/* Paid: its total is settled, so there is nothing left to split or take off. */}
                                     {isUnpaid(order) && (<>
                                     <DropdownMenuItem className="h-12 text-base font-semibold" onSelect={() => setSplittingOrder(order)}>
@@ -428,10 +481,14 @@ function SourceBadge({ order }) {
                                     })}><Percent className="h-5 w-5 mr-3" />Discount / coupon</DropdownMenuItem>
                                     </>)}
                                     <DropdownMenuSeparator />
-                                    <DropdownMenuItem className="h-12 text-base font-semibold pos-tone-text-danger" onSelect={() => guard(PERMISSIONS.ORDER_VOID, (ovr) => setVoidingOrder({ ...order, __override: ovr }), {
+                                    {canRefund(order) && (
+                                        <DropdownMenuItem className="h-12 text-base font-semibold" onSelect={() => startRefund(order)}><Undo2 className="h-5 w-5 mr-3" />Refund</DropdownMenuItem>
+                                    )}
+                                    {/* Part of it given back already: the rest is refunded too, not voided. */}
+                                    {!order.refunds?.length && <DropdownMenuItem className="h-12 text-base font-semibold pos-tone-text-danger" onSelect={() => guard(PERMISSIONS.ORDER_VOID, (ovr) => setVoidingOrder({ ...order, __override: ovr }), {
                                         label: 'void an order', orderId: order.id, amount: order.total,
                                         context: `Void order ${order.order_number || order.id.slice(-6)} - ${formatMoney(Number(order.total || 0), restaurant)}`,
-                                    })}><Ban className="h-5 w-5 mr-3" />Void order</DropdownMenuItem>
+                                    })}><Ban className="h-5 w-5 mr-3" />Void order</DropdownMenuItem>}
                                 </DropdownMenuContent>
                             </DropdownMenu>
                         )}
@@ -533,6 +590,7 @@ function SourceBadge({ order }) {
                     />
                 )}
                 {overrideDialog}
+                {refundingOrder && <RefundDialog order={refundingOrder} open onClose={() => { setRefundingOrder(null); refetch(); }} restaurant={restaurant} terminal={terminal || 1} isDark={isDark} overrideToken={refundingOrder.__override} />}
                 {voidingOrder && <VoidOrderDialog order={voidingOrder} open={!!voidingOrder} onClose={() => setVoidingOrder(null)} onUpdate={refetch} isDark={isDark} overrideToken={voidingOrder?.__override} />}
             </div>
         );
@@ -633,13 +691,14 @@ function SourceBadge({ order }) {
                                                 <p className={`${t.textMuted} text-xs mt-0.5`}>
                                                     {new Date(saleTime(order)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                                     {order.table_number ? ` · ${tableLabel(order.table_number)}` : ''}
+                                                    {order.guest_name ? ` · ${order.guest_name}` : ''}
                                                 </p>
                                             </div>
                                             <StatusBadge status={order.status} />
                                         </div>
                                         
                                         <div className={`mb-3 border-t ${isDark ? 'border-white/[0.06]' : 'border-gray-100'} pt-2`}>
-                                            {order.items.map((item, idx) => (
+                                            {itemsLeft(order).map((item, idx) => (
                                                 <p key={idx} className={`${t.textSub} text-sm`}>
                                                     {item.quantity}x {item.name}
                                                 </p>
@@ -647,6 +706,11 @@ function SourceBadge({ order }) {
                                         </div>
 
                                         <p className="text-accent-500 font-bold mb-3">{formatMoney(order.total, restaurant)}</p>
+                                        {(paysLater(order) || order.kept_on_till || order.refunds?.length > 0) && (
+                                            <p className={`mb-3 text-sm font-bold ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>
+                                                {[paysLater(order) && `To pay on ${order.pay_on}`, order.kept_on_till && 'Waiting to sync', order.refunds?.length > 0 && `${formatMoney(refundedSoFar(order).amount, restaurant)} refunded`].filter(Boolean).join(' · ')}
+                                            </p>
+                                        )}
 
                                         {/* Uber was not told about a status change - say so on the ticket. */}
                                         <UberPushWarning order={order} isDark={isDark} onRetried={refetch} />
@@ -658,10 +722,10 @@ function SourceBadge({ order }) {
                                             - Hidden once an order is finished: posUpdateOrder has no
                                               status guard, so editing a delivered order silently
                                               succeeded and rewrote a completed bill. */}
-                                        {!isFinished(order) && (
+                                        {!isFinished(order) && !order.kept_on_till && (
                                         <div className="space-y-2 flex flex-col gap-1 mb-3">
                                             <div className={`grid gap-1.5 ${isUnpaid(order) ? 'grid-cols-3' : 'grid-cols-1'}`}>
-                                                <Button
+                                                {!order.refunds?.length && <Button
                                                     onClick={() => guard(PERMISSIONS.ORDER_EDIT, () => setEditingOrder(order), {
                                                         label: 'edit an order',
                                                         orderId: order.id,
@@ -672,7 +736,7 @@ function SourceBadge({ order }) {
                                                 >
                                                     <Edit2 className="h-4 w-4" />
                                                     Edit
-                                                </Button>
+                                                </Button>}
                                                 {/* Paid: its total is settled, so there is nothing left to split or take off. */}
                                                 {isUnpaid(order) && (<>
                                                 <Button
@@ -698,7 +762,13 @@ function SourceBadge({ order }) {
                                                 </Button>
                                                 </>)}
                                             </div>
-                                            <Button
+                                            {canRefund(order) && (
+                                                <Button onClick={() => startRefund(order)} title="Give money back for an item or the whole order"
+                                                    className={`w-full text-xs h-11 rounded-xl border ${isDark ? 'bg-white/5 border-white/10 text-gray-200 hover:bg-white/10' : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'}`}>
+                                                    <Undo2 className="h-4 w-4 mr-1.5" />Refund
+                                                </Button>
+                                            )}
+                                            {!order.refunds?.length && <Button
                                                 onClick={() => guard(PERMISSIONS.ORDER_VOID, (ovr) => setVoidingOrder({ ...order, __override: ovr }), {
                                                     label: 'void an order',
                                                     orderId: order.id,
@@ -710,7 +780,7 @@ function SourceBadge({ order }) {
                                             >
                                                 <Ban className="h-4 w-4 mr-1.5" />
                                                 Void
-                                            </Button>
+                                            </Button>}
                                         </div>
                                         )}
 
@@ -727,6 +797,12 @@ function SourceBadge({ order }) {
                                                     : <Printer className="h-4 w-4 mr-1.5" />}
                                                 Print
                                             </Button>
+                                            {paysLater(order) && (
+                                                <Button onClick={() => setPayingOrder(order)}
+                                                    className="pos-action w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-11">
+                                                    Take payment
+                                                </Button>
+                                            )}
                                             {status === 'pending' && (
                                                 <Button
                                                     onClick={() => updateOrderStatus(order.id, 'confirmed')}
@@ -735,7 +811,7 @@ function SourceBadge({ order }) {
                                                     {order.order_source === 'pos' ? 'Confirm' : 'Confirm & Print'}
                                                 </Button>
                                             )}
-                                            {status === 'confirmed' && (
+                                            {status === 'confirmed' && !order.kept_on_till && (
                                                 <Button
                                                     onClick={() => updateOrderStatus(order.id, 'preparing')}
                                                     className="pos-action w-full bg-blue-600 hover:bg-blue-700 text-white text-xs h-11"
@@ -754,7 +830,7 @@ function SourceBadge({ order }) {
                                             {/* Final step - without this the order stays in the queue forever.
                                                 Delivery orders complete as 'delivered', everything else as
                                                 'collected'; both are terminal so the order leaves the queue. */}
-                                            {(status === 'ready' || status === 'out_for_delivery') && (
+                                            {(status === 'ready' || status === 'out_for_delivery') && !paysLater(order) && (
                                                 <Button
                                                     onClick={() => updateOrderStatus(order.id, order.order_type === 'delivery' ? 'delivered' : 'collected')}
                                                     className="pos-action w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-11"
@@ -813,6 +889,8 @@ function SourceBadge({ order }) {
                     set state that nothing displays and the action would silently
                     never happen. */}
                 {overrideDialog}
+
+                {refundingOrder && <RefundDialog order={refundingOrder} open onClose={() => { setRefundingOrder(null); refetch(); }} restaurant={restaurant} terminal={terminal || 1} isDark={isDark} overrideToken={refundingOrder.__override} />}
 
                 {voidingOrder && (
                 <VoidOrderDialog

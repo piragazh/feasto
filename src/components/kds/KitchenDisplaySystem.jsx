@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import POSConfirmDialog from '@/components/pos/POSConfirmDialog';
 import { UtensilsCrossed, Volume2, VolumeX, Maximize, RefreshCw, Clock, LogOut, ListOrdered, RotateCcw, CalendarClock, Settings2, MonitorSmartphone, Check } from 'lucide-react';
 import { updateRecord, warmRestaurantData } from '@/lib/restaurantData';
+import { itemsLeft } from '@/lib/pos-refund-logic';
 
 // ── Staying connected ─────────────────────────────────────────────────────
 // The live connection is the main feed. It can die without any sign - a Wi-Fi
@@ -373,8 +374,11 @@ export default function KitchenDisplaySystem({ restaurant, onSignOut = null }) {
     const columns = useMemo(() => {
         const hidden = new Set(scheduled.map(o => o.id));
         const by = { new: [], preparing: [], ready: [] };
-        for (const o of orders) {
-            if (hidden.has(o.id) || voided[o.id]) continue;
+        for (const order of orders) {
+            if (hidden.has(order.id) || voided[order.id]) continue;
+            // Refunded at the till while it was still to be made: not to be made any more.
+            const o = order.refunds?.length ? { ...order, items: itemsLeft(order) } : order;
+            if (order.items?.length && !o.items.length) continue;
             if (stationId) {
                 // This station's part of the ticket only, in this station's column.
                 if (!isOnStationBoard(o, stationId, stations, menuById)) continue;

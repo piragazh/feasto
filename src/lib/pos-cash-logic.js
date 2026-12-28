@@ -90,17 +90,19 @@ export function paidAt(order) {
  *   opening float
  * + cash taken on sales in this drawer, this session
  * + money paid in       (e.g. change top-up from the safe)
+ * − cash refunds        given from this drawer, this session, whenever the sale was
  * − money paid out      (e.g. cash tips handed to staff, a supplier paid in cash)
  *
- * Voided and refunded orders contribute nothing: countsAsRevenue excludes them.
+ * Voided orders contribute nothing: countsAsRevenue excludes them.
  * A No Sale opens the drawer without changing what should be in it.
  *
  * @param {object} p
  * @param {number} p.openingFloat
  * @param {object[]} p.orders     orders taken in this drawer during the session
  * @param {object[]} p.movements  [{ type: 'paid_in'|'paid_out', amount }]
+ * @param {object[]} p.refunds    [{ cash }] refunds given from this drawer
  */
-export function expectedCash({ openingFloat = 0, orders = [], movements = [] }) {
+export function expectedCash({ openingFloat = 0, orders = [], movements = [], refunds = [] }) {
     let sales = 0;
     let legacySplitCount = 0;
     for (const o of orders) {
@@ -108,6 +110,7 @@ export function expectedCash({ openingFloat = 0, orders = [], movements = [] }) 
         sales += cash;
         if (legacy_split) legacySplitCount += 1;
     }
+    const cashRefunds = refunds.reduce((s, r) => s + Number(r?.cash || 0), 0);
     let paidIn = 0, paidOut = 0;
     for (const m of movements) {
         const a = Math.abs(Number(m?.amount || 0));
@@ -115,8 +118,9 @@ export function expectedCash({ openingFloat = 0, orders = [], movements = [] }) 
         else if (m?.type === 'paid_out') paidOut += a;
     }
     return {
-        expected: r2(Number(openingFloat || 0) + sales + paidIn - paidOut),
+        expected: r2(Number(openingFloat || 0) + sales - cashRefunds + paidIn - paidOut),
         cashSales: r2(sales),
+        cashRefunds: r2(cashRefunds),
         paidIn: r2(paidIn),
         paidOut: r2(paidOut),
         legacySplitCount,

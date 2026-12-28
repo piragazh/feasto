@@ -196,7 +196,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
         <div role="status" className={`${paidChange ? 'pos-tone-danger' : 'pos-tone-warning'} ${v2 ? 'px-6 py-3' : 'rounded-xl px-4 py-3'} text-sm font-semibold`}>
             <p className="font-extrabold">Already paid: {money(order.total)}</p>
             <p>{paidChange > 0 ? `This is ${money(paidChange)} more. Ring up the extra as a new sale.`
-                : paidChange < 0 ? `This is ${money(-paidChange)} less. To take something off, void the order, give the money back and ring it up again.`
+                : paidChange < 0 ? `This is ${money(-paidChange)} less. To take something off, close this and use Refund.`
                     : 'You can swap items for others at the same price. Anything extra is a new sale.'}</p>
         </div>
     );

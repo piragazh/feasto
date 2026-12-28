@@ -34,6 +34,8 @@ for (const status of statuses) {
     orders.push({ status, order_type: 'dine_in', payment_status, payment_method: 'card', cash_amount: 0, card_amount: 21, total: 21,
       created_date: '2026-12-26T09:00:00', payment_confirmed_at: '2026-12-26T18:00:00.000Z' });
     for (const order_source of ['online', 'kiosk', 'qr', 'pos']) orders.push({ status, order_source, order_type: 'collection', payment_status, payment_method: 'cash', total: 11 });
+    for (const pay_on of ['collection', 'delivery']) orders.push({ status, pay_on, order_source: 'pos', order_type: pay_on, payment_status, payment_method: 'cash', total: 17 });
+    orders.push({ status, order_source: 'pos', payment_status, payment_method: 'cash', total: 8, refunds: [{ id: 'r', cash: 3, card: 0, amount: 3 }] });
     orders.push({ status, order_type: 'collection', payment_status, payment_method: 'cash', total: 9, created_date: '2026-12-26T09:00:00', payment_confirmed_at: '2026-12-26T18:00:00.000Z' });
   }
 }
@@ -51,7 +53,7 @@ for (const float of [0, 100, 150.5])
   for (const movements of movementSets)
     for (let n = 0; n <= orders.length; n += 9) {
       checks++;
-      const input = { openingFloat: float, orders: orders.slice(0, n), movements };
+      const input = { openingFloat: float, orders: orders.slice(0, n), movements, ...(n % 2 ? { refunds: [{ cash: 4.99, card: 2 }, { cash: 0, card: 5 }, {}] } : {}) };
       const a = JSON.stringify(tested.expectedCash(input)), b = JSON.stringify(mirrored.expectedCash(input));
       if (a !== b) { mismatches++; console.log('  MISMATCH expectedCash float', float, 'n', n, a, b); }
     }

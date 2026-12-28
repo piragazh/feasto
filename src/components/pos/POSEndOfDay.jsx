@@ -1,13 +1,14 @@
 import React, { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from "@/components/ui/button";
-import { Printer, RefreshCw, TrendingUp, DollarSign, CreditCard, Banknote, XCircle, Receipt, Calendar } from 'lucide-react';
+import { Printer, RefreshCw, TrendingUp, DollarSign, CreditCard, Banknote, XCircle, Receipt, Calendar, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { format, startOfDay, endOfDay } from 'date-fns';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
-import { dayTakings, voidReasonText } from '@/lib/day-takings';
-import { ordersSince, saleTime } from '@/lib/salesHistory';
+import { dayTakings, refundsGiven, voidReasonText } from '@/lib/day-takings';
+import { REFUND_REASONS, refundOf } from '@/lib/pos-refund-logic';
+import { salesAndRefunds, saleTime } from '@/lib/salesHistory';
 import POSReportNotice, { useReportConnection } from './POSReportNotice';
 
 const NO_ORDERS = [];
@@ -37,10 +38,11 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
     const ordersQuery = useQuery({
         queryKey: ['eod-orders', restaurantId, reportDate],
         // The whole day, however many orders (salesHistory.js).
-        queryFn: () => ordersSince(restaurantId, selectedStart),
+        queryFn: () => salesAndRefunds(restaurantId, selectedStart),
         staleTime: 0,
     });
-    const { data: orders = NO_ORDERS, isFetching, error: ordersError, refetch } = ordersQuery;
+    const { data, isFetching, error: ordersError, refetch } = ordersQuery;
+    const orders = data?.orders || NO_ORDERS;
     const { offline, staleAt } = useReportConnection(ordersQuery);
 
     // The rules - what counts, split payments, tips, bills still open - are in
@@ -48,7 +50,7 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
     const stats = useMemo(() => dayTakings(orders.filter(o => {
         const d = new Date(saleTime(o));
         return d >= selectedStart && d <= selectedEnd;
-    })), [orders, reportDate]); // eslint-disable-line react-hooks/exhaustive-deps
+    }), refundsGiven(data?.refunded, selectedStart, selectedEnd)), [data, reportDate]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Never print or show a day's total worked out from part of its orders.
     const notReady = offline || !!ordersError || (isFetching && orders.length === 0);
@@ -126,7 +128,7 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                 and staff running end-of-day need to be sure the till genuinely took
                 nothing rather than that the data failed to load. */}
             <POSReportNotice offline={offline} staleAt={staleAt} loading={isFetching && orders.length === 0} error={ordersError} onRetry={refetch} />
-            {!notReady && stats.orderCount === 0 && stats.cancelled.length === 0 && stats.unpaid.count === 0 && (
+            {!notReady && stats.orderCount === 0 && stats.cancelled.length === 0 && stats.unpaid.count === 0 && stats.refunds.count === 0 && (
                 <div className={`${t.card} rounded-2xl p-12 text-center`}>
                     <Receipt className={`h-12 w-12 mx-auto mb-3 opacity-20 ${t.text}`} />
                     <p className={`${t.text} font-semibold`}>No orders on this date</p>
@@ -191,6 +193,12 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                                 <span className={`${t.text} font-bold`}>Total</span>
                                 <span className="text-accent-400 font-bold text-lg">{money(stats.totalSales)}</span>
                             </div>
+                            {stats.refunds.count > 0 && (
+                                <div data-pay="refunds" className="flex items-center justify-between text-sm">
+                                    <span className={t.textMuted}>Refunds given ({stats.refunds.count})<span className="block text-xs">Taken off the figures above</span></span>
+                                    <span className={`${t.text} font-semibold`}>−{money(stats.refunds.total)}</span>
+                                </div>
+                            )}
                             {stats.splitCount > 0 && (
                                 <p className={`${t.textMuted} text-sm`}>{stats.splitCount} order{stats.splitCount !== 1 ? 's were' : ' was'} paid part cash, part card. Each part is counted where it was paid.</p>
                             )}
@@ -267,6 +275,29 @@ export default function POSEndOfDay({ restaurantId, restaurant, posTheme }) {
                     </div>
                 )}
             </div>
+
+            {stats.refunds.count > 0 && (
+                <div className={`${t.card} rounded-2xl p-5`}>
+                    <h3 className={`${t.text} font-bold mb-4 flex items-center gap-2`}>
+                        <Undo2 className="h-4 w-4 text-amber-500" /> Refunds given
+                        <span className={`ml-auto text-sm font-normal ${t.textMuted}`}>{stats.refunds.count} total</span>
+                    </h3>
+                    <ul className="space-y-2">
+                        {stats.refunds.list.map(r => (
+                            <li key={`${r.order.id}-${r.id}`} className={`flex items-center justify-between gap-3 py-2 px-3 rounded-xl border ${t.divider}`}>
+                                <div className="min-w-0">
+                                    <span className={`${t.text} font-semibold text-sm`}>{r.order.order_number || `#${r.order.id.slice(-6)}`}</span>
+                                    <p className={`${t.textMuted} text-xs mt-0.5`}>{[refundOf(r, r.order), REFUND_REASONS[r.reason], r.note, r.tip > 0 && `with the ${money(r.tip)} tip`, r.staff_name, r.authorised_by && `approved by ${r.authorised_by}`].filter(Boolean).join(' · ')}</p>
+                                </div>
+                                <div className="text-right flex-shrink-0">
+                                    <span className={`${t.text} font-bold`}>−{money(Number(r.cash || 0) + Number(r.card || 0))}</span>
+                                    <p className={`${t.textMuted} text-xs`}>{r.cash > 0 && r.card > 0 ? 'cash and card' : r.card > 0 ? 'card' : 'cash'}, {format(new Date(r.at), 'HH:mm')}</p>
+                                </div>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
             </>)}
         </div>
     );

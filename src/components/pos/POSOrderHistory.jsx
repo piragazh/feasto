@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Search, ChevronDown, ChevronUp, Calendar, Filter, Printer, Loader2, History, ReceiptText, Banknote, TrendingUp } from 'lucide-react';
+import { Search, ChevronDown, ChevronUp, Calendar, Filter, Printer, Loader2, History, ReceiptText, Banknote, TrendingUp, Undo2 } from 'lucide-react';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { PosScreenHeader, PosSegmented, PosStat, PosBadge, PosEmpty } from './POSUIKit';
 import { toast } from 'sonner';
@@ -13,6 +13,12 @@ import POSReportNotice, { useReportConnection } from './POSReportNotice';
 import { isTakings } from '@/lib/day-takings';
 import { paidByText } from '@/lib/receipt-payment';
 import { tableLabel } from '@/lib/pos-table-logic';
+import { sumRevenue } from '@/lib/pos-money-logic';
+import { REFUND_REASONS, refundable, refundedSoFar, refundHow, refundOf } from '@/lib/pos-refund-logic';
+import { PERMISSIONS } from '@/lib/posPermissions';
+import usePermissionGate from '@/lib/usePermissionGate';
+import { usePosStaff } from '@/lib/PosStaffContext';
+import RefundDialog from './RefundDialog';
 
 const NO_ORDERS = [];
 
@@ -53,8 +59,25 @@ const STATUS_TONE = {
     cancelled: 'danger', refunded: 'neutral', refund_requested: 'warning', refund_rejected_by_restaurant: 'danger',
 };
 
+/** Money given back at the till: how much, which way, when, who and why. */
+function RefundsGiven({ order, className }) {
+    const { money } = useMoney();
+    if (!order.refunds?.length) return null;
+    return (
+        <ul className={`space-y-1 rounded-xl px-3 py-2 text-sm font-semibold ${className}`}>
+            {order.refunds.map((r) => (
+                <li key={r.id}>
+                    Refunded {refundHow(r, money)}
+                    {refundOf(r, order) && `: ${refundOf(r, order)}`}
+                    <span className="block text-xs">{[format(new Date(r.at), 'dd MMM, HH:mm'), r.staff_name, r.authorised_by && `approved by ${r.authorised_by}`, REFUND_REASONS[r.reason], r.note].filter(Boolean).join(' · ')}</span>
+                </li>
+            ))}
+        </ul>
+    );
+}
+
 /** History row in the new POS design: 64px row, status chip, large total; tap to expand. */
-function OrderRowV2({ order, restaurant }) {
+function OrderRowV2({ order, restaurant, onRefund }) {
     const { money } = useMoney();
     const [expanded, setExpanded] = useState(false);
     const [printing, setPrinting] = useState(false);
@@ -82,7 +105,8 @@ function OrderRowV2({ order, restaurant }) {
                 <span className="hidden md:block text-sm font-semibold text-pos-muted truncate">
                     {ORDER_TYPE_LABELS[order.order_type] || wordsOf(order.order_type)}{order.guest_name ? ` · ${order.guest_name}` : ''}
                 </span>
-                <span className="ml-auto text-lg font-extrabold tabular-nums text-pos-text">{money(order.total)}</span>
+                {order.status !== 'refunded' && order.refunds?.length > 0 && <PosBadge tone="neutral" className="ml-auto">{money(refundedSoFar(order).amount)} refunded</PosBadge>}
+                <span className={`${order.status !== 'refunded' && order.refunds?.length > 0 ? '' : 'ml-auto '}text-lg font-extrabold tabular-nums text-pos-text`}>{money(order.total)}</span>
                 {expanded ? <ChevronUp className="h-5 w-5 text-pos-muted" /> : <ChevronDown className="h-5 w-5 text-pos-muted" />}
             </button>
             {expanded && (
@@ -119,6 +143,13 @@ function OrderRowV2({ order, restaurant }) {
                             <div className="flex justify-between items-baseline"><span className="text-pos-text font-extrabold">Total</span><span className="text-xl font-extrabold tabular-nums text-pos-text">{money(order.total)}</span></div>
                             <p className="text-pos-muted font-semibold text-right">{paidByText(order, money)}</p>
                         </div>
+                        <RefundsGiven order={order} className="pos-tone-warning" />
+                        {refundable(order).ok && (
+                            <button type="button" onClick={() => onRefund(order)}
+                                className="w-full h-12 rounded-xl border border-pos-line bg-pos-surface hover:bg-pos-ground text-pos-text text-sm font-extrabold flex items-center justify-center gap-2">
+                                <Undo2 className="h-5 w-5" />Refund
+                            </button>
+                        )}
                         <button type="button" onClick={reprint} disabled={printing}
                             className="w-full h-12 rounded-xl border border-pos-line bg-pos-surface hover:bg-pos-ground text-pos-text text-sm font-extrabold flex items-center justify-center gap-2 disabled:opacity-50">
                             {printing ? <Loader2 className="h-5 w-5 animate-spin" /> : <Printer className="h-5 w-5" />}
@@ -131,7 +162,7 @@ function OrderRowV2({ order, restaurant }) {
     );
 }
 
-function OrderRow({ order, t, isDark, restaurant }) {
+function OrderRow({ order, t, isDark, restaurant, onRefund }) {
     const { money } = useMoney();
     const [expanded, setExpanded] = useState(false);
     const [printing, setPrinting] = useState(false);
@@ -175,6 +206,7 @@ function OrderRow({ order, t, isDark, restaurant }) {
                 </div>
 
                 <div className="flex items-center gap-3 flex-shrink-0">
+                    {order.status !== 'refunded' && order.refunds?.length > 0 && <span className={`text-xs font-semibold ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>{money(refundedSoFar(order).amount)} refunded</span>}
                     <span className={`${t.text} font-bold text-base`}>{money(order.total)}</span>
                     {expanded
                         ? <ChevronUp className={`h-4 w-4 ${t.textSub}`} />
@@ -244,6 +276,13 @@ function OrderRow({ order, t, isDark, restaurant }) {
                         </div>
                     )}
 
+                    <RefundsGiven order={order} className={isDark ? 'bg-amber-500/10 text-amber-300 border border-amber-500/30' : 'bg-amber-50 text-amber-800 border border-amber-200'} />
+                    {refundable(order).ok && (
+                        <button type="button" onClick={() => onRefund(order)}
+                            className={`w-full h-11 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${isDark ? 'bg-white/5 border-white/10 text-gray-200 hover:bg-white/10' : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'}`}>
+                            <Undo2 className="h-4 w-4" />Refund
+                        </button>
+                    )}
                     <button
                         type="button"
                         onClick={reprint}
@@ -278,6 +317,12 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
     const [statusFilter, setStatusFilter] = useState('all');
     const [typeFilter, setTypeFilter] = useState('all');
     const [search, setSearch] = useState('');
+    const { activeStaffMember, terminal } = usePosStaff();
+    const { guard, overrideDialog } = usePermissionGate({ restaurant, activeStaffMember, terminal });
+    const [refunding, setRefunding] = useState(null);   // { order, override }
+    const startRefund = (order) => guard(PERMISSIONS.PAYMENT_REFUND, (override) => setRefunding({ order, override }), {
+        label: 'give a refund', orderId: order.id, amount: order.total, context: `Refund on order ${order.order_number || order.id.slice(-6)}`,
+    });
 
     const { from, to } = DATE_PRESETS.find(p => p.label === datePreset)?.getDates() || {};
 
@@ -320,8 +365,13 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
     });
 
     const paidOrders = filtered.filter(isTakings);   // the same rule as Reports and End of day
-    const totalRevenue = paidOrders.reduce((s, o) => s + (o.total || 0), 0);
-    const paidCount = paidOrders.length;
+    const totalRevenue = sumRevenue(paidOrders);     // less what was refunded on them
+    const averageOrder = paidOrders.length ? paidOrders.reduce((sum, o) => sum + Number(o.total || 0), 0) / paidOrders.length : 0;   // as rung up, like End of day
+
+    const refundWindow = (<>
+        {overrideDialog}
+        {refunding && <RefundDialog order={refunding.order} open onClose={() => { setRefunding(null); retryOrders(); }} restaurant={restaurant} terminal={terminal || 1} isDark={isDark} overrideToken={refunding.override} />}
+    </>);
 
     // ── New POS design ───────────────────────────────────────────────────────────────────
     if (v2) {
@@ -357,8 +407,8 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
                 </div>
                 {!offline && <div className="grid grid-cols-3 gap-3 flex-shrink-0">
                     <PosStat icon={ReceiptText} label="Orders" value={filtered.length} />
-                    <PosStat icon={Banknote} tone="accent" label="Revenue" value={money(totalRevenue)} hint="Paid orders only" />
-                    <PosStat icon={TrendingUp} label="Average order" value={money(paidCount ? totalRevenue / paidCount : 0)} />
+                    <PosStat icon={Banknote} tone="accent" label="Revenue" value={money(totalRevenue)} hint="Paid orders, less refunds" />
+                    <PosStat icon={TrendingUp} label="Average order" value={money(averageOrder)} />
                 </div>}
                 <POSReportNotice offline={offline} staleAt={staleAt} error={ordersError} onRetry={retryOrders} />
                 <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
@@ -367,9 +417,10 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
                     ) : filtered.length === 0 ? (
                         <PosEmpty icon={Filter} title="No orders found" hint="Try another date range or clear the filters." />
                     ) : (
-                        filtered.map(order => <OrderRowV2 key={order.id} order={order} restaurant={restaurant} />)
+                        filtered.map(order => <OrderRowV2 key={order.id} order={order} restaurant={restaurant} onRefund={startRefund} />)
                     )}
                 </div>
+                {refundWindow}
             </div>
         );
     }
@@ -425,7 +476,7 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
                 </div>
                 <div>
                     <p className={`${t.textMuted} text-[11px] font-semibold uppercase tracking-wider`}>Avg. Order</p>
-                    <p className={`${t.text} font-bold text-lg`}>{money(paidCount ? totalRevenue / paidCount : 0)}</p>
+                    <p className={`${t.text} font-bold text-lg`}>{money(averageOrder)}</p>
                 </div>
             </div>}
 
@@ -443,9 +494,10 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
                         <p className={`${t.textSub} text-xs mt-1`}>Try adjusting your filters</p>
                     </div>
                 ) : (
-                    filtered.map(order => <OrderRow key={order.id} order={order} t={t} isDark={isDark} restaurant={restaurant} />)
+                    filtered.map(order => <OrderRow key={order.id} order={order} t={t} isDark={isDark} restaurant={restaurant} onRefund={startRefund} />)
                 )}
             </div>
+            {refundWindow}
         </div>
     );
 }

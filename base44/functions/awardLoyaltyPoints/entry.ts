@@ -456,7 +456,7 @@ Deno.serve(async (req) => {
         // Spend per point by country (region-limits loyaltySpendPerPoint): UK £1 (total / 1 is
         // the total exactly, so UK points are unchanged), Sri Lanka Rs 100.
         const spendPerPoint = regionLimits(restaurant).loyaltySpendPerPoint;
-        const pointsToAward = Math.floor(((order.total || 0) / spendPerPoint) * pointsPerPound * multiplier);
+        const pointsToAward = Math.floor((Math.max(0, (order.total || 0) - (order.refunds?.length ? Number(order.refund_amount || 0) : 0)) / spendPerPoint) * pointsPerPound * multiplier);
 
         // Email fallback: if that account was merged into a phone, earn there.
         if (identifier.type === 'email') {

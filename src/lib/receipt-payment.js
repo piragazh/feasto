@@ -23,9 +23,11 @@ function receiptPaymentLines(order, showCash = true) {
     const tip = n(order.tip_amount), card = n(order.card_amount), cash = n(order.cash_amount);
     const tendered = showCash ? n(order.cash_tendered) : 0;
     if (tip > 0) lines.push(['Tip:', tip], ['Total with tip:', n(n(order.total) + tip), true]);
-    if (order.to_pay != null) {
+    // Not paid yet: a phone order to be paid for when it is handed over (pay_on).
+    const later = order.pay_on && (!order.payment_status || order.payment_status === 'pending_payment');
+    if (order.to_pay != null || later) {
         for (const p of order.paid_so_far || []) lines.push([by(p.method), n(p.amount)]);
-        return [...lines, ['TO PAY:', n(order.to_pay), true]];
+        return [...lines, [later ? `TO PAY ON ${String(order.pay_on).toUpperCase()}:` : 'TO PAY:', n(order.to_pay ?? order.total), true]];
     }
     if (card > 0 && cash > 0) {
         lines.push([by('card'), card]);
@@ -36,6 +38,8 @@ function receiptPaymentLines(order, showCash = true) {
     // The change matters for cash trade: the customer can check it on the spot,
     // and the paper shows it when the till is counted.
     if (tendered > 0) lines.push(['---'], ['Cash Tendered:', tendered], ['Change Due:', n(order.change_due), true]);
+    const back = (order.refunds || []).reduce((s, r) => s + Number(r?.amount || 0) + Number(r?.tip || 0), 0);
+    if (back > 0) lines.push(['Refunded:', n(back)]);
     return lines;
 }
 // ── END RECEIPT PAYMENT ──────────────────────────────────────────────────────
@@ -44,7 +48,7 @@ export { receiptPaymentLines };
 
 /** The same, in one line, for a screen. */
 export function paidByText(order, money) {
-    if (notPaidYet(order)) return 'Not paid yet';
+    if (notPaidYet(order)) return order.pay_on ? `To pay on ${order.pay_on}` : 'Not paid yet';
     const card = Number(order.card_amount || 0), cash = Number(order.cash_amount || 0), tip = Number(order.tip_amount || 0);
     const how = card > 0 && cash > 0
         ? `Paid ${money(card)} card + ${money(cash)} cash`
@@ -57,7 +61,8 @@ export function paidByText(order, money) {
  * Tray needs the server to sign every job, so with no internet nothing prints
  * there; the Android app prints straight to the printer.
  */
-export function receiptFailedText({ online, inApp }) {
+export function receiptFailedText({ online, inApp, later = false }) {
+    if (later && (online || inApp)) return 'The ticket did not print. Print it from the order, on the Orders screen, and tell the kitchen.';
     if (!online && !inApp) return "This computer can't print without the internet. Reprint the receipt once you're back online.";
     return 'Receipt did not print — use Reprint button to retry';
 }

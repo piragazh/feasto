@@ -1,5 +1,6 @@
 /**
- * posSettleTable — record the payment of a table's bill
+ * posSettleTable — record the payment of a table's bill, or of a phone order that
+ * is paid for when it is handed over (Order.pay_on)
  *
  * WHY
  *   A table's orders exist before anyone pays. Taking payment used to mark them
@@ -26,7 +27,11 @@
  *   money was taken by the restaurant on its own till or card machine. The
  *   cash / card amounts are recorded, which is what the till reports read.
  *
- * Called by the till's two table payment screens (src/lib/settleTable.js).
+ * PHONE ORDERS PAID LATER
+ *   The same bill maths for one order with no table. Paying for one that is ready
+ *   finishes it; paid while it is still being made, it stays in the kitchen.
+ *
+ * Called by the till's table payment screens and the Orders board (src/lib/settleTable.js).
  */
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 
@@ -255,8 +260,9 @@ Deno.serve(async (req) => {
             return Response.json({ success: true, duplicate: true, order_ids: orderIds });
         }
         for (const { order } of todo) {
-            if (order.order_type !== 'dine_in' || (tableIds.length && !tableIds.includes(order.table_id))) {
-                return refuse(409, "This table's bill has changed. Go back to the table and take payment again.", 'BILL_CHANGED');
+            const onTable = order.order_type === 'dine_in';
+            if (onTable ? (tableIds.length && !tableIds.includes(order.table_id)) : (tableIds.length || !order.pay_on)) {
+                return refuse(409, onTable || tableIds.length ? "This table's bill has changed. Go back to the table and take payment again." : 'This order can not be paid for here. Go back to the orders and check it.', 'BILL_CHANGED');
             }
             if (['cancelled', 'refunded', 'refund_requested'].includes(order.status)) {
                 return refuse(409, 'An order on this bill has been cancelled. Go back to the table and take payment again.', 'BILL_CHANGED');
@@ -335,8 +341,13 @@ Deno.serve(async (req) => {
             const { order } = todo[i];
             const s = shares[i];
             const till = TILL_SOURCES.includes(order.order_source);
+            // A phone order is finished when it is paid for and ready to go. One a driver
+            // has on their app is finished by them.
+            const over = order.order_type === 'dine_in' ? 'delivered'
+                : !order.driver_id && ['ready_for_collection', 'out_for_delivery'].includes(order.status) ? (order.order_type === 'delivery' ? 'delivered' : 'collected') : null;
             const patch = {
-                status: 'delivered',
+                ...(over ? { status: over } : {}),
+                ...(over && order.pay_on ? { status_history: [...(order.status_history || []), { status: over, timestamp: now, note: 'Paid and handed over' }] } : {}),
                 payment_status: till && method === 'card' ? 'paid_card' : 'payment_confirmed',
                 ...(till ? { payment_method: method } : {}),
                 cash_amount: fromPence(s.cash),
@@ -359,7 +370,7 @@ Deno.serve(async (req) => {
                         actor_name: actor,
                         ...(staff?.role ? { actor_role: staff.role } : {}),
                         timestamp: now,
-                        note: settlementNote(settlement_id, toPence(order.total), `Table bill paid by ${how}`),
+                        note: settlementNote(settlement_id, toPence(order.total), order.pay_on ? `Paid by ${how} on ${order.pay_on}` : `Table bill paid by ${how}`),
                     },
                 ],
             };
@@ -391,18 +402,19 @@ Deno.serve(async (req) => {
         }
 
         // ── Records for the owner. Never fail a saved payment over the log. ──
-        const table = [...new Set(orders.map((o) => o.table_number).filter(Boolean))].join(' + ');
+        const phoneOrder = orders[0].pay_on ? `Order ${orders[0].order_number || `#${String(orders[0].id).slice(-6)}`}` : '';
+        const table = phoneOrder || [...new Set(orders.map((o) => o.table_number).filter(Boolean))].join(' + ');
         const who = {
             restaurant_id, outcome: 'allowed',
             staff_id: staff?.staff_id, staff_name: actor, staff_role: staff?.role,
             order_id: orders[0].id, ...(terminal ? { terminal: String(terminal) } : {}),
         };
         const logs = [{
-            ...who, action: 'table.payment_taken', amount: fromPence(owed),
+            ...who, action: phoneOrder ? 'order.payment_taken' : 'table.payment_taken', amount: fromPence(owed),
             detail: [`${table || 'Table'} paid by ${how}: ${text(owed)}`,
                 cardTaken > 0 && method !== 'card' ? `card ${text(cardTaken)}, cash ${text(owed - cardTaken)}` : null,
                 tip > 0 ? `includes ${text(tip)} tip` : null,
-                `${orders.length} order${orders.length === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
+                phoneOrder ? `on ${orders[0].pay_on}` : `${orders.length} order${orders.length === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
         }];
         if (off > 0) {
             logs.push({
