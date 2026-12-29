@@ -10,6 +10,8 @@ const KEYS = {
     flipLayout: 'mealdrop.pos.flipLayout',
     /** Category Focused layout: return to the categories after each item. */
     backToCategories: 'mealdrop.pos.backToCategories',
+    /** Typing on the Sales screen enters an item's number (15, Enter); 1-9 no longer pick a category. */
+    itemNumbers: 'mealdrop.pos.itemNumbers',
 };
 export const TILL_OPTION_EVENT = 'mealdrop:till-option-changed';
 

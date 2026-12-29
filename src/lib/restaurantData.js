@@ -32,6 +32,9 @@ export const updateRecord = async (entity, id, data) => (await call({ action: 'w
 export const deleteRecord = async (entity, id) => call({ action: 'write', entity, op: 'delete', id });
 export const bulkCreateRecords = async (entity, items) => (await call({ action: 'write', entity, op: 'bulkCreate', items })).records;
 
+/** Item numbers for many menu items at once: [{ id, menu_item_no }]. All of them, or none if one is refused. */
+export const numberMenu = async (restaurantId, numbers) => call({ action: 'number_menu', restaurant_id: restaurantId, numbers });
+
 /** Staff of a restaurant, without PIN data. */
 export const listStaff = async (restaurantId, { activeOnly = false } = {}) =>
     (await call({ action: 'list_staff', restaurant_id: restaurantId, active_only: activeOnly })).staff || [];

@@ -334,6 +334,27 @@ const ack = await sdCall({ action: 'legacy_ack', screen_id: 'sc1', command: 'rel
 ck('the pending command is cleared once and its log marked executed', ack.body.status === 'ok' && sc1.pending_command === null && tables.ScreenCommandLog[0].status === 'executed');
 ck('a second ack finds nothing to run', (await sdCall({ action: 'legacy_ack', screen_id: 'sc1', command: 'reload' })).body.status === 'nothing_pending');
 
+// ── item numbers (typed at the till) ────────────────────────────────────────
+{
+  const lib = fs.readFileSync(path.join(root, 'src/lib/item-number.js'), 'utf8'), fn = fs.readFileSync(path.join(root, 'base44/functions/restaurantData/entry.ts'), 'utf8');
+  const rule = (t) => /const numberKey = (.*)/.exec(t)?.[1];
+  ck('item numbers: the till and the server read a number the same way', !!rule(lib) && rule(lib) === rule(fn));
+  seed(); tables.MenuItem = [{ id: 'a', restaurant_id: 'r1', name: 'Tea', menu_item_no: '15' }, { id: 'b', restaurant_id: 'r1', name: 'Vadai' }, { id: 'c', restaurant_id: 'r1', name: 'Rolls' }, { id: 'x', restaurant_id: 'r2', name: 'Pizza', menu_item_no: '15' }];
+  as({ email: 'mgr@r1.test', role: 'user' }); const no = (id) => tables.MenuItem.find(i => i.id === id).menu_item_no;
+  const set = (id, data) => call({ action: 'write', entity: 'MenuItem', op: 'update', id, data });
+  let r = await set('b', { menu_item_no: '015' }); ck('a number another item has is refused, by name', r.status === 409 && /Tea already has the number 15/.test(r.body?.error || r.data?.error || JSON.stringify(r)) && !no('b'));
+  ck('its own number is fine, and so is saving without touching it', (await set('a', { menu_item_no: '15', price: 2 })).status === 200 && (await set('a', { price: 3 })).status === 200);
+  ck('a free number is saved; another shop may use the same one', (await set('b', { menu_item_no: '16' })).status === 200 && no('b') === '16' && no('x') === '15');
+  ck('a new item can not take one either', (await call({ action: 'write', entity: 'MenuItem', op: 'create', data: { restaurant_id: 'r1', name: 'Copy', menu_item_no: '16' } })).status === 409);
+  const many = (numbers, restaurant_id = 'r1') => call({ action: 'number_menu', restaurant_id, numbers });
+  ck('numbering the menu: all at once', (await many([{ id: 'b', menu_item_no: ' 2 ' }, { id: 'c', menu_item_no: '3' }])).status === 200 && no('b') === '2' && no('c') === '3' && no('a') === '15');
+  ck('two items swap numbers', (await many([{ id: 'b', menu_item_no: '3' }, { id: 'c', menu_item_no: '2' }])).status === 200 && no('b') === '3' && no('c') === '2');
+  ck('a repeat changes nothing at all', (await many([{ id: 'b', menu_item_no: '9' }, { id: 'c', menu_item_no: '15' }])).status === 409 && no('b') === '3' && no('c') === '2');
+  ck('a number can be taken away', (await many([{ id: 'c', menu_item_no: '' }])).status === 200 && !no('c'));
+  ck('another shop\'s items are out of reach', (await many([{ id: 'x', menu_item_no: '1' }])).status === 409 && (await many([{ id: 'x', menu_item_no: '1' }], 'r2')).status === 403 && no('x') === '15');
+  as({ email: 'nobody@x', role: 'user' }); ck('a stranger can not number a menu', (await many([{ id: 'b', menu_item_no: '8' }])).status === 403 && no('b') === '3');
+}
+
 const good = checks.filter(Boolean).length;
 console.log(`\n  ${good}/${checks.length} correct`);
 if (good !== checks.length) process.exit(1);

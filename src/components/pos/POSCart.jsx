@@ -83,7 +83,7 @@ export default function POSCart({
                     </div>
                 ) : (
                     optimisticCart.map(item => (
-                        <div key={item.id} className={`${t.cartItem} rounded-xl border p-2.5`}>
+                        <div key={item.id} data-line={item.id} className={`${t.cartItem} rounded-xl border p-2.5`}>
                             <div className="flex justify-between items-start mb-2">
                                 <button
                                     type="button"

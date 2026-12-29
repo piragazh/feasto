@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
     startSelection, toggleChoice, selectionPrice, firstMissing, missingPrompt,
     selectionSummary, confirmItem, visibleGroups, groupTitle,
+    moveMark, startMark, takeChoice,
 } from '../pos-item-options';
 import { categoryColor, itemColor } from '../posTileColors';
 import { maskFromPixels } from '../iconGlyph';
@@ -103,5 +104,29 @@ describe('lifting the drawing from a category icon', () => {
     });
     it('leaves a photo alone', () => {
         expect(maskFromPixels(image(40, (x, y) => [x * 6, y * 6, (x * y) % 255]), 40)).toBe(null);
+    });
+});
+
+describe('choosing with the keyboard', () => {
+    const size = { group: { name: 'Size', type: 'single', required: true, options: [{ label: '500ml' }, { label: '1000ml', price: 40 }, { label: '1500ml', price: 70 }] }, meal: false };
+    const extras = { group: { name: 'Extras', type: 'multiple', required: false, max_quantity: 2, options: [{ label: 'Egg' }, { label: 'Cheese' }, { label: 'Onion' }] }, meal: false };
+    const none = { picks: {}, mealPicks: {}, isMeal: false };
+    it('marks the first choice where one is needed, the picked one when there is one, and nothing on an optional question', () => {
+        expect(startMark(none, size)).toBe(0); expect(startMark({ ...none, picks: { Size: '1500ml' } }, size)).toBe(2); expect(startMark(none, extras)).toBe(-1);
+    });
+    it('takes a choice and never drops it', () => {
+        const one = takeChoice(none, size, 1).selection; expect(one.picks.Size).toBe('1000ml');
+        const two = takeChoice(takeChoice(none, extras, 0).selection, extras, 0).selection; expect(two.picks.Extras).toEqual(['Egg']);
+        const full = takeChoice(takeChoice(two, extras, 1).selection, extras, 2); expect(full.limit).toBe(2);
+        expect(takeChoice(none, size, -1).selection).toBe(none); expect(takeChoice(none, size, 9).selection).toBe(none);
+    });
+    it('arrows: along the row, and by row where there are several', () => {
+        const row = [0, 1, 2].map(i => ({ top: 0, left: i * 100 }));
+        expect(moveMark('ArrowRight', 0, row)).toBe(1); expect(moveMark('ArrowDown', 0, row)).toBe(1); expect(moveMark('ArrowRight', 2, row)).toBe(2);
+        expect(moveMark('ArrowLeft', 0, row)).toBe(0); expect(moveMark('ArrowLeft', 0, row, -1)).toBe(-1); expect(moveMark('ArrowUp', 1, row)).toBe(0);
+        expect(moveMark('ArrowDown', -1, row, -1)).toBe(0); expect(moveMark('ArrowLeft', -1, row, -1)).toBe(-1);
+        const grid = [0, 1, 2, 3, 4].map(i => ({ top: Math.floor(i / 3) * 80, left: (i % 3) * 100 }));
+        expect(moveMark('ArrowDown', 1, grid)).toBe(4); expect(moveMark('ArrowDown', 2, grid)).toBe(4); expect(moveMark('ArrowUp', 4, grid)).toBe(1);
+        expect(moveMark('ArrowDown', 3, grid)).toBe(3); expect(moveMark('ArrowUp', 1, grid)).toBe(1); expect(moveMark('ArrowUp', 1, grid, -1)).toBe(-1);
     });
 });

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { base44 } from '@/api/base44Client';
 import { publishCustomerDisplay } from './CustomerDisplay';
 import { useQuery } from '@tanstack/react-query';
@@ -32,6 +32,8 @@ import POSTablesGrid from './POSTablesGrid';
 import HeldOrdersDrawer from './HeldOrdersDrawer';
 import PhoneOrderDialog from './PhoneOrderDialog';
 import QuickItemLookupDialog from './QuickItemLookupDialog';
+import ItemNumberStrip from './ItemNumberStrip';
+import { addKey, findByNumber, readEntry } from '@/lib/item-number';
 import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestaurant, keepTableChange, setCacheMeta, savePendingTableOrder, newOfflineId, cacheOpenTableOrders, getCachedOpenTableOrders } from './POSOfflineDB';
 import { printKitchenTicket } from '@/lib/printUtils';
 import { isConnectionProblem } from '@/lib/tillOffline';
@@ -51,6 +53,8 @@ import { loadTables, refreshTillTables, saveTable, useTableBills } from '@/lib/t
 import { noteTillNumbers, readyTillNumbers, takeTillNumber } from '@/lib/tillNumbers';
 import { itemColor } from '@/lib/posTileColors';
 import { useTillOption } from '@/lib/tillOptions';
+import { playError } from '@/lib/posSound';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { staffErrorMessage } from '@/lib/function-errors';
 
 /** The sales screen in the new POS design - the same keys as the classic t. */
@@ -80,6 +84,7 @@ export const T_V2 = {
 };
 
 const NO_ORDERS = [];
+const NO_ITEMS = [];
 
 export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveItem, onUpdateQuantity, onClearCart, onReplaceItem, cartTotal, orderType, setOrderType, posTheme = 'dark', restaurant: restaurantProp, discount, onApplyDiscount, onRemoveDiscount, terminal, newDesign = false, pendingTable = null, onPendingTableUsed = null }) {
     const { money } = useMoney();
@@ -173,6 +178,12 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     }, [orderType]);
     const [categoryGridMode, setCategoryGridMode] = useState(false);
     const [quickLookupOpen, setQuickLookupOpen] = useState(false);
+    // Item numbers typed on the Sales screen (Settings, Sales Screen; this till only).
+    const [itemNumbers] = useTillOption('itemNumbers');
+    const [typedNumber, setTypedNumber] = useState('');
+    const [numberError, setNumberError] = useState('');
+    // The item whose options are open was rung in by number: how many, and from the pop-up?
+    const [byNumber, setByNumber] = useState(null);
 
     useEffect(() => { setOptimisticCart(cart); }, [cart]);
 
@@ -233,6 +244,15 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     },
     enabled: !!restaurantId,
     staleTime: 5 * 60 * 1000, // treat as fresh for 5 min
+    });
+
+    // Items switched off are not in the menu above. Their numbers are still typed, and
+    // "not on sale now" is a better answer than "no such item".
+    const { data: offSaleItems = NO_ITEMS } = useQuery({
+        queryKey: ['pos-off-sale-items', restaurantId],
+        queryFn: async () => ((await base44.entities.MenuItem.filter({ restaurant_id: restaurantId, is_available: false })) || []).filter(i => i.menu_item_no),
+        enabled: !!restaurantId && (itemNumbers || quickLookupOpen),
+        staleTime: 5 * 60 * 1000,
     });
 
     // Download every tile picture (items + category art) in the background so
@@ -385,6 +405,10 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
      *   Esc      clear search
      *   1-9      choose the Nth category
      *
+     * With "Type item numbers" on for this till, digits and letters are an item's
+     * number instead of a category: 15 Enter, or 3*15 Enter for three, and + / -
+     * change the last item added.
+     *
      * Ignored while typing in any field, so entering "1" into a search box or a
      * PIN never jumps category, and Enter in a form still submits the form.
      * Also ignored while a dialog is open, so it cannot fire a sale behind a
@@ -392,7 +416,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
      */
     useEffect(() => {
         const onKey = (e) => {
-            if (e.metaKey || e.ctrlKey || e.altKey) return;
+            if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
             const tag = (e.target?.tagName || '').toLowerCase();
             const typing = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
             const dialogOpen = !!document.querySelector('[role="dialog"], [role="alertdialog"]');
@@ -406,6 +430,8 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
             // Enter must not take payment while an item is half chosen.
             if (typing || dialogOpen || showPayment || customizationOpen) return;
 
+            if (itemNumbers && viewMode === 'entry' && numberKeys(e)) { e.preventDefault(); e.target?.blur?.(); return; }
+
             if (e.key === '/') {
                 e.preventDefault();
                 document.querySelector('[data-pos-search]')?.focus();
@@ -415,10 +441,11 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
             // or it is paid without the table's service charge.
             if (e.key === 'Enter' && optimisticCart.length > 0 && orderType !== 'dine_in') {
                 e.preventDefault();
+                if (e.repeat) return;   // held down after an item number
                 setShowPayment(true);
                 return;
             }
-            if (/^[1-9]$/.test(e.key)) {
+            if (!itemNumbers && /^[1-9]$/.test(e.key)) {
                 const idx = Number(e.key) - 1;
                 if (idx < categories.length) {
                     e.preventDefault();
@@ -428,7 +455,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [searchQuery, showPayment, customizationOpen, optimisticCart.length, categories, orderType]);
+    }); // every render: it reads the order, the menu and the number being typed
 
     // Per-device grid density (see POSMenuGrid). Read once; the settings screen
     // reloads the POS when it changes, like light/dark.
@@ -483,11 +510,66 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         else { onAddItem({ ...posItem, quantity: 1, customizations: {} }); afterMenuItemAdded(); }
     };
 
-    const handleQuickItemFound = (item) => {
+    // Rung in by number, on the keyboard or in the Item # pop-up. True when it went
+    // straight into the order; an item with options opens them first.
+    const handleQuickItemFound = (item, quantity = 1, fromPopup = true) => {
         const posItem = item.pos_price != null ? { ...item, price: item.pos_price } : item;
-        if (posItem.customization_options?.length > 0) { setSelectedItem(posItem); setCustomizationOpen(true); }
-        else onAddItem({ ...posItem, quantity: 1, customizations: {} });
+        if (posItem.customization_options?.length > 0) {
+            setByNumber({ quantity, fromPopup });
+            setSelectedItem(posItem);
+            setCustomizationOpen(true);
+            return false;
+        }
+        onAddItem({ ...posItem, quantity, customizations: {} });
+        return true;
     };
+
+    // The line + and - change: the one added, or added to, last. Eyes are on the keys,
+    // so the order moves by itself to show it.
+    const lastLine = useRef(null);
+    const linesBefore = useRef([]);
+    useEffect(() => {
+        const before = new Map(linesBefore.current.map(l => [l.id, l.quantity]));
+        const grown = optimisticCart.filter(l => !(before.get(l.id) >= l.quantity)).pop();
+        if (grown) lastLine.current = grown.id;
+        if (grown && itemNumbers) [...document.querySelectorAll('[data-line]')].find(el => el.dataset.line === String(grown.id))?.scrollIntoView?.({ block: 'nearest' });
+        linesBefore.current = optimisticCart;
+    }, [optimisticCart, itemNumbers]);
+
+    const refuseNumber = (message) => { playError(); setTypedNumber(''); setNumberError(message); };
+    /** A key of an item number. True when it was one. */
+    const numberKeys = (e) => {
+        if (e.key === 'Enter' && typedNumber) {
+            if (e.repeat) return true;
+            const { quantity, number } = readEntry(typedNumber);
+            if (!number) return true;
+            const { item, soldOut } = findByNumber([...menuItems, ...offSaleItems], number);
+            if (!item) refuseNumber(`No item has the number ${number}`);
+            else if (soldOut) refuseNumber(`${item.name} is not on sale now`);
+            else { setTypedNumber(''); setNumberError(''); handleQuickItemFound(item, quantity, false); }
+            return true;
+        }
+        if ((typedNumber || numberError) && (e.key === 'Backspace' || e.key === 'Escape')) {
+            setTypedNumber(e.key === 'Escape' ? '' : typedNumber.slice(0, -1));
+            setNumberError('');
+            return true;
+        }
+        if (!typedNumber && /^[-+=]$/.test(e.key) && optimisticCart.length > 0) {
+            const line = optimisticCart.find(l => l.id === lastLine.current) || optimisticCart[optimisticCart.length - 1];
+            handleQuantityChange(line.id, line.quantity + (e.key === '-' ? -1 : 1));
+            return true;
+        }
+        if (/^[0-9a-z*]$/i.test(e.key)) { setTypedNumber(addKey(typedNumber, e.key)); setNumberError(''); return true; }
+        return false;
+    };
+    // A tap means the cashier has gone on to something else.
+    useEffect(() => {
+        if (!typedNumber && !numberError) return undefined;
+        const clear = () => { setTypedNumber(''); setNumberError(''); };
+        window.addEventListener('pointerdown', clear);
+        const timer = numberError ? setTimeout(() => setNumberError(''), 4000) : null;
+        return () => { window.removeEventListener('pointerdown', clear); clearTimeout(timer); };
+    }, [typedNumber, numberError]);
 
     // Editing an existing cart line: reopen the same customization dialog seeded
     // with that line's current selections. Previously the only way to change a
@@ -508,6 +590,8 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         setCustomizationOpen(false);
         setSelectedItem(null);
         setEditingCartItem(null);
+        if (byNumber?.fromPopup) setQuickLookupOpen(true);   // ready for the next number
+        setByNumber(null);
     };
 
     const handleCustomizationConfirm = (item) => {
@@ -515,12 +599,10 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
             onReplaceItem?.(editingCartItem.id, { ...item, quantity: editingCartItem.quantity });
             toast.success('Item updated');
         } else {
-            onAddItem(item);
-            afterMenuItemAdded();
+            onAddItem(byNumber ? { ...item, quantity: byNumber.quantity } : item);
+            if (!byNumber) afterMenuItemAdded();
         }
-        setCustomizationOpen(false);
-        setSelectedItem(null);
-        setEditingCartItem(null);
+        closeCustomization();
     };
 
     useEffect(() => { if (restaurant) readyTillNumbers({ restaurant, restaurantId, terminal }); }, [restaurant?.id, restaurantId, terminal]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -807,6 +889,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     // New design: options open in the panel over the menu, laid out the way the
     // restaurant chose (all at once, grid, stepped or fullscreen).
     const optionsPanelOpen = newDesign && customizationOpen && !!selectedItem;
+    const classicByKeyboard = !newDesign && customizationOpen && !!selectedItem && itemNumbers && byNumber?.fromPopup === false;
     const CartView = newDesign ? POSCartV2 : POSCart;
     const tileColors = { categoryColors: restaurantFetched?.category_colors || restaurant?.category_colors, categories };
     const menuItemOf = (line) => menuItems.find(m => m.id === (line.menu_item_id || line.id));
@@ -817,7 +900,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         return { ...counts, [id]: (counts[id] || 0) + line.quantity };
     }, {});
     const renderMenuGrid = () => {
-        const props = { filteredItems, searchQuery, onSearchChange: setSearchQuery, onSearchFocus: () => setShowKeyboard(true), onItemClick: handleItemClick, density: gridDensity, textSize: tileTextSize, categoryImages: restaurant?.category_images || {} };
+        const props = { filteredItems, searchQuery, onSearchChange: setSearchQuery, onSearchFocus: () => setShowKeyboard(true), onItemClick: handleItemClick, density: gridDensity, textSize: tileTextSize, showNumbers: itemNumbers, categoryImages: restaurant?.category_images || {} };
         return newDesign ? <POSMenuGridV2 {...props} colors={tileColors} orderCounts={orderCounts} loading={menuLoading} /> : <POSMenuGrid {...props} t={t} />;
     };
 
@@ -870,7 +953,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     // hardcoded 130px offset did not match the real header height and left dead
     // white space at the bottom of the POS.
     return (
-        <div className={`flex flex-col h-full min-h-0 ${t.bg}`}>
+        <div className={`relative flex flex-col h-full min-h-0 ${t.bg}`}>
             <POSOfflineSyncBanner restaurantId={restaurantId} onForceRefresh={() => { refetchMenuItems(); refetchTables(); }} />
 
             <div className={isPortrait
@@ -879,7 +962,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                 {optionsPanelOpen ? (
                     <div className={isPortrait ? 'flex-1 min-h-0' : `${barSpanClass} ${flipped ? 'md:order-2' : ''} md:row-span-2 min-h-0`}>
                         <POSItemOptionsPanel layout={posCustomizationLayout} key={editingCartItem?.id || selectedItem.id} item={selectedItem} editing={editingCartItem} color={itemColor(selectedItem, tileColors)} icon={restaurant?.category_images?.[selectedItem.category]}
-                            isDark={isDark} onClose={closeCustomization} onConfirm={handleCustomizationConfirm} />
+                            isDark={isDark} keys={itemNumbers} typed={byNumber?.fromPopup === false} onClose={closeCustomization} onConfirm={handleCustomizationConfirm} />
                     </div>
                 ) : (<>
                 {layoutCols.quickActions && (
@@ -1094,7 +1177,21 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
             </div>
 
 
-            {selectedItem && !newDesign && (() => {
+            <ItemNumberStrip typed={typedNumber} error={numberError} items={itemNumbers ? [...menuItems, ...offSaleItems] : NO_ITEMS} isDark={isDark} v2={newDesign} flipped={flipped} />
+
+            {/* The classic design's own option screens have no keyboard control: an item
+                typed by number opens the new panel there, as a pop-up. */}
+            {classicByKeyboard && (
+                <Dialog open onOpenChange={(open) => { if (!open) closeCustomization(); }}>
+                    <DialogContent aria-describedby={undefined} data-pos-v2={isDark ? 'dark' : 'light'} className="pos-sheet bg-pos-surface border-pos-line text-pos-text max-w-4xl w-[94vw] h-[84dvh] p-0 overflow-hidden flex flex-col [&>button]:hidden">
+                        <DialogTitle className="sr-only">Options for {selectedItem.name}</DialogTitle>
+                        <POSItemOptionsPanel layout={posCustomizationLayout === 'fullscreen' ? 'stepped' : posCustomizationLayout} key={selectedItem.id} item={selectedItem} color={itemColor(selectedItem, tileColors)}
+                            icon={restaurant?.category_images?.[selectedItem.category]} isDark={isDark} keys typed onClose={closeCustomization} onConfirm={handleCustomizationConfirm} />
+                    </DialogContent>
+                </Dialog>
+            )}
+
+            {selectedItem && !newDesign && !classicByKeyboard && (() => {
                 const props = {
                     item: selectedItem,
                     open: customizationOpen,
@@ -1138,7 +1235,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
             <QuickItemLookupDialog
                 open={quickLookupOpen}
                 onClose={() => setQuickLookupOpen(false)}
-                menuItems={menuItems}
+                menuItems={[...menuItems, ...offSaleItems]}
                 onItemFound={handleQuickItemFound}
                 isDark={isDark}
             />

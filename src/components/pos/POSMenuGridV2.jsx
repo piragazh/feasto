@@ -12,7 +12,7 @@ const COLUMNS = {
 };
 
 /** The menu in the new POS design: search, then tiles in their category colour. */
-export default function POSMenuGridV2({ filteredItems, searchQuery, onSearchChange, onSearchFocus, onItemClick, density = 'standard', textSize = 'm', categoryImages = {}, colors, orderCounts = {}, loading = false }) {
+export default function POSMenuGridV2({ filteredItems, searchQuery, onSearchChange, onSearchFocus, onItemClick, density = 'standard', textSize = 'm', showNumbers = false, categoryImages = {}, colors, orderCounts = {}, loading = false }) {
     return (
         <div className="h-full min-h-0 flex flex-col gap-3">
             <div className="relative flex-shrink-0">
@@ -34,7 +34,7 @@ export default function POSMenuGridV2({ filteredItems, searchQuery, onSearchChan
                 <div className={`flex-1 min-h-0 overflow-y-auto rounded-2xl p-0.5 grid content-start ${COLUMNS[density] || COLUMNS.standard}`}>
                     {filteredItems.map(item => (
                         <POSMenuTileV2 key={item.id} item={item} color={itemColor(item, colors)} icon={categoryImages[item.category]}
-                            inOrder={orderCounts[item.id] || 0} density={density} textSize={textSize} onClick={() => onItemClick(item)} />
+                            inOrder={orderCounts[item.id] || 0} density={density} textSize={textSize} showNumber={showNumbers} onClick={() => onItemClick(item)} />
                     ))}
                 </div>
             )}

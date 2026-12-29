@@ -90,6 +90,46 @@ export function toggleChoice(selection, { group, meal }, opt) {
     return { selection: { ...selection, [key]: picks } };
 }
 
+/**
+ * Choosing with the keyboard. Which choice is marked when a question opens: the
+ * one picked, else the first where an answer is needed. An optional question
+ * opens with nothing marked (-1), so Enter goes past it.
+ */
+export function startMark(selection, entry) {
+    const [picked] = chosenLabels(selection, entry);
+    const at = entry.group.options.findIndex(o => o.label === picked);
+    return at >= 0 ? at : entry.group.required ? 0 : -1;
+}
+
+/** Take a choice, never drop it: pressing Enter on one already picked keeps it. */
+export function takeChoice(selection, entry, index) {
+    const opt = entry.group.options[index];
+    if (!opt || chosenLabels(selection, entry).includes(opt.label)) return { selection };
+    return toggleChoice(selection, entry, opt);
+}
+
+/**
+ * Where an arrow key moves the mark. places: [{ top, left }], the choices as they
+ * are laid out. Up and Down go by row; with one row they go along it.
+ */
+export function moveMark(key, at, places, lowest = 0) {
+    const last = places.length - 1;
+    const keep = (n) => Math.min(Math.max(n, lowest), last);
+    if (at < 0) return key === 'ArrowRight' || key === 'ArrowDown' ? 0 : at;
+    if (key === 'ArrowRight') return keep(at + 1);
+    if (key === 'ArrowLeft') return keep(at - 1);
+    const down = key === 'ArrowDown';
+    const here = places[at];
+    const tops = [...new Set(places.map(p => p.top))].sort((a, b) => a - b);
+    if (tops.length === 1) return keep(at + (down ? 1 : -1));
+    const row = tops[tops.indexOf(here.top) + (down ? 1 : -1)];
+    if (row === undefined) return down ? at : keep(lowest < 0 ? -1 : at);
+    let best = at;
+    let gap = Infinity;
+    places.forEach((p, i) => { const d = Math.abs(p.left - here.left); if (p.top === row && d < gap) { best = i; gap = d; } });
+    return best;
+}
+
 /** Price of one, with its options, in pounds to the penny. */
 export function selectionPrice(item, selection) {
     const base = Number(item?.pos_price != null ? item.pos_price : item?.price) || 0;

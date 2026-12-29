@@ -6,8 +6,8 @@ import { useMoney } from '@/lib/MoneyContext';
 import { menuThumb } from '@/lib/menuImages';
 import { POS_FOCUS } from '@/lib/posDesign';
 import {
-    chosenLabels, confirmItem, firstMissing, groupTitle, missingPrompt, selectionPrice,
-    selectionSummary, startSelection, toggleChoice, visibleGroups,
+    chosenLabels, confirmItem, firstMissing, groupTitle, missingPrompt, moveMark, selectionPrice,
+    selectionSummary, startMark, startSelection, takeChoice, toggleChoice, visibleGroups,
 } from '@/lib/pos-item-options';
 import OnScreenKeyboard from './OnScreenKeyboard';
 import POSCategoryIcon from './POSCategoryIcon';
@@ -26,8 +26,13 @@ const ADVANCE_MS = 200;   // long enough to see the choice fill in
  *   grid        every question at once, larger tiles
  *   stepped     one question at a time
  *   fullscreen  one question at a time, over the whole screen
+ *
+ * keys: a till with "Type item numbers" on. Arrows move the mark, Enter takes it and
+ * goes on (adding the item after the last question), 1-9 move the mark or tick an extra,
+ * Space ticks, Backspace goes back. typed: the item was rung in by number, so the first
+ * choice is marked already.
  */
-export default function POSItemOptionsPanel({ item, editing = null, color, icon, isDark, layout = 'classic', onClose, onConfirm }) {
+export default function POSItemOptionsPanel({ item, editing = null, color, icon, isDark, layout = 'classic', keys = false, typed = false, onClose, onConfirm }) {
     const { money } = useMoney();
     const [selection, setSelection] = useState(() => startSelection(item, editing || {}));
     const [note, setNote] = useState(editing?.specialInstructions || '');
@@ -43,11 +48,17 @@ export default function POSItemOptionsPanel({ item, editing = null, color, icon,
     const here = groups[at];
     const hereMissing = here?.group.required && chosenLabels(selection, here).length === 0 ? here : null;
     const missing = lastStep ? firstMissing(item, selection) : hereMissing;
+    // The keyboard's mark: which question, which choice. None until a key is pressed.
+    const root = useRef(null);
+    const markOn = (index, list = groups, chosen = selection) => ({ group: index, choice: startMark(chosen, list[index]) });
+    const [marked, setMarked] = useState(() => (keys && typed && groups.length ? markOn(0) : null));
+    // A question opened by tapping its step takes the mark with it.
+    const mark = marked && (oneAtATime ? marked.group !== at : marked.group >= groups.length) ? markOn(at) : marked;
 
     useEffect(() => {
-        const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
+        const onEscape = (e) => { if (e.key === 'Escape') onClose(); };
+        window.addEventListener('keydown', onEscape);
+        return () => window.removeEventListener('keydown', onEscape);
     }, [onClose]);
     useEffect(() => () => clearTimeout(advance.current), []);
 
@@ -71,8 +82,60 @@ export default function POSItemOptionsPanel({ item, editing = null, color, icon,
         else onConfirm(confirmItem(item, selection, note));
     };
 
+    // ── The same, from the keyboard ────────────────────────────────────────────
+    const moveTo = (index, list, chosen) => { clearTimeout(advance.current); setMarked(markOn(index, list, chosen)); setStep(index); };
+    /** This question is answered: the next one, or the item goes in. */
+    const goOn = (from, chosen) => {
+        const list = visibleGroups(item, chosen.isMeal);
+        if (from + 1 < list.length) { moveTo(from + 1, list, chosen); return; }
+        const left = firstMissing(item, chosen);
+        if (left) { toast.error(missingPrompt(left)); moveTo(list.findIndex(g => g.group === left.group), list, chosen); return; }
+        onConfirm(confirmItem(item, chosen, note));
+    };
+    const pick = (group, choice, { tick = false, stay = false } = {}) => {
+        const entry = groups[group];
+        const result = tick ? toggleChoice(selection, entry, entry.group.options[choice]) : takeChoice(selection, entry, choice);
+        if (result.limit) { toast.error(`You can only select up to ${result.limit} for ${groupTitle(entry.group)}`); return; }
+        setSelection(result.selection);
+        if (stay) setMarked({ group, choice }); else goOn(group, result.selection);
+    };
+    const onKeys = (e) => {
+        if (!keys || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !groups.length) return;
+        const typing = /^(input|textarea|select)$/i.test(e.target?.tagName || '');
+        const over = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].some(d => !d.contains(root.current));
+        if (over || (typing && e.key !== 'Enter')) return;
+        const now = mark || markOn(oneAtATime ? at : 0);
+        const entry = groups[now.group];
+        const many = entry.group.type === 'multiple';
+        const digit = /^[1-9]$/.test(e.key) ? Number(e.key) - 1 : -1;
+        if (e.key === 'Enter') {
+            if (!e.repeat) { if (typing || !mark) main(); else pick(now.group, now.choice); }
+        } else if (/^Arrow/.test(e.key)) {
+            const places = [...(root.current?.querySelectorAll(`[data-question="${now.group}"] [data-choice]`) || [])].map(b => { const r = b.getBoundingClientRect(); return { top: Math.round(r.top), left: r.left }; });
+            const lowest = entry.group.required ? 0 : -1;
+            setMarked(mark ? { ...now, choice: moveMark(e.key, now.choice, places, lowest) } : { ...now, choice: Math.max(now.choice, 0) });
+        } else if (digit >= 0 && digit < entry.group.options.length) {
+            // One rule everywhere: a number, then Enter. If the number alone added the item, that Enter would open the payment.
+            if (many) pick(now.group, digit, { tick: true, stay: true }); else setMarked({ ...now, choice: digit });
+        }
+        else if (e.key === ' ' && now.choice >= 0) pick(now.group, now.choice, { tick: true, stay: true });
+        else if (e.key === 'Backspace' && now.group > 0) moveTo(now.group - 1, groups, selection);
+        else if (!/^( |Backspace)$/.test(e.key)) return;
+        e.preventDefault();
+        document.activeElement?.blur?.();   // a tapped button must not also take this key
+    };
+    const latestKeys = useRef(onKeys);
+    latestKeys.current = onKeys;
+    useEffect(() => {
+        const onKey = (e) => latestKeys.current(e);
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, []);
+    useEffect(() => { root.current?.querySelector('[data-marked]')?.scrollIntoView?.({ block: 'nearest' }); }, [mark?.group, mark?.choice]);
+    const markedName = mark && groups[mark.group]?.group.options[mark.choice]?.label;
+
     return (
-        <section aria-label={`Options for ${item.name}`} data-osk-lift="" className={`pos-tint-${color} min-h-0 flex flex-col overflow-hidden bg-pos-surface text-pos-text ${layout === 'fullscreen' ? 'fixed inset-0 z-50' : 'h-full rounded-2xl border border-pos-line'}`}>
+        <section ref={root} aria-label={`Options for ${item.name}`} data-osk-lift="" className={`pos-tint-${color} min-h-0 flex flex-col overflow-hidden bg-pos-surface text-pos-text ${layout === 'fullscreen' ? 'fixed inset-0 z-50' : 'h-full rounded-2xl border border-pos-line'}`}>
             <div className="pos-tile-tint flex-shrink-0 flex items-center gap-4 p-3">
                 {/* Smaller while the keyboard is up: the note and the buttons come first. */}
                 {showKeyboard ? null : item.image_url
@@ -89,8 +152,9 @@ export default function POSItemOptionsPanel({ item, editing = null, color, icon,
             {oneAtATime && groups.length > 1 && <POSOptionSteps groups={groups} selection={selection} current={at} onStep={goTo} />}
 
             <div className={`flex-1 min-h-0 overflow-y-auto p-4 flex flex-wrap content-start gap-x-7 gap-y-5`}>
+                {markedName && <p className="sr-only" role="status">{groupTitle(groups[mark.group].group)}: {markedName}</p>}
                 {(oneAtATime ? [here] : groups).map((entry, index) => (
-                    <POSOptionGroup key={`${entry.meal}-${entry.group.name}-${oneAtATime ? at : index}`} group={entry.group} chosen={chosenLabels(selection, entry)} onToggle={(opt) => toggle(entry, opt)} large={large} />
+                    <POSOptionGroup key={`${entry.meal}-${entry.group.name}-${oneAtATime ? at : index}`} group={entry.group} question={oneAtATime ? at : index} marked={mark?.group === (oneAtATime ? at : index) ? mark.choice : null} chosen={chosenLabels(selection, entry)} onToggle={(opt) => toggle(entry, opt)} large={large} />
                 ))}
             </div>
 

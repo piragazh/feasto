@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Plus, Sparkles, RefreshCw, UtensilsCrossed } from 'lucide-react';
+import { Hash, Plus, Sparkles, RefreshCw, UtensilsCrossed } from 'lucide-react';
 import { toast } from 'sonner';
 import { duplicateGroupNames } from '@/lib/option-groups';
 import ImportFromJustEat from './ImportFromJustEat';
@@ -17,6 +17,8 @@ import AIMenuPerformanceAnalytics from './AIMenuPerformanceAnalytics';
 import MenuItemsGrid from './MenuItemsGrid';
 import CategoryDialog from './CategoryDialog';
 import CategoryBar from './menu-editor/CategoryBar';
+import NumberMenuDialog from './menu-editor/NumberMenuDialog';
+import { numberClash } from '@/lib/item-number';
 import MenuItemForm from './menu-editor/MenuItemForm';
 import MenuToolbar from './menu-editor/MenuToolbar';
 import { INPUT, PRIMARY, SECONDARY, SELECT } from './menu-editor/fieldStyles';
@@ -103,6 +105,7 @@ export default function MenuManagement({ restaurantId }) {
     };
 
     const queryClient = useQueryClient();
+    const [numbering, setNumbering] = useState(false);
 
     const { data: menuItems = [], isLoading } = useQuery({
         queryKey: ['menu-items', restaurantId],
@@ -634,6 +637,8 @@ CRITICAL REQUIREMENTS:
     const handleSubmit = async (e) => {
         e.preventDefault();
         if (createMutation.isPending || updateMutation.isPending) return;   // a double tap must not add it twice
+        const clash = numberClash(menuItems, formData.menu_item_no, editingItem?.id);
+        if (clash) { toast.error(`${clash.name} already has the number ${clash.menu_item_no}. Give this item another one.`); return; }
         // Choices are stored by option-group NAME, so two groups with the same
         // name (or two with no name) share one slot and one choice overwrites
         // the other - an extra could be lost from the order and not charged.
@@ -749,6 +754,7 @@ CRITICAL REQUIREMENTS:
                 {view === 'items' && (
                     <div className="flex w-full sm:w-auto gap-2">
                         <div className="flex-1 sm:flex-none"><ImportFromJustEat restaurantId={restaurantId} /></div>
+                        {menuItems.length > 0 && restaurant && <Button variant="outline" className={`${SECONDARY} flex-1 sm:flex-none`} onClick={() => setNumbering(true)}><Hash /> Number the menu</Button>}
                         <Button className={`${PRIMARY} flex-1 sm:flex-none`} onClick={() => openForm(null, BLANK_ITEM)}><Plus /> Add menu item</Button>
                     </div>
                 )}
@@ -817,6 +823,14 @@ CRITICAL REQUIREMENTS:
                     <AIMenuInsights restaurantId={restaurantId} />
                     <AIMenuPerformanceAnalytics restaurantId={restaurantId} />
                 </div>
+            )}
+
+            {numbering && (
+                <NumberMenuDialog restaurant={restaurant} onClose={() => setNumbering(false)}
+                    groups={[...categories.map(name => ({ name, items: getOrderedItems(name) })), { name: 'Without a category', items: menuItems.filter(i => !i.category || !categories.includes(i.category)) }]
+                        // the till does not sell what is only online; one that has a number still holds it
+                        .map(g => ({ ...g, items: g.items.filter(i => i.availability_channel !== 'online_only' || i.menu_item_no) })).filter(g => g.items.length)}
+                    onSaved={async () => { await queryClient.invalidateQueries(['menu-items']); setNumbering(false); }} />
             )}
 
             <MenuItemForm

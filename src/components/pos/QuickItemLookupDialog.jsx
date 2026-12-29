@@ -1,194 +1,78 @@
 import React, { useState } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
-import { AlertCircle, Search } from 'lucide-react';
+import { Check, Delete, Hash } from 'lucide-react';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { addKey, findByNumber, readEntry } from '@/lib/item-number';
+import { playError } from '@/lib/posSound';
+import { POS_FOCUS } from '@/lib/posDesign';
 
+const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', 'back'];
+
+/**
+ * Item # for a till without a keyboard: type the number, press Add. It stays open
+ * for the next one. onItemFound(item, quantity) returns true when the item went
+ * straight in; an item with options closes this and it comes back afterwards.
+ */
 export default function QuickItemLookupDialog({ open, onClose, menuItems, onItemFound, isDark }) {
     const v2 = usePosV2();
     const { money } = useMoney();
-    const [itemNo, setItemNo] = useState('');
-    const [notFound, setNotFound] = useState(false);
-    const [selectedItem, setSelectedItem] = useState(null);
+    const [typed, setTyped] = useState('');
+    const [error, setError] = useState('');
+    const [added, setAdded] = useState('');
+    const { quantity, number } = readEntry(typed);
+    const { item, soldOut } = findByNumber(menuItems, number);
+    const price = item && Number(item.pos_price != null ? item.pos_price : item.price);
 
-    const handleSearch = () => {
-        const found = menuItems.find(
-            item => item.menu_item_no && 
-            item.menu_item_no.toLowerCase() === itemNo.toLowerCase().trim()
-        );
-        
-        if (found) {
-            setSelectedItem(found);
-            setNotFound(false);
-        } else {
-            setSelectedItem(null);
-            setNotFound(true);
+    const change = (next) => { setTyped(next); setError(''); setAdded(''); };
+    const close = () => { change(''); onClose(); };
+    const press = (key) => change(key === 'back' ? typed.slice(0, -1) : addKey(typed, key));
+    const add = () => {
+        if (!number) return;
+        if (!item || soldOut) {
+            playError();
+            setTyped('');
+            setError(item ? `${item.name} is not on sale now` : `No item has the number ${number}`);
+            return;
         }
+        const wentIn = onItemFound(item, quantity);
+        change('');
+        if (wentIn) setAdded(`${quantity > 1 ? `${quantity} × ` : ''}${item.name}`);
+        else onClose();
     };
-
-    const handleAdd = () => {
-        if (selectedItem) {
-            onItemFound(selectedItem);
-            handleReset();
-            onClose();
-        }
-    };
-
-    const handleReset = () => {
-        setItemNo('');
-        setSelectedItem(null);
-        setNotFound(false);
-    };
-
-    const handleKeyDown = (e) => {
-        if (e.key === 'Enter') {
-            if (selectedItem) handleAdd();
-            else handleSearch();
-        }
-    };
-
-    const handleNumpadInput = (char) => {
-        if (char === 'backspace') {
-            setItemNo(prev => prev.slice(0, -1));
-        } else {
-            setItemNo(prev => prev + char);
-            setNotFound(false);
-            setSelectedItem(null);
-        }
-    };
+    const key = `${POS_FOCUS} h-16 rounded-xl border border-pos-line bg-pos-raised hover:bg-pos-line text-2xl font-extrabold flex items-center justify-center`;
 
     return (
-        <Dialog open={open} onOpenChange={onClose}>
-            <DialogContent className={`${v2 ? 'pos-sheet bg-pos-surface border-pos-line text-pos-text max-w-md' : `${isDark ? 'bg-[#1a1d27] border-white/[0.06]' : 'bg-white border-gray-200'} max-w-sm`} p-0 flex flex-col`}>
-                <DialogHeader className={`px-4 py-4 border-b ${isDark ? 'border-white/[0.06]' : 'border-gray-100'}`}>
-                    <DialogTitle className={isDark ? 'text-white' : 'text-gray-900'} asChild>
-                        <div className="flex items-center gap-2">
-                            <Search className="h-5 w-5 text-accent-500" />
-                            Quick Item Lookup
-                        </div>
-                    </DialogTitle>
+        <Dialog open={open} onOpenChange={(next) => { if (!next) close(); }}>
+            <DialogContent data-pos-v2={v2 ? undefined : (isDark ? 'dark' : 'light')} className="pos-sheet bg-pos-surface border-pos-line text-pos-text max-w-md p-5 gap-3">
+                <DialogHeader>
+                    <DialogTitle className="flex items-center gap-2 text-xl font-extrabold"><Hash className="h-5 w-5" aria-hidden="true" />Item number</DialogTitle>
+                    <DialogDescription className="text-base font-medium text-pos-muted">For three of number 15, press 3 × 15.</DialogDescription>
                 </DialogHeader>
-
-                <div className="p-4 space-y-4">
-                    {!selectedItem ? (
-                        <>
-                            <div>
-                                <label className={`text-xs font-bold ${isDark ? 'text-gray-400' : 'text-gray-600'} block mb-2`}>
-                                    Enter Menu Item Number
-                                </label>
-                                <div className="flex gap-2">
-                                    <Input
-                                        autoFocus
-                                        type="text"
-                                        value={itemNo}
-                                        onChange={(e) => {
-                                            setItemNo(e.target.value);
-                                            setNotFound(false);
-                                            setSelectedItem(null);
-                                        }}
-                                        onKeyDown={handleKeyDown}
-                                        placeholder="e.g., 43, 101, A5"
-                                        // The dark variant set a background but no text colour, so the
-                                        // typed number inherited the default dark text and was effectively
-                                        // invisible on the dark field. Set both explicitly, including the
-                                        // placeholder, which had the same problem.
-                                        className={`${isDark
-                                            ? 'bg-[#0f1117] border-white/[0.08] text-white placeholder:text-gray-500'
-                                            : 'bg-gray-50 border-gray-200 text-gray-900 placeholder:text-gray-400'} text-lg font-bold`}
-                                    />
-                                    <Button
-                                        onClick={handleSearch}
-                                        className="bg-accent-500 hover:bg-accent-600 text-white px-6"
-                                    >
-                                        Find
-                                    </Button>
-                                </div>
-                            </div>
-
-                            {notFound && (
-                                <div className={`flex items-start gap-2 p-3 rounded-xl ${isDark ? 'bg-red-500/10 border-red-500/30 border' : 'bg-red-50 border-red-200 border'}`}>
-                                    <AlertCircle className={`h-4 w-4 mt-0.5 flex-shrink-0 ${isDark ? 'text-red-400' : 'text-red-600'}`} />
-                                    <div>
-                                        <p className={`text-sm font-semibold ${isDark ? 'text-red-300' : 'text-red-700'}`}>
-                                            Item #{itemNo} not found
-                                        </p>
-                                        <p className={`text-xs mt-1 ${isDark ? 'text-red-400/70' : 'text-red-600/70'}`}>
-                                            Check the menu board number and try again
-                                        </p>
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* Numpad */}
-                            <div className="grid grid-cols-3 gap-2 mt-4 pt-4 border-t border-gray-200 dark:border-white/[0.06]">
-                                {['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map((btn) => (
-                                    <Button
-                                        key={btn}
-                                        onClick={() => handleNumpadInput(btn)}
-                                        className={v2 ? 'pos-key h-14 text-xl font-extrabold bg-pos-raised hover:bg-pos-line text-pos-text border border-pos-line' : `h-12 text-lg font-bold ${isDark ? 'bg-gray-700 hover:bg-gray-600 text-white' : 'bg-gray-100 hover:bg-gray-200 text-gray-900'}`}
-                                    >
-                                        {btn}
-                                    </Button>
-                                ))}
-                                <Button
-                                    onClick={() => handleNumpadInput('backspace')}
-                                    aria-label="Delete last digit"
-                                    className={v2 ? 'col-span-3 h-14 pos-tone-danger font-bold text-base hover:opacity-90' : `col-span-3 h-12 ${isDark ? 'bg-red-600 hover:bg-red-700' : 'bg-red-500 hover:bg-red-600'} text-white font-semibold`}
-                                >
-                                    {/* It removes one digit, so it is labelled Delete, not Clear. */}
-                                    Delete
-                                </Button>
-                            </div>
-
-                            <p className={`text-xs text-center ${isDark ? 'text-gray-500' : 'text-gray-400'}`}>
-                                Tip: Ask customer to check the menu board number next to the item
-                            </p>
-                        </>
-                    ) : (
-                        <>
-                            <div className={`p-4 rounded-xl border ${isDark ? 'bg-green-500/10 border-green-500/30' : 'bg-green-50 border-green-200'}`}>
-                                <p className={`text-xs font-semibold ${isDark ? 'text-green-400' : 'text-green-600'} mb-2`}>
-                                    Item Found
-                                </p>
-                                <div className="space-y-2">
-                                    <div>
-                                        <p className={`text-lg font-bold ${isDark ? 'text-white' : 'text-gray-900'}`}>
-                                            {selectedItem.name}
-                                        </p>
-                                        <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-500'} mt-0.5`}>
-                                            Menu #{selectedItem.menu_item_no}
-                                        </p>
-                                    </div>
-                                    {selectedItem.description && (
-                                        <p className={`text-xs ${isDark ? 'text-gray-400' : 'text-gray-600'}`}>
-                                            {selectedItem.description}
-                                        </p>
-                                    )}
-                                    <p className={`text-sm font-bold mt-2 ${isDark ? 'text-accent-400' : 'text-accent-600'}`}>
-                                        {money((selectedItem.pos_price != null ? selectedItem.pos_price : selectedItem.price))}
-                                    </p>
-                                </div>
-                            </div>
-
-                            <div className="flex gap-2">
-                                <Button
-                                    variant="outline"
-                                    onClick={handleReset}
-                                    className="flex-1"
-                                >
-                                    Search Again
-                                </Button>
-                                <Button
-                                    onClick={handleAdd}
-                                    className="flex-1 bg-accent-500 hover:bg-accent-600 text-white"
-                                >
-                                    Add to Cart
-                                </Button>
-                            </div>
-                        </>
-                    )}
+                <Input autoFocus aria-label="Item number" autoComplete="off" value={typed.replace('*', ' × ')} placeholder="e.g. 43"
+                    onChange={(e) => change([...e.target.value.replace('×', '*')].reduce(addKey, ''))}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) add(); } }}
+                    className="h-16 rounded-xl bg-pos-ground border-pos-line text-pos-text text-3xl md:text-3xl font-extrabold tabular-nums" />
+                <div role="status" className="min-h-[56px] flex items-center text-lg font-bold leading-tight">
+                    {error ? <span className="pos-tone-text-danger">{error}</span>
+                        : added ? <span className="flex items-center gap-2 pos-tone-text-success"><Check className="h-5 w-5" aria-hidden="true" />Added: {added}</span>
+                            : !number ? null
+                                : !item ? <span className="text-pos-muted">No item with this number yet</span>
+                                    : <span>{item.name}<span className="block text-base font-semibold text-pos-muted tabular-nums">{soldOut ? 'Not on sale now' : money(price * quantity)}</span></span>}
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                    {KEYS.map((k) => (
+                        <button key={k} type="button" onClick={() => press(k)} aria-label={k === 'back' ? 'Delete last digit' : k === '*' ? 'Times' : k} className={key}>
+                            {k === 'back' ? <Delete className="h-6 w-6" aria-hidden="true" /> : k === '*' ? '×' : k}
+                        </button>
+                    ))}
+                </div>
+                <div className="grid grid-cols-[1fr_2fr] gap-2">
+                    <button type="button" onClick={close} className={`${POS_FOCUS} h-14 rounded-xl border border-pos-line text-base font-bold`}>Done</button>
+                    <button type="button" onClick={add} disabled={!number} className={`${POS_FOCUS} h-14 rounded-xl bg-accent-700 hover:bg-accent-800 text-white text-lg font-extrabold disabled:opacity-40`}>
+                        {item && !soldOut && item.customization_options?.length ? 'Choose options' : 'Add to order'}
+                    </button>
                 </div>
             </DialogContent>
         </Dialog>
