@@ -71,6 +71,7 @@ for (const v2 of [true, false]) describe(`${v2 ? 'new' : 'classic'} design`, () 
   it('options: the first is marked, an arrow moves, Enter adds; a digit goes straight to a choice', async () => {
     setCase('options'); const cart = await start({ v2 });
     await keys(['6', '2']); expect(strip()).toMatch(/Water.*Enter to choose options/); await keys(['Enter']); await flush(60, 2);
+    expect(document.activeElement.getAttribute('aria-label') || '').not.toMatch(/close|cancel/i);   // one outline on the screen: the marked choice
     expect(marked()).toMatch(/500ml/); await keys(['ArrowRight']); expect(marked()).toMatch(/1000ml/); expect(cart()).toEqual([]);
     await keys(['Enter']); await flush(40, 2); expect(cart()).toEqual(['1 Water 1000ml 120']); expect(marked()).toBeNull();
     await keys(['2', '*', '6', '2', 'Enter']); await flush(60, 2); await keys(['3']); await flush(40, 2); expect(marked()).toMatch(/1500ml/); expect(cart()).toHaveLength(1);   // the number only marks: the Enter staff press after it must not open the payment
@@ -155,7 +156,7 @@ describe('numbers on the menu', () => {
     expect(html).toContain('A &amp; B: item numbers'); expect(html).toMatch(/15<\/td><td>&lt;b&gt;Tea&lt;\/b&gt;<\/td><td class="p">Rs 140/); expect(html).not.toMatch(/Gone|No number/);
   });
   it('the number is on the tile when the till types numbers, and only then', async () => {
-    for (const on of [true, false]) for (const v2 of [true, false]) { setCase(`tile ${on} ${v2}`); await start({ v2, on }); expect([...document.querySelectorAll('[data-tile-number]')].map(b => b.textContent).includes('15')).toBe(on); cleanup(); localStorage.clear(); }
+    for (const on of [true, false]) for (const v2 of [true, false]) { setCase(`tile ${on} ${v2}`); await start({ v2, on }); expect([...document.querySelectorAll('[data-tile-number]')].map(b => b.textContent).includes('15')).toBe(on); if (on) expect([...document.querySelectorAll('button')].some(b => /15 Masala Tea/.test(b.textContent)), 'a space, so a long name can wrap').toBe(true); cleanup(); localStorage.clear(); }
   }, 30000);
 });
 

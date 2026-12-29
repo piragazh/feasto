@@ -1183,7 +1183,9 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                 typed by number opens the new panel there, as a pop-up. */}
             {classicByKeyboard && (
                 <Dialog open onOpenChange={(open) => { if (!open) closeCustomization(); }}>
-                    <DialogContent aria-describedby={undefined} data-pos-v2={isDark ? 'dark' : 'light'} className="pos-sheet bg-pos-surface border-pos-line text-pos-text max-w-4xl w-[94vw] h-[84dvh] p-0 overflow-hidden flex flex-col [&>button]:hidden">
+                    <DialogContent aria-describedby={undefined} data-pos-v2={isDark ? 'dark' : 'light'}
+                        onOpenAutoFocus={(e) => { e.preventDefault(); e.currentTarget.focus(); }}   // not the close button: its outline looked like a second mark
+                        className="outline-none pos-sheet bg-pos-surface border-pos-line text-pos-text max-w-4xl w-[94vw] h-[84dvh] p-0 overflow-hidden flex flex-col [&>button]:hidden">
                         <DialogTitle className="sr-only">Options for {selectedItem.name}</DialogTitle>
                         <POSItemOptionsPanel layout={posCustomizationLayout === 'fullscreen' ? 'stepped' : posCustomizationLayout} key={selectedItem.id} item={selectedItem} color={itemColor(selectedItem, tileColors)}
                             icon={restaurant?.category_images?.[selectedItem.category]} isDark={isDark} keys typed onClose={closeCustomization} onConfirm={handleCustomizationConfirm} />

@@ -193,7 +193,7 @@ export default function POSMenuGrid({ filteredItems, searchQuery, onSearchChange
                                     scan tiles by price and photo, and a bold name
                                     competing with a bold price slows that down. */}
                                 <h3 className={`font-medium line-clamp-2 transition-colors ${type.name} ${t.itemName}`}>
-                                    {showNumbers && item.menu_item_no && <b data-tile-number="" className="mr-1.5 font-extrabold tabular-nums">{item.menu_item_no}</b>}{item.name}
+                                    {showNumbers && item.menu_item_no && <b data-tile-number="" className="mr-0.5 font-extrabold tabular-nums">{item.menu_item_no}</b>}{showNumbers && item.menu_item_no ? ' ' : ''}{item.name}
                                 </h3>
                                 {/* Price pinned bottom-right: it is the value staff scan
                                     for, and a consistent position across tiles makes it
