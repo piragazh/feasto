@@ -94,6 +94,16 @@ const SYSTEM_FIELDS = ['id', 'created_date', 'updated_date', 'created_by', 'crea
 const STAFF_SECRET_FIELDS = ['pin', 'pin_hash', 'pin_salt', 'pin_failed_attempts', 'pin_locked_until', 'has_pin'];
 const MAX_BULK = 500;
 
+// SYNC RULE: identical to src/lib/item-number.js (15 = 015, P5 = p-5).
+const numberKey = (value) => String(value ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/^0+(?=.)/, '');
+/** An item number is typed at the till to ring the item in, so two items can't share one. */
+async function itemNumberProblem(db, number, restaurantId, id) {
+    const key = numberKey(number);
+    if (!key) return null;
+    const other = ((await db.MenuItem.filter({ restaurant_id: restaurantId })) || []).find((i) => i.id !== id && numberKey(i.menu_item_no) === key);
+    return other ? { error: `${other.name} already has the number ${other.menu_item_no}. Give this item another one.`, status: 409 } : null;
+}
+
 function toHex(buf) {
     return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
@@ -422,6 +432,32 @@ Deno.serve(async (req) => {
             return Response.json({ customers: rows || [] });
         }
 
+        // Numbers for many items at once (Menu, Number the menu).
+        if (action === 'number_menu') {
+            const { restaurant_id } = body;
+            if (!restaurant_id || !may(restaurant_id)) return deny();
+            const asked = Array.isArray(body.numbers) ? body.numbers : [];
+            if (!asked.length || asked.length > MAX_BULK) return Response.json({ error: `Send 1 to ${MAX_BULK} numbers` }, { status: 400 });
+            const items = (await db.MenuItem.filter({ restaurant_id })) || [];
+            const next = new Map(items.map((i) => [i.id, i.menu_item_no]));
+            for (const { id, menu_item_no } of asked) {
+                if (!next.has(id)) return Response.json({ error: 'The menu has changed. Open this again.' }, { status: 409 });
+                next.set(id, String(menu_item_no ?? '').trim().slice(0, 12));
+            }
+            const owner = new Map();
+            for (const item of items) {
+                const key = numberKey(next.get(item.id));
+                if (key && owner.has(key)) return Response.json({ error: `${owner.get(key)} and ${item.name} would both be ${next.get(item.id)}. Give one of them another number.` }, { status: 409 });
+                if (key) owner.set(key, item.name);
+            }
+            const changed = items.filter((i) => (i.menu_item_no || '') !== (next.get(i.id) || ''));
+            // A few at a time: a whole menu in one go would be turned away.
+            for (let at = 0; at < changed.length; at += 5) {
+                await Promise.all(changed.slice(at, at + 5).map((i) => db.MenuItem.update(i.id, { menu_item_no: next.get(i.id) || null })));
+            }
+            return Response.json({ changed: changed.length });
+        }
+
         // ── writes ───────────────────────────────────────────────────────────
         if (action !== 'write') return Response.json({ error: `Unknown action: ${action}` }, { status: 400 });
 
@@ -455,6 +491,10 @@ Deno.serve(async (req) => {
                 if (wrong) return Response.json({ error: wrong.error }, { status: wrong.status });
                 if (managerNeedsPin(data)) return Response.json({ error: MANAGER_PIN_ERROR }, { status: 400 });
             }
+            if (entity === 'MenuItem') {
+                const clash = await itemNumberProblem(db, data.menu_item_no, data.restaurant_id, null);
+                if (clash) return Response.json({ error: clash.error }, { status: clash.status });
+            }
             const created = await table.create(data);
             return Response.json({ record: out(created) });
         }
@@ -474,6 +514,10 @@ Deno.serve(async (req) => {
         // Moving a record to another restaurant needs access to that one too.
         if ('restaurant_id' in data && data.restaurant_id !== existing.restaurant_id && !mayRecord(data.restaurant_id)) {
             return deny('You do not manage the restaurant you are moving this to');
+        }
+        if (entity === 'MenuItem' && 'menu_item_no' in data && numberKey(data.menu_item_no) !== numberKey(existing.menu_item_no)) {
+            const clash = await itemNumberProblem(db, data.menu_item_no, data.restaurant_id || existing.restaurant_id, id);
+            if (clash) return Response.json({ error: clash.error }, { status: clash.status });
         }
         if (entity === 'StaffMember') {
             const p = await pinFields(body.data?.pin);
