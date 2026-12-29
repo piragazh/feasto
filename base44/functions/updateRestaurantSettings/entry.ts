@@ -106,6 +106,7 @@ const ALLOWED_FIELDS = new Set([
     'pos_layout',
     'pos_customization_layout',
     'quick_sale_items',
+    'pos_popular_items',
     'qr_ordering_enabled',
     'kds_stations',
     'vat_number',
@@ -459,6 +460,13 @@ Deno.serve(async (req) => {
 
         for (const flag of ['tips_enabled', 'tips_on_takeaway', 'pos_auto_clock_in']) {
             if (flag in safeUpdates) safeUpdates[flag] = safeUpdates[flag] === true;
+        }
+
+        // Quick Sale layout: ids of the items always on its first screen, 30 at most.
+        if ('pos_popular_items' in safeUpdates) {
+            const ids = safeUpdates.pos_popular_items;
+            if (!Array.isArray(ids)) return Response.json({ error: 'pos_popular_items must be a list' }, { status: 400 });
+            safeUpdates.pos_popular_items = [...new Set(ids.filter((id) => typeof id === 'string' && /^[\w-]{1,64}$/.test(id)))].slice(0, 30);
         }
 
         if ('service_charge_percent' in safeUpdates) {

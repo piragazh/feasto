@@ -629,6 +629,13 @@
         }
       }
     },
+    "pos_popular_items": {
+      "type": "array",
+      "description": "Quick Sale layout: ids of the menu items always on its first screen, 30 at most. Best sellers fill the rest.",
+      "items": {
+        "type": "string"
+      }
+    },
     "qr_ordering_enabled": {
       "type": "boolean",
       "default": true,
@@ -704,7 +711,8 @@
         "menu_focus",
         "cart_focus",
         "retail",
-        "category"
+        "category",
+        "quick_sale"
       ],
       "default": "standard"
     },
