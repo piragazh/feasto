@@ -27,6 +27,8 @@ import POSCategoryRailV2 from './POSCategoryRailV2';
 import POSCategoryGridV2 from './POSCategoryGridV2';
 import POSCategoryHeadV2 from './POSCategoryHeadV2';
 import POSQuickBarV2 from './POSQuickBarV2';
+import POSCategoryRowsV2, { ALL_ITEMS } from './POSCategoryRowsV2';
+import POSSaleToolsV2 from './POSSaleToolsV2';
 import POSItemOptionsPanel from './POSItemOptionsPanel';
 import POSTablesGrid from './POSTablesGrid';
 import HeldOrdersDrawer from './HeldOrdersDrawer';
@@ -34,6 +36,7 @@ import PhoneOrderDialog from './PhoneOrderDialog';
 import QuickItemLookupDialog from './QuickItemLookupDialog';
 import ItemNumberStrip from './ItemNumberStrip';
 import { addKey, findByNumber, readEntry } from '@/lib/item-number';
+import { keepRank, keptRank, popularItems, rankBySales } from '@/lib/pos-popular';
 import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestaurant, keepTableChange, setCacheMeta, savePendingTableOrder, newOfflineId, cacheOpenTableOrders, getCachedOpenTableOrders } from './POSOfflineDB';
 import { printKitchenTicket } from '@/lib/printUtils';
 import { isConnectionProblem } from '@/lib/tillOffline';
@@ -86,7 +89,7 @@ export const T_V2 = {
 const NO_ORDERS = [];
 const NO_ITEMS = [];
 
-export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveItem, onUpdateQuantity, onClearCart, onReplaceItem, cartTotal, orderType, setOrderType, posTheme = 'dark', restaurant: restaurantProp, discount, onApplyDiscount, onRemoveDiscount, terminal, newDesign = false, pendingTable = null, onPendingTableUsed = null }) {
+export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveItem, onUpdateQuantity, onClearCart, onReplaceItem, cartTotal, orderType, setOrderType, posTheme = 'dark', restaurant: restaurantProp, discount, onApplyDiscount, onRemoveDiscount, terminal, newDesign = false, pendingTable = null, onPendingTableUsed = null, notices = null }) {
     const { money } = useMoney();
     const isDark = posTheme === 'dark';
     const tClassic = {
@@ -202,6 +205,8 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     const restaurant = restaurantProp || restaurantFetched;
     // The fetched copy first, so a layout changed in Settings applies without a full reload.
     const posLayout = restaurantFetched?.pos_layout || restaurant?.pos_layout || 'standard';
+    // Quick Sale is made for the new design; a till in the classic one shows Standard.
+    const quickSale = newDesign && posLayout === 'quick_sale';
     const [flipped] = useTillOption('flipLayout');
     const [backToCategories] = useTillOption('backToCategories');
 
@@ -358,6 +363,32 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
 
     const categories = getOrderedCategories();
 
+    // Quick Sale opens on the popular items (src/lib/pos-popular.js). What sold most
+    // is worked out here from the last orders, once a week, and kept on the till.
+    const { data: ranked = NO_ITEMS } = useQuery({
+        queryKey: ['pos-popular', restaurantId],
+        networkMode: 'always',
+        queryFn: async () => {
+            const kept = keptRank(restaurantId);
+            if (kept.fresh) return kept.ids;
+            try {
+                const orders = await base44.entities.Order.filter({ restaurant_id: restaurantId }, '-created_date', 300, 0, ['status', 'items']);
+                const ids = rankBySales(orders);
+                keepRank(restaurantId, ids, Date.now(), undefined, orders.length);
+                return ids;
+            } catch { return kept.ids; }
+        },
+        placeholderData: () => keptRank(restaurantId).ids,
+        enabled: quickSale && !!restaurantId,
+        staleTime: Infinity,
+    });
+    const popular = useMemo(() => {
+        if (!quickSale) return NO_ITEMS;
+        const known = new Set(categories);
+        const loose = menuItems.filter(i => i.is_available !== false && !known.has(i.category));
+        return popularItems({ groups: [...categories.map(getOrderedItems), loose], picked: restaurant?.pos_popular_items || [], ranked });
+    }, [quickSale, menuItems, ranked, restaurant]); // eslint-disable-line react-hooks/exhaustive-deps
+
     // Item count per category for the rail. Memoised so it isn't recomputed on
     // every keystroke in the search box.
     // Quick-sale buttons configured for this restaurant. Filtered to items that
@@ -383,8 +414,9 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     const [isPortrait, setIsPortrait] = useState(
         typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false,
     );
+    const [bigScreen, setBigScreen] = useState(typeof window !== 'undefined' && window.innerWidth >= 1600);
     useEffect(() => {
-        const onResize = () => setIsPortrait(window.innerHeight > window.innerWidth);
+        const onResize = () => { setIsPortrait(window.innerHeight > window.innerWidth); setBigScreen(window.innerWidth >= 1600); };
         window.addEventListener('resize', onResize);
         window.addEventListener('orientationchange', onResize);
         return () => {
@@ -490,19 +522,28 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     }, [menuItems]);
 
     const filteredItems = (() => {
-        const base = selectedCategory ? getOrderedItems(selectedCategory) : menuItems.filter(i => i.is_available !== false);
+        // Quick Sale: no category is the popular items, and a search is of the whole menu.
+        const all = !selectedCategory || selectedCategory === ALL_ITEMS || (quickSale && searchQuery);
+        const base = quickSale && !selectedCategory && !searchQuery ? popular
+            : all ? menuItems.filter(i => i.is_available !== false) : getOrderedItems(selectedCategory);
         return searchQuery ? base.filter(i => i.name.toLowerCase().includes(searchQuery.toLowerCase())) : base;
     })();
 
     // ── Handlers ───────────────────────────────────────────────────────────────
     // Quick service in the category layout: the item is in, show the categories
-    // again. Only where the categories are a screen of their own, and only on a
-    // till that asked for it (POS Settings, Sales Screen).
+    // again (Quick Sale: the popular items). Only in those two layouts, and only on
+    // a till that asked for it (POS Settings, Sales Screen).
     const afterMenuItemAdded = () => {
-        if (posLayout !== 'category' || !backToCategories) return;
+        if (!(posLayout === 'category' || quickSale) || !backToCategories) return;
         setSelectedCategory('');
         setSearchQuery('');
     };
+    // Quick Sale: the next customer starts at the popular items.
+    const inSale = useRef(false);
+    useEffect(() => {
+        if (quickSale && inSale.current && optimisticCart.length === 0) { setSelectedCategory(''); setSearchQuery(''); }
+        inSale.current = optimisticCart.length > 0;
+    }, [quickSale, optimisticCart.length]);
     const handleItemClick = (item) => {
         // Use POS-specific price if set
         const posItem = item.pos_price != null ? { ...item, price: item.pos_price } : item;
@@ -882,6 +923,8 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         cart_focus: { cat: 'md:col-span-2', menu: 'md:col-span-5', cart: 'md:col-span-5', showCat: true, quickActions: false },
         retail:     { cat: '',              menu: 'md:col-span-9', cart: 'md:col-span-2', showCat: false, quickActions: true },
         category:   { cat: '',              menu: 'md:col-span-9', cart: 'md:col-span-3', showCat: false, quickActions: false, isCategoryGrid: true },
+        // Its three columns are sized below, not in twelfths.
+        quick_sale: newDesign && { cat: '', menu: '', cart: 'md:col-span-1', showCat: true, quickActions: false },
     }[newDesign && posLayout === 'retail' ? 'menu_focus' : posLayout] || { cat: 'md:col-span-2', menu: 'md:col-span-7', cart: 'md:col-span-3', showCat: true, quickActions: false };
     // New design, retail: its side buttons repeat the bar below the menu, so
     // that space goes to the order panel (Tables moves into the bar).
@@ -900,8 +943,9 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
         return { ...counts, [id]: (counts[id] || 0) + line.quantity };
     }, {});
     const renderMenuGrid = () => {
-        const props = { filteredItems, searchQuery, onSearchChange: setSearchQuery, onSearchFocus: () => setShowKeyboard(true), onItemClick: handleItemClick, density: gridDensity, textSize: tileTextSize, showNumbers: itemNumbers, categoryImages: restaurant?.category_images || {} };
-        return newDesign ? <POSMenuGridV2 {...props} colors={tileColors} orderCounts={orderCounts} loading={menuLoading} /> : <POSMenuGrid {...props} t={t} />;
+        const props = { filteredItems, searchQuery, onSearchChange: setSearchQuery, onSearchFocus: () => setShowKeyboard(true), onItemClick: handleItemClick, density: !quickSale ? gridDensity : bigScreen || gridDensity === 'comfortable' ? 'quickLarge' : 'quick', textSize: tileTextSize, showNumbers: itemNumbers, categoryImages: restaurant?.category_images || {} };
+        return newDesign ? <POSMenuGridV2 {...props} colors={tileColors} orderCounts={orderCounts} loading={menuLoading}
+            tools={quickSale && <>{notices}<POSSaleToolsV2 onTables={orderType === 'dine_in' ? () => setViewMode('tables') : null} onLookup={() => setQuickLookupOpen(true)} onCustom={() => setCustomItemOpen(true)} onHeld={() => setHeldDrawerOpen(true)} heldCount={heldOrders.length} /></>} /> : <POSMenuGrid {...props} t={t} />;
     };
 
     // The quick-actions bar should sit UNDER THE MENU ONLY and stop where the
@@ -911,8 +955,13 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     // it stays correct across all six POS layouts.
     const cartSpan = parseInt((layoutCols.cart.match(/col-span-(\d+)/) || [])[1] || '3', 10);
     const barSpanClass = {
-        2: 'md:col-span-10', 3: 'md:col-span-9', 5: 'md:col-span-7',
+        1: 'md:col-span-2', 2: 'md:col-span-10', 3: 'md:col-span-9', 5: 'md:col-span-7',
     }[cartSpan] || 'md:col-span-9';
+    // Quick Sale: its tools are beside the search, so there is a bar only for buttons that ring a sale.
+    const showBar = !quickSale || quickSaleItems.length > 0;
+    const fullHeight = showBar ? 'md:row-span-2' : '';
+    const columns = !quickSale ? 'md:grid-cols-12'
+        : flipped ? 'md:grid-cols-[clamp(280px,24vw,420px)_minmax(0,1fr)_clamp(136px,13vw,210px)]' : 'md:grid-cols-[clamp(136px,13vw,210px)_minmax(0,1fr)_clamp(280px,24vw,420px)]';
     // Flipped (md:order-*): the same columns the other way round. The order panel
     // comes first, so the bar below the menu still falls in row two beside it.
 
@@ -958,9 +1007,9 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
 
             <div className={isPortrait
                 ? 'flex-1 min-h-0 flex flex-col gap-2 overflow-hidden'
-                : 'flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 md:grid-rows-[minmax(0,1fr)_auto] gap-3 overflow-hidden'}>
+                : `flex-1 min-h-0 grid grid-cols-1 ${columns} ${showBar ? 'md:grid-rows-[minmax(0,1fr)_auto]' : 'md:grid-rows-[minmax(0,1fr)]'} gap-3 overflow-hidden`}>
                 {optionsPanelOpen ? (
-                    <div className={isPortrait ? 'flex-1 min-h-0' : `${barSpanClass} ${flipped ? 'md:order-2' : ''} md:row-span-2 min-h-0`}>
+                    <div className={isPortrait ? 'flex-1 min-h-0' : `${barSpanClass} ${flipped ? 'md:order-2' : ''} ${fullHeight} min-h-0`}>
                         <POSItemOptionsPanel layout={posCustomizationLayout} key={editingCartItem?.id || selectedItem.id} item={selectedItem} editing={editingCartItem} color={itemColor(selectedItem, tileColors)} icon={restaurant?.category_images?.[selectedItem.category]}
                             isDark={isDark} keys={itemNumbers} typed={byNumber?.fromPopup === false} onClose={closeCustomization} onConfirm={handleCustomizationConfirm} />
                     </div>
@@ -1002,7 +1051,9 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                             lower categories. */}
                         {layoutCols.showCat && (
                             <div data-pos-area="categories" className={isPortrait ? "hidden" : `${layoutCols.cat} ${flipped ? 'md:order-3' : ''} overflow-hidden min-h-0 h-full`}>
-                                {newDesign
+                                {quickSale
+                                    ? <POSCategoryRowsV2 categories={categories} selectedCategory={selectedCategory} onSelect={setSelectedCategory} itemCounts={categoryCounts} popularCount={popular.length} colors={tileColors} />
+                                    : newDesign
                                     ? <POSCategoryRailV2 categories={categories} selectedCategory={selectedCategory} onSelect={setSelectedCategory} itemCounts={categoryCounts} categoryImages={restaurant?.category_images || {}} colors={tileColors} narrow={posLayout === 'compact'} />
                                     : <POSCategoryPanel categories={categories} selectedCategory={selectedCategory} onSelect={setSelectedCategory} t={t} itemCounts={categoryCounts} />}
                             </div>
@@ -1025,7 +1076,8 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                             )}
                             {/* Portrait: the category rail is hidden, so categories
                                 become a horizontal chip row above the grid. */}
-                            {isPortrait && newDesign && !layoutCols.isCategoryGrid && categories.length > 0 && (
+                            {isPortrait && quickSale && <POSCategoryRowsV2 strip categories={categories} selectedCategory={selectedCategory} onSelect={setSelectedCategory} itemCounts={categoryCounts} colors={tileColors} />}
+                            {isPortrait && newDesign && !quickSale && !layoutCols.isCategoryGrid && categories.length > 0 && (
                                 <POSCategoryRailV2 strip categories={categories} selectedCategory={selectedCategory} onSelect={setSelectedCategory} itemCounts={categoryCounts} categoryImages={restaurant?.category_images || {}} colors={tileColors} />
                             )}
                             {isPortrait && !newDesign && !layoutCols.isCategoryGrid && categories.length > 0 && (
@@ -1049,7 +1101,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                     </>
                 )}
                 </>)}
-                <div data-pos-area="order" className={isPortrait ? `flex-shrink-0 ${newDesign ? (cartOpen ? "h-[60dvh] max-h-[60dvh]" : "max-h-[112px]") : cartOpen ? "max-h-[60dvh]" : "max-h-[96px]"} overflow-hidden flex flex-col gap-2 transition-[max-height] duration-200` : `${layoutCols.cart} ${flipped ? 'md:order-1' : ''} md:row-span-2 min-h-0 overflow-hidden flex flex-col gap-2`}>
+                <div data-pos-area="order" className={isPortrait ? `flex-shrink-0 ${newDesign ? (cartOpen ? "h-[60dvh] max-h-[60dvh]" : "max-h-[112px]") : cartOpen ? "max-h-[60dvh]" : "max-h-[96px]"} overflow-hidden flex flex-col gap-2 transition-[max-height] duration-200` : `${layoutCols.cart} ${flipped ? 'md:order-1' : ''} ${fullHeight} min-h-0 overflow-hidden flex flex-col gap-2`}>
                     {(orderType === 'phone_collection' || orderType === 'phone_delivery') && (
                         <button
                             onClick={() => setPhoneDialogOpen(true)}
@@ -1092,7 +1144,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                         </button>
                     )}
                     {!(newDesign && isPortrait && !cartOpen) && <CartView
-                        {...(newDesign ? { canEdit: hasOptions, colorOf: cartLineColor, locked: optionsPanelOpen } : {})}
+                        {...(newDesign ? { canEdit: hasOptions, colorOf: cartLineColor, locked: optionsPanelOpen, oneLine: quickSale, onHold: holdOrder } : {})}
                         t={t} isDark={isDark}
                         optimisticCart={optimisticCart} cartTotal={cartTotal} orderType={orderType}
                         selectedTable={selectedTable} tables={tables}
@@ -1113,8 +1165,8 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                     the cart panel runs the full height of the screen. Compact
                     heights because these are occasional-use utilities, not the
                     primary ordering surface. */}
-                {newDesign && !optionsPanelOpen && (
-                    <POSQuickBarV2 className={`${barSpanClass} ${flipped ? 'md:order-4' : ''}`} showTables={orderType === 'dine_in' || posLayout === 'retail'} onTables={() => setViewMode('tables')} onLookup={() => setQuickLookupOpen(true)} onCustom={() => setCustomItemOpen(true)}
+                {newDesign && !optionsPanelOpen && showBar && (
+                    <POSQuickBarV2 salesOnly={quickSale} className={`${barSpanClass} ${flipped ? 'md:order-4' : ''}`} showTables={orderType === 'dine_in' || posLayout === 'retail'} onTables={() => setViewMode('tables')} onLookup={() => setQuickLookupOpen(true)} onCustom={() => setCustomItemOpen(true)}
                         onHold={holdOrder} canHold={optimisticCart.length > 0} onHeld={() => setHeldDrawerOpen(true)} heldCount={heldOrders.length}
                         quickSaleItems={quickSaleItems} menuItems={menuItems} onQuickSale={handleQuickSale} />
                 )}

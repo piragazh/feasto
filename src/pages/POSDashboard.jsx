@@ -825,9 +825,13 @@ export default function POSDashboard() {
 
             {/* ── Content ── */}
             <main className={`flex-1 min-h-0 p-4 overflow-hidden ${newDesign ? 'bg-pos-ground' : t.bg}`}>
-                {activeTab === 'order-entry' && (
+                {activeTab === 'order-entry' && (() => {
+                    // Quick Sale keeps the height for the menu: its notices are a small button beside the search.
+                    const quickSale = newDesign && restaurant.pos_layout === 'quick_sale';
+                    const notices = <POSSetupNotices restaurant={restaurant} terminal={posNumber || 1} staffCount={staffList.length} onGo={goToTab} allowed={tabAccess} isDark={isDark} compact={quickSale} />;
+                    return (
                     <div className="h-full min-h-0 flex flex-col">
-                    <POSSetupNotices restaurant={restaurant} terminal={posNumber || 1} staffCount={staffList.length} onGo={goToTab} allowed={tabAccess} isDark={isDark} />
+                    {!quickSale && notices}
                     <div className="flex-1 min-h-0">
                     <POSOrderEntry
                         restaurantId={restaurant.id} cart={cart} terminal={posNumber}
@@ -843,10 +847,12 @@ export default function POSDashboard() {
                         pendingTable={pendingTable}
                         onPendingTableUsed={() => setPendingTable(null)}
                      newDesign={newDesign}
+                        notices={quickSale ? notices : null}
                     />
                     </div>
                     </div>
-                )}
+                    );
+                })()}
                 {activeTab === 'queue' && <POSOrderQueue restaurantId={restaurant.id} posTheme={posTheme} restaurant={restaurant} activeStaffMember={activeStaffMember} terminal={posNumber || 1} />}
                 {activeTab === 'messages' && <POSMessages restaurant={restaurant} isDark={isDark} openOrderId={openMessageOrder} onOpenOrder={setOpenMessageOrder} />}
                 {activeTab === 'tables' && <POSTablesView restaurantId={restaurant.id} posTheme={posTheme} restaurant={restaurant} onStartOrder={startTableOrder} />}

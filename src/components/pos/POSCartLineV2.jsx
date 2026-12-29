@@ -6,7 +6,7 @@ import { POS_FOCUS } from '@/lib/posDesign';
 const STEP = `${POS_FOCUS} w-11 h-11 flex-shrink-0 rounded-xl bg-pos-ground hover:bg-pos-line flex items-center justify-center`;
 
 /** What was chosen, in one line: "Spicy, Meal, Pepsi Max". */
-function choicesOf(item) {
+export function choicesOf(item) {
     const labels = Object.values(item.customizations || {}).flat().filter(Boolean).map(label => String(label).trim());
     return [item.isMeal && 'Meal', ...labels].filter(Boolean).join(', ');
 }

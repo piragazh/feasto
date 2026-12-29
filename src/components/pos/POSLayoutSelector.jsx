@@ -7,6 +7,18 @@ import { CheckCircle2 } from 'lucide-react';
 
 const LAYOUTS = [
     {
+        id: 'quick_sale',
+        name: 'Quick Sale',
+        description: 'Popular items first · Small photo tiles · One-line cart right',
+        preview: (
+            <div className="grid grid-cols-12 gap-1 h-16 w-full">
+                <div className="col-span-2 grid grid-rows-6 gap-0.5">{Array.from({ length: 6 }, (_, i) => <div key={i} className="bg-amber-400/60 rounded-full" />)}</div>
+                <div className="col-span-7 grid grid-cols-6 grid-rows-4 gap-0.5">{Array.from({ length: 24 }, (_, i) => <div key={i} className="bg-blue-400/60 rounded-full" />)}</div>
+                <div className="col-span-3 bg-green-400/60 rounded-xl" />
+            </div>
+        ),
+    },
+    {
         id: 'standard',
         name: 'Standard',
         description: 'Categories left · Menu centre · Cart right',

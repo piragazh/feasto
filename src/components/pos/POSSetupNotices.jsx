@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
-import { Banknote, Users, KeyRound, X } from 'lucide-react';
+import { AlertCircle, Banknote, Users, KeyRound, X } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { POS_FOCUS } from '@/lib/posDesign';
+import { TOOL } from './POSSaleToolsV2';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 
 const WEAK_PINS = new Set(['0000', '1111', '1234', '4321', '9999', '1212', '2580']);
@@ -16,8 +19,10 @@ const WEAK_PINS = new Set(['0000', '1111', '1234', '4321', '9999', '1212', '2580
  * it. "Not now" hides it for this session on this till only. `allowed`: the
  * screens this person may open - a waiter was asked to open the drawer, and the
  * button did nothing, because End of Day is not theirs.
+ *
+ * compact: one small button beside the search that opens them (Quick Sale layout).
  */
-export default function POSSetupNotices({ restaurant, terminal = 1, staffCount = 0, onGo, allowed = null, isDark = true }) {
+export default function POSSetupNotices({ restaurant, terminal = 1, staffCount = 0, onGo, allowed = null, isDark = true, compact = false }) {
     const restaurantId = restaurant?.id;
     const dismissKey = (k) => `pos_notice_dismissed:${restaurantId}:${k}`;
     const [dismissed, setDismissed] = useState(() => {
@@ -47,18 +52,43 @@ export default function POSSetupNotices({ restaurant, terminal = 1, staffCount =
     const may = (tab) => !allowed || allowed.has(tab);
     const notices = [];
     if (isSuccess && !data?.session && !dismissed.drawer && may('eod')) notices.push({
-        k: 'drawer', icon: Banknote, go: 'eod', action: 'Open drawer',
+        k: 'drawer', icon: Banknote, short: 'Drawer not open', word: 'Drawer', go: 'eod', action: 'Open drawer',
         text: `Till ${terminal}'s cash drawer isn't open. Count the float in so end of day can check the cash against sales.`,
     });
     if (staffCount === 0 && !dismissed.staff) notices.push({
-        k: 'staff', icon: Users, go: 'staff', action: 'Add staff',
+        k: 'staff', icon: Users, short: 'No staff set up', word: 'Staff', go: 'staff', action: 'Add staff',
         text: 'No staff are set up, so everyone uses the till as manager: no PIN login, no permissions, and voids and discounts aren’t recorded against a person.',
     });
     if (WEAK_PINS.has(pin) && !dismissed.pin) notices.push({
-        k: 'pin', icon: KeyRound, go: null, action: null,
+        k: 'pin', icon: KeyRound, short: 'Kiosk PIN', word: 'PIN', go: null, action: null,
         text: 'The kiosk admin PIN is still a default - anyone who guesses it can close the kiosk or change its settings. Change it in the Restaurant Dashboard, Kiosk settings.',
     });
     if (notices.length === 0) return null;
+
+    if (compact) {
+        const one = notices.length === 1 ? notices[0] : { short: `${notices.length} to set up`, word: `${notices.length} to do` };
+        return (
+            <Popover>
+                <PopoverTrigger asChild>
+                    <button type="button" title={one.short} aria-label={`${notices.length} ${notices.length === 1 ? 'thing' : 'things'} to set up: ${notices.map(n => n.short).join(', ')}`}
+                        className={`${TOOL} pos-tone-warning`}>
+                        <AlertCircle className="h-5 w-5" aria-hidden="true" /><span className="xl:hidden">{one.word}</span><span className="hidden xl:inline">{one.short}</span>
+                    </button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-[340px] max-w-[92vw] p-0 rounded-2xl bg-pos-surface border-pos-line text-pos-text divide-y divide-pos-line">
+                    {notices.map(n => (
+                        <div key={n.k} className="p-4">
+                            <p className="flex gap-2.5 text-sm font-semibold leading-snug"><n.icon className="h-5 w-5 flex-shrink-0" aria-hidden="true" />{n.text}</p>
+                            <div className="mt-3 flex justify-end gap-2">
+                                <button type="button" onClick={() => dismiss(n.k)} className={`${POS_FOCUS} h-11 px-4 rounded-xl border border-pos-line hover:bg-pos-ground text-sm font-bold`}>Not now</button>
+                                {n.action && <button type="button" onClick={() => onGo?.(n.go)} className={`${POS_FOCUS} h-11 px-4 rounded-xl bg-accent-700 hover:bg-accent-800 text-white text-sm font-bold`}>{n.action}</button>}
+                            </div>
+                        </div>
+                    ))}
+                </PopoverContent>
+            </Popover>
+        );
+    }
 
     return (
         <div className="space-y-2 mb-3" role="status">
