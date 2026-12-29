@@ -20,7 +20,7 @@ export default function POSMenuGridV2({ filteredItems, searchQuery, onSearchChan
         <div className="h-full min-h-0 flex flex-col gap-3">
             <div className="flex-shrink-0 flex gap-2"><div className="relative flex-1 min-w-0">
                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-pos-muted" aria-hidden="true" />
-                <Input data-pos-search type="text" aria-label="Search menu items" aria-keyshortcuts="/" placeholder="Search the menu"
+                <Input data-pos-search type="text" aria-label="Search menu items" aria-keyshortcuts="/" placeholder={tools ? 'Search' : 'Search the menu'}
                     value={searchQuery} onChange={(e) => onSearchChange(e.target.value)} onFocus={onSearchFocus}
                     className="h-12 pl-12 rounded-xl text-base md:text-base bg-pos-surface border-pos-line text-pos-text" />
             </div>{tools}</div>

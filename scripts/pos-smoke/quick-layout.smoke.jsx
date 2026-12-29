@@ -137,6 +137,7 @@ describe('settings', () => {
   const saved = () => fx.calls.filter(c => c[0] === 'invoke' && c[1] === 'updateRestaurantSettings').map(c => c[2].updates);
   it('the layout can be chosen, and then its popular items', async () => {
     setCase('choose'); await settings(); expect(shown()).not.toMatch(/Choose popular items/); await tap(/^Quick Sale/, 150); expect(saved()).toEqual([{ pos_layout: 'quick_sale' }]);
+    expect(buttons(/^Quick Sale/)[0].className).not.toMatch(/bg-accent-50(\s|$)/);   // a light card under light words in dark mode
     await tap(/^Choose popular items/, 150); const box = (n) => document.querySelector(`input[aria-label="${n}"]`); expect(box('Juice 12').checked).toBe(false); fireEvent.click(box('Juice 12')); fireEvent.click(box('Dosai 2')); await flush(20, 1); expect(shown()).toMatch(/2 of 30 chosen/);
     await tap(/^Save$/, 150); expect(saved()[1]).toEqual({ pos_popular_items: ['Dosai 2', 'Juice 12'] }); expect(shown()).toMatch(/2 always shown/);
   }, 30000);

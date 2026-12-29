@@ -123,8 +123,8 @@ export default function POSLayoutSelector({ restaurantId, flipped = false }) {
                             onClick={() => mutation.mutate(layout.id)}
                             className={`relative text-left p-4 rounded-xl border-2 transition-all ${
                                 active
-                                    ? 'border-accent-500 bg-accent-50'
-                                    : 'border-gray-200 bg-white hover:border-accent-300 hover:bg-accent-50/50'
+                                    ? 'border-accent-500 bg-accent-500/10'
+                                    : 'border-gray-200 bg-white hover:border-accent-300 hover:bg-accent-500/5'
                             }`}
                         >
                             {active && (
