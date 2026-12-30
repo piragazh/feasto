@@ -1,21 +1,25 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { base44 } from '@/api/base44Client';
-import { getAllPendingUnsynced, markOrderSynced, markOrderSyncFailed, getAllPendingStatusUpdates, markStatusUpdateSynced, getLastCachedAt, getAllPendingTableOrders, getPendingPhoneOrders, markTableOrderSynced, markTableOrderSyncFailed, getRetryablePendingOrders, getRetryableTableOrders, getStuckOrders, getStuckTableOrders, resetOrderSyncAttempts, resetTableOrderSyncAttempts, discardPendingOrder, discardPendingTableOrder, MAX_SYNC_ATTEMPTS, getStuckSettlements, markSettlementFailed, resetSettlementSyncAttempts, discardPendingSettlement, getPendingSettlements, getTableChanges, dropTableChange, setSending } from './POSOfflineDB';
+import { getAllPendingUnsynced, markOrderSynced, markOrderSyncFailed, getAllPendingStatusUpdates, markStatusUpdateSynced, getLastCachedAt, getAllPendingTableOrders, getPendingPhoneOrders, markTableOrderSynced, markTableOrderSyncFailed, getRetryablePendingOrders, getRetryableTableOrders, getStuckOrders, getStuckTableOrders, resetOrderSyncAttempts, resetTableOrderSyncAttempts, discardPendingOrder, discardPendingTableOrder, MAX_SYNC_ATTEMPTS, getStuckSettlements, markSettlementFailed, resetSettlementSyncAttempts, discardPendingSettlement, getPendingSettlements, getTableChanges, dropTableChange, setSending, isSending } from './POSOfflineDB';
 import { checkBackendReachable } from '@/lib/networkStatus';
 import { SAVE_TIMEOUT_MS, isConnectionProblem, withTimeout } from '@/lib/tillOffline';
 import { sendSettlement } from '@/lib/settleTable';
-import { onTillTables, refreshTillTables } from '@/lib/tillTables';
+import { onTillTables, orderHoldsTable, refreshTillTables } from '@/lib/tillTables';
+import { SLOW_AFTER_MS } from '@/lib/tillFirst';
 import { OPEN_TABLE_STATUSES, RELEASING_TABLE_STATUSES, canClearTable, isOpenTableOrder, tableLabel } from '@/lib/pos-table-logic';
 import { WifiOff, RefreshCw, AlertTriangle, X } from 'lucide-react';
 import { toast } from 'sonner';
 import POSConfirmDialog from './POSConfirmDialog';
 import { useMoney } from '@/lib/MoneyContext';
+import { usePosV2 } from '@/lib/PosDesignContext';
 import { updateRecord } from '@/lib/restaurantData';
 import { staffErrorMessage } from '@/lib/function-errors';
 
 // Shared sync state so header indicator and banner stay in sync
 const listeners = new Set();
-let sharedState = { isOnline: navigator.onLine, pendingCount: 0, stuckCount: 0, isSyncing: false, lastSynced: null };
+// pendingCount: waiting for the sync, the oldest since pendingSince. sendingCount: on its way behind the screen, and slow about it.
+// unsentCount: everything the cloud does not have yet, for the end of the day.
+let sharedState = { isOnline: navigator.onLine, pendingCount: 0, pendingSince: null, sendingCount: 0, unsentCount: 0, stuckCount: 0, isSyncing: false, lastSynced: null };
 
 function notifyListeners() {
     listeners.forEach(fn => fn({ ...sharedState }));
@@ -91,13 +95,20 @@ function backoffDelayMs(failures) {
 
 /** What is still on this till: shown in the top bar, and what makes it sync. */
 export async function refreshPending(restaurantId) {
-    const mine = (rows) => (restaurantId ? rows.filter(o => o.restaurant_id === restaurantId) : rows).length;
-    const work = mine(await getAllPendingUnsynced()) + (await getAllPendingStatusUpdates()).length + mine(await getAllPendingTableOrders());
+    const mine = (rows) => (restaurantId ? rows.filter(o => o.restaurant_id === restaurantId) : rows);
+    const unsent = [...mine(await getAllPendingUnsynced()), ...(await getAllPendingStatusUpdates()), ...mine(await getAllPendingTableOrders())];
+    // A sale on its way is not a problem to show in amber: it is there a second later.
+    const sending = unsent.filter(isSending);
+    const work = unsent.length - sending.length;
+    const busyTables = new Set(sending.flatMap(o => [o.table_id, o.settlement?.table_id, ...(o.settlement?.table_ids || [])]));
     const stuck = [...(await getStuckOrders(restaurantId)), ...(await getStuckTableOrders(restaurantId)), ...(await getStuckSettlements(restaurantId))];
     // Seated or cleaned tables are counted only when nothing else is waiting:
     // "6 to sync" should be the six orders staff remember taking.
-    const pendingCount = work || (restaurantId ? Object.keys(await getTableChanges(restaurantId)).length : 0);
-    updateShared({ pendingCount, stuckCount: stuck.length });
+    const pendingCount = work || (restaurantId ? Object.keys(await getTableChanges(restaurantId)).filter(id => !busyTables.has(id)).length : 0);
+    const sendingCount = sending.filter(o => Date.now() - Date.parse(o.created_at) >= SLOW_AFTER_MS).length;
+    const stuckIds = new Set(stuck.map(o => o.offline_id));
+    const pendingSince = Math.min(...unsent.filter(o => !isSending(o) && !stuckIds.has(o.offline_id)).map(o => Date.parse(o.created_at)).filter(Number.isFinite));
+    updateShared({ pendingCount, pendingSince: Number.isFinite(pendingSince) ? pendingSince : null, sendingCount, unsentCount: unsent.length, stuckCount: stuck.length });
 }
 
 /** A connection that is up but going nowhere must not hold the whole sync. Every call here is safe to repeat. */
@@ -115,6 +126,7 @@ async function sendTableOrder(record) {
     const order = result?.data?.order;
     if (!order) throw new Error(result?.data?.error || 'Unknown error');
     if (!voided) {
+        if (!await orderHoldsTable(record)) return;
         try {
             await updateRecord('RestaurantTable', record.table_id, { status: 'occupied', current_order_id: order.id });
         } catch (e) {
@@ -177,7 +189,7 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
                     // duplicate order (syncOfflineOrder looks up existing orders
                     // by offline_id before creating). Only strip local-only
                     // bookkeeping fields.
-                    const { synced: _s, syncStatus: _ss, syncError: _se, syncAttempts: _sa, ...orderData } = order;
+                    const { synced: _s, syncStatus: _ss, syncError: _se, syncAttempts: _sa, sending_until: _su, ...orderData } = order;
                     const offline_id = order.offline_id;
                     // Route through syncOfflineOrder for re-validation
                     const syncResult = await send('syncOfflineOrder', orderData);
@@ -228,6 +240,7 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
                 if (update.settlement) {
                     if (restaurantId && update.restaurant_id !== restaurantId) continue;
                     if ((update.syncAttempts || 0) >= MAX_SYNC_ATTEMPTS) continue;   // waiting for a manager
+                    if (isSending(update)) continue;   // the payment screen is sending it itself
                     if (update.settlement.order_ids?.some(id => notSent.has(id))) continue;   // its order goes first
                     try {
                         await sendSettlement(update.settlement);
@@ -261,7 +274,8 @@ export async function triggerSync(restaurantId, { manual = false } = {}) {
             }
 
             if (synced > 0) {
-                toast.success(`${synced} offline change${synced > 1 ? 's' : ''} synced`);
+                // A sale that went at the second try, seconds later, is no news to anyone.
+                if (manual || (sharedState.pendingSince && Date.now() - sharedState.pendingSince > SAY_SO_AFTER_MS)) toast.success(`${synced} offline change${synced > 1 ? 's' : ''} synced`);
                 updateShared({ lastSynced: new Date() });
             }
             if (failed > 0) {
@@ -339,10 +353,17 @@ export function useTillSync(restaurantId) {
     }, [restaurantId, isOnline]);
 }
 
-export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
+/** Online, how long something waits before a strip across the Sales screen says so. */
+const SAY_SO_AFTER_MS = 60000;
+
+export default function POSOfflineSyncBanner({ restaurantId, isDark = true }) {
     const { money } = useMoney();
-    const { isOnline, pendingCount, stuckCount, isSyncing, lastSynced } = useOfflineSyncState();
-    const [dismissed, setDismissed] = useState(false);
+    const { isOnline, pendingCount, pendingSince, stuckCount, isSyncing, lastSynced } = useOfflineSyncState();
+    // Pale letters made for the dark theme could not be read on the light one.
+    const v2 = usePosV2();
+    const tone = v2 ? { danger: 'pos-tone-danger border-red-600/40', warning: 'pos-tone-warning border-amber-600/40', info: 'pos-tone-info border-blue-600/40' }
+        : isDark ? { danger: 'bg-red-500/15 border-red-500/40 text-red-200', warning: 'bg-amber-500/10 border-amber-500/30 text-amber-300', info: 'bg-blue-500/10 border-blue-500/30 text-blue-300' }
+        : { danger: 'bg-red-50 border-red-300 text-red-800', warning: 'bg-amber-50 border-amber-300 text-amber-900', info: 'bg-blue-50 border-blue-300 text-blue-800' };
     const [showStuck, setShowStuck] = useState(false);
     const [stuckOrders, setStuckOrders] = useState([]);
     const [pendingDiscard, setPendingDiscard] = useState(null);
@@ -362,8 +383,6 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
         setShowStuck(true);
     }, [restaurantId]);
 
-    useEffect(() => { if (!isOnline) setDismissed(false); }, [isOnline]);
-
     // Format last cached time
     const formatCachedAt = (iso) => {
         if (!iso) return null;
@@ -376,10 +395,10 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
     // Stuck orders always take priority — they need a human decision and will not
     // resolve on their own.
     const stuckBanner = stuckCount > 0 ? (
-        <div className="flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium mb-2 border bg-red-500/15 border-red-500/40 text-red-200">
+        <div className={`flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium mb-2 border ${tone.danger}`}>
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span className="flex-1 text-xs leading-tight">
-                <strong>{stuckCount} order{stuckCount > 1 ? 's' : ''} could not be synced</strong> after {MAX_SYNC_ATTEMPTS} attempts — needs review
+                <strong>{stuckCount} {stuckCount > 1 ? 'sales or payments were' : 'sale or payment was'} not accepted by the cloud.</strong> {stuckCount > 1 ? 'They are' : 'It is'} safe on this till. A manager needs to look.
             </span>
             <button
                 onClick={openStuckReview}
@@ -400,9 +419,9 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
                     <button onClick={() => setShowStuck(false)} className="text-gray-400 hover:text-white"><X className="h-5 w-5" /></button>
                 </div>
                 <p className="text-xs text-gray-400 mb-4">
-                    These orders failed to sync {MAX_SYNC_ATTEMPTS} times and are no longer retried automatically.
-                    They are still stored safely on this device. Retry once the problem is fixed, or discard if
-                    the order has already been re-entered.
+                    The cloud did not accept these, so they are not tried again by themselves. They are still
+                    stored safely on this device. Retry once the problem is fixed, or discard if it has
+                    already been entered again.
                 </p>
                 <div className="space-y-2">
                     {stuckOrders.length === 0 && <p className="text-sm text-gray-400">Nothing to review.</p>}
@@ -418,7 +437,7 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
                                         )}
                                     </p>
                                     <p className="text-[11px] text-gray-500 mt-0.5">
-                                        Taken {formatTime(o.created_at)} · {o.syncAttempts || 0} attempts
+                                        Taken {formatTime(o.created_at)}
                                     </p>
                                     {o.syncError && (
                                         <p className="text-[11px] text-red-300 mt-1 font-mono break-all">{o.syncError}</p>
@@ -483,16 +502,11 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
         />
     ) : null;
 
-    // Only show banner if offline, syncing, or there are pending items
-    if (isOnline && pendingCount === 0 && !isSyncing) {
-        // The "menu cached / last synced" indicator deliberately does NOT render
-        // here any more - it is a passive status readout, and a full-width strip
-        // above the menu grid cost real POS screen space on every order. It now
-        // sits in the top bar next to the clock (see POSDashboard). Only
-        // actionable states (offline, pending sync, stuck orders) get a banner.
-        return <>{stuckBanner}{stuckDialog}{discardDialog}</>;
-    }
-    if (dismissed && isOnline && pendingCount === 0) return <>{stuckBanner}{stuckDialog}{discardDialog}</>;
+    // Online, a sale that did not go at the first try is sent again within seconds, and the
+    // top bar says so. A strip for that would push the menu down and up again under the
+    // cashier's finger, so it comes only when something has been waiting for a while.
+    const waitedLong = pendingSince && Date.now() - pendingSince > SAY_SO_AFTER_MS;
+    if (isOnline && !waitedLong) return <>{stuckBanner}{stuckDialog}{discardDialog}</>;
 
     // Escalate visual urgency once the offline backlog gets large — during a rush
     // staff need to notice they're accumulating a big unsynced queue.
@@ -501,16 +515,10 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
     return (
         <>
         {stuckBanner}
-        <div className={`flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium mb-3 border transition-all ${
+        <div role="status" className={`flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium mb-3 border transition-all ${
             !isOnline
-                ? backlogHeavy
-                    ? 'bg-red-500/20 border-red-500/50 text-red-200 animate-pulse'
-                    : 'bg-red-500/10 border-red-500/30 text-red-300'
-                : isSyncing
-                    ? 'bg-blue-500/10 border-blue-500/30 text-blue-300'
-                    : backlogHeavy
-                        ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
-                        : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                ? `${tone.danger} ${backlogHeavy ? 'animate-pulse' : ''}`
+                : isSyncing ? tone.info : tone.warning
         }`}>
             {!isOnline ? (
                 <WifiOff className="h-4 w-4 shrink-0" />
@@ -525,7 +533,7 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
                     ? `Offline mode — ${pendingCount > 0 ? `${pendingCount} change${pendingCount > 1 ? 's' : ''} queued` : 'orders will be saved locally'}`
                     : isSyncing
                         ? 'Syncing offline changes to server...'
-                        : `${pendingCount} offline change${pendingCount > 1 ? 's' : ''} pending sync`
+                        : `${pendingCount} change${pendingCount > 1 ? 's' : ''} on this till not in the cloud yet. The till keeps trying by itself.`
                 }
                 {backlogHeavy && !isSyncing && (
                     <strong className="block mt-0.5">Large backlog — check the connection when you get a moment.</strong>
@@ -538,16 +546,10 @@ export default function POSOfflineSyncBanner({ restaurantId, onForceRefresh }) {
             {isOnline && !isSyncing && pendingCount > 0 && (
                 <button
                     onClick={() => triggerSync(restaurantId, { manual: true })}
-                    className="flex items-center gap-1.5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 px-3 py-1 rounded-xl text-xs font-bold transition-colors"
+                    className="flex items-center gap-1.5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 min-h-[44px] px-3 rounded-xl text-xs font-bold transition-colors"
                 >
                     <RefreshCw className="h-3 w-3" />
                     Sync Now
-                </button>
-            )}
-
-            {isOnline && pendingCount === 0 && !isSyncing && (
-                <button onClick={() => setDismissed(true)} className="opacity-60 hover:opacity-100 transition-opacity">
-                    <X className="h-3.5 w-3.5" />
                 </button>
             )}
         </div>

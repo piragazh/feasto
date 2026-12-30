@@ -79,29 +79,32 @@ for (const v2 of [true, false]) describe(`${v2 ? 'new' : 'classic'} design`, () 
     await flush(100, 2); await tap(/^£10$/); await tap(/^Process/, 100); return done;
   };
   const paid = () => document.querySelector('[data-paid]');
+  // Only a sale with a limit to check waits for the server (till-first.smoke.jsx has the rest).
+  const withDiscount = { discount: { amount: 0.5, reason_code: 'staff', type: 'fixed', value: 0.5 } };
   for (const [label, printer_config] of [['no receipt printer', { centralized_printers: [] }], ['a receipt printer', printer]]) {
-    it(`${label}: the change is on screen while the sale saves, and stays until New sale`, async () => {
-      setCase(label); let save; const done = await payTen({ restaurant: { printer_config }, fn: { posCreateOrder: (a) => new Promise(r => { save = () => r({ order: { id: 'n1', ...a } }); }) } });
-      expect(paid()?.textContent).toContain('£3.50'); expect(button(/^New sale$|^New Order$/i)).toBeFalsy();      // still saving
+    it(`${label}: the change is on screen while a discounted sale saves, and stays until New sale`, async () => {
+      setCase(label); let save; const done = await payTen({ props: withDiscount, restaurant: { printer_config }, fn: { posCreateOrder: (a) => new Promise(r => { save = () => r({ order: { id: 'n1', ...a } }); }) } });
+      expect(paid()?.textContent).toContain('£4.00'); expect(button(/^New sale$|^New Order$/i)).toBeFalsy();      // still saving
       await act(async () => { save(); }); await flush(100, 2);
-      expect(paid()?.textContent).toContain('£3.50'); expect(done).not.toHaveBeenCalled();
+      expect(paid()?.textContent).toContain('£4.00'); expect(done).not.toHaveBeenCalled();
       expect(!!button(/^Reprint/)).toBe(printer_config === printer);
       await tap(/^New sale$|^New Order$/i); expect(done).toHaveBeenCalledTimes(1);
     }, 30000);
   }
   it('a refused sale takes the change off the screen again', async () => {
-    setCase('refused'); const done = await payTen({ fn: { posCreateOrder: () => { const e = new Error('Request failed with status code 400'); e.data = { error: 'Price changed' }; throw e; } } });
+    setCase('refused'); const done = await payTen({ props: withDiscount, fn: { posCreateOrder: () => { const e = new Error('Request failed with status code 400'); e.data = { error: 'Price changed' }; throw e; } } });
     await flush(100, 2); expect(paid()).toBeNull(); expect(done).not.toHaveBeenCalled(); expect(toasts.some(t => /Sale NOT saved: Price changed/.test(t.text))).toBe(true);
     expect(display().status).toBe('order');
   }, 30000);
-  for (const table of [false, true]) it(`a connection that hangs (${table ? 'table bill' : 'counter sale'}): kept on the till after 20 seconds, once, and the cashier can carry on`, async () => {
+  for (const table of [false, true]) it(`a connection that hangs (${table ? 'table bill' : 'counter sale'}): kept on the till, once, and the cashier can carry on ${table ? 'after three seconds' : 'at once'}`, async () => {
     setCase('hangs'); vi.useFakeTimers({ shouldAdvanceTime: true }); const never = () => new Promise(() => {});
     try {
       const { settleTableBill } = await import('@/lib/settleTable'); const db = await import('@/components/pos/POSOfflineDB');
       const held = async () => (table ? await db.getPendingSettlements() : await db.getPendingOrders()).length; const before = await held();
       const done = await payTen({ fn: { posCreateOrder: never, posSettleTable: never }, ...(table ? { props: { skipOrderCreation: true, existingOrderIds: ['hung1'], orderType: undefined, onSettleBill: (payment) => settleTableBill({ restaurantId: 'r1', table: { id: 't1', table_number: '1' }, terminal: 1, payment }) } } : {}) });
-      expect(paid()?.textContent).toContain('£3.50'); expect(await held()).toBe(before);
-      await act(async () => { await vi.advanceTimersByTimeAsync(20500); }); await flush(100, 2);
+      expect(paid()?.textContent).toContain('£3.50'); expect(await held()).toBe(before + 1); expect(!!button(/^New sale$|^New Order$/i)).toBe(!table);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); }); await flush(100, 2); expect(button(/^New sale$|^New Order$/i)).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(18000); }); await flush(100, 2);
       expect(await held()).toBe(before + 1); expect(invoked(table ? 'posSettleTable' : 'posCreateOrder').length).toBe(1);
       expect(paid()?.textContent).toContain('£3.50'); await tap(/^New sale$|^New Order$/i); expect(done).toHaveBeenCalledTimes(1);
     } finally { vi.useRealTimers(); }
@@ -112,16 +115,16 @@ for (const v2 of [true, false]) describe(`${v2 ? 'new' : 'classic'} design`, () 
     const breaks = () => { throw fault(); };
     const done = await payTen({ fn: { posCreateOrder: breaks, posSettleTable: breaks }, ...(table ? { props: { skipOrderCreation: true, existingOrderIds: ['f1'], orderType: undefined, onSettleBill: (payment) => settleTableBill({ restaurantId: 'r1', table: { id: 't1', table_number: '1' }, terminal: 1, payment }) } } : {}) }); await flush(150, 2);
     const now = await kept(); expect(now.length).toBe(before + 1); const sentId = table ? invoked('posSettleTable')[0].settlement_id : invoked('posCreateOrder').find(a => !a.warmup).offline_id; expect(JSON.stringify(now)).toContain(sentId);
-    expect(paid()?.textContent).toContain('£3.50'); expect(toasts.some(t => /NOT saved/.test(t.text))).toBe(false); expect(toasts.some(t => /kept on this till/i.test(t.text))).toBe(true); await tap(/^New sale$|^New Order$/i); expect(done).toHaveBeenCalledTimes(1);
+    expect(paid()?.textContent).toContain('£3.50'); expect(toasts.some(t => /NOT saved/.test(t.text))).toBe(false); expect(toasts.some(t => /kept on this till/i.test(t.text))).toBe(table); await tap(/^New sale$|^New Order$/i); expect(done).toHaveBeenCalledTimes(1);
   }, 30000);
   it('a refused sale never reads "Paid in full": the reason stays up, and trying again is the same sale', async () => {
-    setCase('refused stays'); let refuse = true; const done = await payTen({ fn: { posCreateOrder: (a) => { if (a.warmup) return {}; if (refuse) throw Object.assign(new Error('Request failed with status code 409'), { status: 409, data: { error: 'The price for "Pepsi Can" has changed.' } }); return { order: { id: 'n1', ...a } }; } } }); await flush(120, 2);
+    setCase('refused stays'); let refuse = true; const done = await payTen({ props: withDiscount, fn: { posCreateOrder: (a) => { if (a.warmup) return {}; if (refuse) throw Object.assign(new Error('Request failed with status code 409'), { status: 409, data: { error: 'The price for "Pepsi Can" has changed.' } }); return { order: { id: 'n1', ...a } }; } } }); await flush(120, 2);
     expect(shown()).not.toMatch(/Paid in full/i); const notice = document.querySelector('[data-not-saved]'); expect(notice.textContent).toMatch(/NOT saved/); expect(notice.textContent).toContain('The price for "Pepsi Can" has changed.');
     refuse = false; await tap(/^Try again$/, 150); const tries = invoked('posCreateOrder').filter(a => !a.warmup); expect(tries).toHaveLength(2); expect(tries[1].offline_id).toBe(tries[0].offline_id); expect(tries[1].order_number).toBe(tries[0].order_number);
     expect(document.querySelector('[data-not-saved]')).toBeNull(); await tap(/^New sale$|^New Order$/i); expect(done).toHaveBeenCalledTimes(1);
   }, 30000);
   it('or the payment can be taken off and done again', async () => {
-    setCase('refused remove'); await payTen({ fn: { posCreateOrder: (a) => { if (a.warmup) return {}; throw Object.assign(new Error('x'), { status: 409, data: { error: 'Price changed' } }); } } }); await flush(120, 2);
+    setCase('refused remove'); await payTen({ props: withDiscount, fn: { posCreateOrder: (a) => { if (a.warmup) return {}; throw Object.assign(new Error('x'), { status: 409, data: { error: 'Price changed' } }); } } }); await flush(120, 2);
     await tap(/^Remove the payment$/, 100); expect(document.querySelector('[data-not-saved]')).toBeNull(); expect(button(/^£10$/)).toBeTruthy();
   }, 30000);
   it("a table's bill shows the change as well", async () => {

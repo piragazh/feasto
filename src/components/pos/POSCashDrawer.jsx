@@ -75,7 +75,8 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
     };
     const t = v2 ? { ...tClassic, panel: 'bg-pos-surface border-pos-line', box: 'border-pos-line bg-pos-ground', input: 'border bg-pos-ground border-pos-line text-pos-text placeholder:text-pos-muted', text: 'text-pos-text', sub: 'text-pos-muted', btn: 'bg-pos-raised hover:bg-pos-line text-pos-text border border-pos-line font-bold' } : tClassic;
     const qc = useQueryClient();
-    const { pendingCount } = useOfflineSyncState();
+    // Everything the cloud does not have yet, the sale of a second ago included.
+    const { unsentCount } = useOfflineSyncState();
     const [busy, setBusy] = useState(false);
     const [counts, setCounts] = useState({});
     const [mode, setMode] = useState(null);         // null | 'paid_in' | 'paid_out' | 'close'
@@ -332,10 +333,10 @@ export default function POSCashDrawer({ restaurantId, terminal = 1, posTheme = '
                     <p className={`${t.sub} text-xs`}>
                         You won&rsquo;t see what&rsquo;s expected until you submit. Count what&rsquo;s actually there.
                     </p>
-                    {pendingCount > 0 && (
+                    {unsentCount > 0 && (
                         <div role="status" className="p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-500 text-sm font-semibold flex gap-2">
                             <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-                            {pendingCount} offline change{pendingCount !== 1 ? 's have' : ' has'} not synced yet. Let {pendingCount !== 1 ? 'them' : 'it'} sync first, or that cash will show as over.
+                            {unsentCount} change{unsentCount !== 1 ? 's on this till have' : ' on this till has'} not synced yet. Let {unsentCount !== 1 ? 'them' : 'it'} sync first, or that cash will show as over.
                         </div>
                     )}
                     <DenominationCounter counts={counts} onChange={setCounts} t={t} />

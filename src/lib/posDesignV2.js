@@ -75,8 +75,9 @@ export function staffInitials(fullName) {
  * The status line under the restaurant name. Offline must never read as
  * fine: it names how many sales are waiting to sync.
  */
-export function tillStatus({ isOnline, isSyncing, pendingCount = 0 }) {
+export function tillStatus({ isOnline, isSyncing, pendingCount = 0, sendingCount = 0 }) {
     if (isSyncing) return { tone: 'sync', text: 'Syncing\u2026' };
     if (!isOnline) return { tone: 'offline', text: pendingCount > 0 ? `Offline \u00b7 ${pendingCount} to sync` : 'Offline' };
-    return { tone: 'online', text: 'Online' };
+    // Only when it is taking its time (tillFirst.js): a sale usually goes before anyone could read this.
+    return { tone: 'online', text: sendingCount > 0 ? `Online \u00b7 sending ${sendingCount}` : 'Online' };
 }

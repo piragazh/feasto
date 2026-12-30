@@ -7,18 +7,19 @@ import NumericKeypad, { keypadValue, keypadRaw } from './NumericKeypad';
 import POSDiscountPanel from './POSDiscountPanel';
 import ApplyPromotionDialog from './ApplyPromotionDialog';
 import POSLoyaltyPanel from './POSLoyaltyPanel';
-import { savePendingOrder, newOfflineId } from './POSOfflineDB';
+import { discardPendingOrder, markOrderSynced, newOfflineId, releasePendingOrder } from './POSOfflineDB';
 import { publishCustomerDisplay } from './CustomerDisplay';
 import { printWithCentralizedConfig, hasPrinterForChannel, openCashDrawer } from '@/lib/printUtils';
 import { isNetworkError, isServerFault } from '@/lib/networkStatus';
-import { SAVE_TIMEOUT_MS, withTimeout } from '@/lib/tillOffline';
+import { isTimedOut } from '@/lib/tillOffline';
+import { keepSale, postOrder, sendSaleBehind } from '@/lib/tillFirst';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { usePosStaff } from '@/lib/PosStaffContext';
 import { TIP_PRESETS, tipFromPercent, quickCashOptions } from '@/lib/pos-money-logic';
 import { POS_RADIUS, POS_TEXT, POS_TOUCH, POS_FOCUS, POS_TRANSITION } from '@/lib/posDesign';
 import { playSuccess, playError, playAlert } from '@/lib/posSound';
 import { staffErrorMessage } from '@/lib/function-errors';
-import { warmPosBackend, notePosBackendUsed } from '@/lib/posWarmup';
+import { warmPosBackend } from '@/lib/posWarmup';
 import { paidByText, receiptFailedText } from '@/lib/receipt-payment';
 import { isNativePrintApp } from '@/lib/nativePrint';
 import { usePosV2 } from '@/lib/PosDesignContext';
@@ -190,7 +191,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
     const orderNumberRef = useRef(null); // this sale's P-023, shared by receipt and save
     // This sale's idempotency key, made BEFORE the first attempt to save it.
     // If the server saves the order but the reply is lost (timeout, 502/504),
-    // the till queues the sale offline - under this same key, so the later sync
+    // the sale is still on this till - under this same key, so the later sync
     // finds the order already saved instead of creating a second one. It used
     // to get a brand-new key when queued, and the sale was counted twice.
     const saleIdRef = useRef(null);
@@ -478,57 +479,65 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
             tip_method: tipAmount > 0 && !later ? (dominantTipMethod(paymentSummary) || 'cash') : undefined,
             staff_session: getStaffSessionToken(restaurantId),
         };
-        // Signed in while offline: no signed session, so say who it was.
+        // On this till before anything is sent (src/lib/tillFirst.js): a power cut or a
+        // lost answer can't lose it. Signed in while offline: no signed session, so say
+        // who it was.
+        const kept = await keepSale({ ...sale, offline_staff_id: activeStaffMember?.id }).then(() => true, (e) => {
+            // A private window keeps nothing. With a connection the answer is waited for instead.
+            if (!navigator.onLine) throw e;
+            console.warn('[POS-PAYMENT] this device keeps nothing:', e?.message || e);
+            return false;
+        });
         // One to be paid for later is on the Orders board straight away, sent or not.
-        const queued = async () => { await savePendingOrder({ ...sale, offline_staff_id: activeStaffMember?.id }); if (later) await refreshTillTables(); };
+        const shown = refreshTillTables();
+        if (later) await shown;
 
+        // Offline path: coupon limits are enforced when it syncs.
         if (!navigator.onLine) {
-            // Save to IndexedDB for later sync (offline path — coupon limits won't be enforced until sync)
-            await queued();
             orderPlacedRef.current = true;
             return { offline: true };
         }
 
-        // Route through posCreateOrder — server validates coupon, writes coupon_code, increments usage_count
+        // The usual sale: the money is taken and there is nothing the server could say
+        // no to, so the cashier does not wait for the internet.
+        const hasLimitToCheck = manualDiscountAmount > 0 || !!coupon;
+        if (kept && !hasLimitToCheck) {
+            orderPlacedRef.current = true;
+            sendSaleBehind(sale);
+            return { offline: false };
+        }
+
+        // A discount, a coupon or a loyalty reward has limits only the server can check
+        // (posCreateOrder re-validates it and counts its use), so this one waits.
         //
         // CRITICAL: navigator.onLine only reports whether a network interface is
         // up — it is `true` when the restaurant's WiFi is fine but the internet
         // (or our backend) is unreachable, which is the most common real-world
-        // failure. Without this catch, the invoke throws, the payment aborts, and
-        // the order is LOST after cash has already been taken. Any network-level
-        // failure therefore falls back to the offline queue rather than losing
-        // the sale; it will sync (idempotently, via offline_id) on reconnect.
+        // failure. Any network-level failure leaves the sale on this till, and it
+        // syncs (idempotently, via offline_id) on reconnect.
         try {
             // Send the signed staff session so the server can attribute the sale.
             // The server ignores any staff fields in the body and reads identity
             // from this token only.
-            notePosBackendUsed();
-            const res = await withTimeout(base44.functions.invoke('posCreateOrder', sale), SAVE_TIMEOUT_MS);
-            // invoke() THROWS on a 4xx (SDK 0.8 - see pos-network-errors.test.js):
-            // a refusal (discount over the manager limit, invalid coupon, failed
-            // validation) lands in the catch below, never here. This check stays
-            // for a 2xx that still carries an error, which must never complete
-            // the payment with NO ORDER CREATED.
-            const payload = res?.data ?? res;
-            if (payload?.error) {
-                throw new Error(payload.error);
-            }
-            if (!payload?.order && !payload?.id) {
-                throw new Error('The order was not created. Please try again.');
-            }
+            await postOrder(sale);
+            await markOrderSynced(sale.offline_id).catch(() => {});
             orderPlacedRef.current = true;   // the loyalty reward was used, keep it
             return { offline: false };
         } catch (err) {
             if (isNetworkError(err) || isServerFault(err)) {
-                console.warn('[POS-PAYMENT] No answer from the server — queueing order offline:', err?.message || err);
-                await queued();
+                console.warn('[POS-PAYMENT] No answer from the server — the order stays on this till:', err?.message || err);
+                if (!kept) await keepSale({ ...sale, offline_staff_id: activeStaffMember?.id });
+                if (!isTimedOut(err)) await releasePendingOrder(sale.offline_id);
                 orderPlacedRef.current = true;   // queued with its reward; it syncs later
                 return { offline: true, degraded: true, fault: isServerFault(err) };
             }
             // A genuine server-side rejection (validation, auth, tenant check) is
             // NOT a connectivity problem — surface it rather than silently
             // queueing an order the server has already refused.
+            await discardPendingOrder(sale.offline_id).catch(() => {});
             throw err;
+        } finally {
+            refreshTillTables();
         }
     };
 
@@ -597,10 +606,11 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
      * send the drawer as a second job - 2-4 seconds of a customer staring at a
      * closed drawer on a quiet till, where the order function had gone to sleep.
      *
-     * The trade-off, chosen deliberately: if the server REFUSES the sale (price
-     * changed, item now unavailable, discount over the limit) the receipt has
-     * already printed. The cashier gets a loud error that the sale was NOT saved.
-     * Connection problems are not refusals - those orders queue offline and sync.
+     * TILL FIRST. The sale is on this till before it is sent, so New sale is ready at
+     * once, whatever the internet is doing (src/lib/tillFirst.js). Only a sale with a
+     * discount, a coupon or a reward waits for the answer, because the server may say
+     * no: the receipt has printed by then, and the cashier gets a loud error that the
+     * sale was NOT saved. Connection problems are not refusals - those sales sync.
      *
      * THE CHANGE STAYS UP. When there is change to give, the paid screen opens the
      * moment the money is taken (the drawer is already open) and stays until New
@@ -695,6 +705,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
                 toast.success(
                     result.fault
                         ? 'The server had a problem, so this is kept on this till and sent again by itself. Carry on.'
+                        : result.waiting
+                        ? "Payment saved. It goes to the cloud right after the table's order."
                         : skipOrderCreation
                         ? 'Payment saved on this till. It will sync when the connection returns.'
                         : later ? `Order ${orderNumberRef.current} is saved on this till, ${money(effectiveTotal)} to pay on ${payOn}. It will sync when the connection returns.`
@@ -1739,8 +1751,9 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
 
             {/* Payment success view — new design: the change to hand back is the
                 largest thing on the screen, then Reprint / New sale at 56px. Up
-                while the sale saves; New sale waits for it, so a refused sale is
-                never left behind. */}
+                while the sale saves. New sale is ready as soon as the sale is on
+                this till; with a discount or a coupon it waits for the server, so
+                a refused sale is never left behind. */}
             {completedOrder && v2 && (
                 <div data-paid className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-6" role="dialog" aria-modal="true" aria-labelledby="pos-paid-title">
                     <div className="pos-sheet border border-pos-line bg-pos-surface w-full max-w-md p-8 text-center shadow-2xl">

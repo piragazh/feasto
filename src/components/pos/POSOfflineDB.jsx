@@ -79,6 +79,34 @@ function promisify(req) {
     });
 }
 
+/** Write one record and wait until it is really on the device: a sale must survive the power going a second later. */
+async function putForGood(storeName, record) {
+    const db = await openDB();
+    await new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite', { durability: 'strict' });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+        tx.objectStore(storeName).put(record);
+    });
+    return record;
+}
+
+/** Change a record that is still there. */
+async function patchKept(storeName, offline_id, change) {
+    const db = await openDB();
+    const store = txStore(db, storeName, 'readwrite');
+    const record = await promisify(store.get(offline_id));
+    if (record) await promisify(store.put({ ...record, ...change }));
+}
+
+/**
+ * On its way right now, sent by the screen that took it (src/lib/tillFirst.js). The
+ * sync leaves it alone until then: two requests at once would both find no such
+ * order yet, and the sale would be counted - or the food made - twice.
+ */
+export const isSending = (record) => record?.sending_until > Date.now();
+
 // ─── Menu Items ─────────────────────────────────────────────────────────────
 
 export async function cacheMenuItems(restaurantId, items) {
@@ -188,8 +216,6 @@ export function newOfflineId() {
 }
 
 export async function savePendingOrder(orderData) {
-    const db = await openDB();
-    const store = txStore(db, STORES.PENDING_ORDERS, 'readwrite');
     // Keep the key the sale was first sent with: if that attempt did reach the
     // server, the sync then finds the order instead of creating it again.
     const offline_id = orderData?.offline_id || newOfflineId();
@@ -202,8 +228,7 @@ export async function savePendingOrder(orderData) {
         syncAttempts: 0, // ✨ NEW: retry count
         created_at: new Date().toISOString(),
     };
-    await promisify(store.put(record));
-    return record;
+    return putForGood(STORES.PENDING_ORDERS, record);
 }
 
 export async function getPendingOrders(restaurantId) {
@@ -214,14 +239,15 @@ export async function getPendingOrders(restaurantId) {
     return all.filter(o => !o.synced);
 }
 
-export async function markOrderSynced(offline_id) {
-    const db = await openDB();
-    const store = txStore(db, STORES.PENDING_ORDERS, 'readwrite');
-    const record = await promisify(store.get(offline_id));
-    if (record) {
-        await promisify(store.put({ ...record, synced: true, syncStatus: 'synced', syncError: null }));
-    }
-}
+/**
+ * The cloud has it, so the till's copy goes. Every sale passes through here now, not
+ * only those of an outage: kept for ever, a busy till would read thousands of old
+ * sales every few seconds to count the ones still waiting.
+ */
+export const markOrderSynced = (offline_id) => discardPendingOrder(offline_id);
+
+/** Its own try got no answer: the sync may have it, now or from `until`. */
+export const releasePendingOrder = (offline_id, until = null) => patchKept(STORES.PENDING_ORDERS, offline_id, { sending_until: until });
 
 // ✨ NEW: Mark sync failure with error details
 export async function markOrderSyncFailed(offline_id, errorMessage) {
@@ -256,7 +282,7 @@ export const MAX_SYNC_ATTEMPTS = 5;
 /** Orders still worth retrying automatically. */
 export async function getRetryablePendingOrders() {
     const all = await getAllPendingUnsynced();
-    return all.filter(o => (o.syncAttempts || 0) < MAX_SYNC_ATTEMPTS);
+    return all.filter(o => (o.syncAttempts || 0) < MAX_SYNC_ATTEMPTS && !isSending(o));
 }
 
 /** Phone orders kept here that are still to be paid for when they are handed over (pay_on). */
@@ -271,18 +297,11 @@ export async function getStuckOrders(restaurantId) {
 
 export async function getRetryableTableOrders() {
     const all = await getAllPendingTableOrders();
-    // sending_until: the waiter's phone is sending this one itself right now. Two
-    // requests at once would both find no such order yet, and make the food twice.
-    return all.filter(o => (o.syncAttempts || 0) < MAX_SYNC_ATTEMPTS && !(o.sending_until > Date.now()));
+    return all.filter(o => (o.syncAttempts || 0) < MAX_SYNC_ATTEMPTS && !isSending(o));
 }
 
-/** The phone's own try did not get an answer: the sync may have the order now. */
-export async function releasePendingTableOrder(offline_id) {
-    const db = await openDB();
-    const store = txStore(db, STORES.PENDING_TABLE_ORDERS, 'readwrite');
-    const record = await promisify(store.get(offline_id));
-    if (record) await promisify(store.put({ ...record, sending_until: null }));
-}
+/** The same for an order on a table. */
+export const releasePendingTableOrder = (offline_id, until = null) => patchKept(STORES.PENDING_TABLE_ORDERS, offline_id, { sending_until: until });
 
 export async function getStuckTableOrders(restaurantId) {
     const all = await getAllPendingTableOrders();
@@ -349,21 +368,15 @@ export async function getAllPendingStatusUpdates() {
     return all.filter(r => !r.synced);
 }
 
-export async function markStatusUpdateSynced(offline_id) {
-    const db = await openDB();
-    const store = txStore(db, STORES.PENDING_STATUS_UPDATES, 'readwrite');
-    const record = await promisify(store.get(offline_id));
-    if (record) await promisify(store.put({ ...record, synced: true }));
-}
+/** Sent, so the till's copy goes (see markOrderSynced). */
+export const markStatusUpdateSynced = (offline_id) => discardPendingSettlement(offline_id);
 
 // ─── Pending table payments ──────────────────────────────────────────────────
 // A table bill paid while the connection was down (src/lib/settleTable.js). Kept
 // in the status-updates store, which they replace for tables, with the whole
 // payment under `settlement`: a bare "delivered" lost how the bill was paid.
 
-export async function savePendingSettlement(settlement, { total, tableNumber } = {}) {
-    const db = await openDB();
-    const store = txStore(db, STORES.PENDING_STATUS_UPDATES, 'readwrite');
+export async function savePendingSettlement(settlement, { total, tableNumber, sendingUntil = null } = {}) {
     const record = {
         offline_id: settlement.settlement_id,
         order_id: settlement.order_ids?.[0],
@@ -371,14 +384,14 @@ export async function savePendingSettlement(settlement, { total, tableNumber } =
         settlement,
         total,
         table_number: tableNumber,
+        sending_until: sendingUntil,
         synced: false,
         syncStatus: 'pending',
         syncError: null,
         syncAttempts: 0,
         created_at: new Date().toISOString(),
     };
-    await promisify(store.put(record));
-    return record;
+    return putForGood(STORES.PENDING_STATUS_UPDATES, record);
 }
 
 export async function getPendingSettlements(restaurantId) {
@@ -400,6 +413,12 @@ async function patchSettlement(offline_id, change) {
 
 export const markSettlementFailed = (offline_id, errorMessage) =>
     patchSettlement(offline_id, r => ({ syncStatus: 'failed', syncError: errorMessage, syncAttempts: (r.syncAttempts || 0) + 1 }));
+
+export const releasePendingSettlement = (offline_id, until = null) => patchKept(STORES.PENDING_STATUS_UPDATES, offline_id, { sending_until: until });
+
+/** The server's answer was no, and trying again will not change it: straight to a manager. */
+export const refusePendingSettlement = (offline_id, errorMessage) =>
+    patchKept(STORES.PENDING_STATUS_UPDATES, offline_id, { sending_until: null, syncStatus: 'failed', syncError: errorMessage, syncAttempts: MAX_SYNC_ATTEMPTS });
 
 export const resetSettlementSyncAttempts = (offline_id) =>
     patchSettlement(offline_id, () => ({ syncStatus: 'pending', syncError: null, syncAttempts: 0 }));
@@ -432,8 +451,6 @@ export function getLastCachedAt(restaurantId, key) {
 // ─── Pending Table Orders (offline dine-in) ──────────────────────────────────
 
 export async function savePendingTableOrder(orderData, tableId, tableNumber) {
-    const db = await openDB();
-    const store = txStore(db, STORES.PENDING_TABLE_ORDERS, 'readwrite');
     // The id the order was first sent with, like a counter sale: if that attempt did
     // reach the server, the sync finds it instead of sending the food twice.
     const offline_id = orderData?.offline_id || newOfflineId();
@@ -448,8 +465,7 @@ export async function savePendingTableOrder(orderData, tableId, tableNumber) {
         syncAttempts: 0,
         created_at: new Date().toISOString(),
     };
-    await promisify(store.put(record));
-    return record;
+    return putForGood(STORES.PENDING_TABLE_ORDERS, record);
 }
 
 export async function getAllPendingTableOrders() {
@@ -470,7 +486,7 @@ export async function changePendingTableOrder(offline_id, change) {
     const db = await openDB();
     const store = txStore(db, STORES.PENDING_TABLE_ORDERS, 'readwrite');
     const record = await promisify(store.get(offline_id));
-    if (!record || record.synced) throw new Error(gone);
+    if (!record || record.synced || isSending(record)) throw new Error(gone);
     await promisify(store.put({ ...record, ...change }));
 }
 
@@ -498,14 +514,8 @@ export const keepTableChange = (restaurantId, tableId, patch) =>
 export const dropTableChange = (restaurantId, tableId, at) =>
     editTableChanges(restaurantId, (all) => { if (!at || all[tableId]?.at === at) delete all[tableId]; });
 
-export async function markTableOrderSynced(offline_id) {
-    const db = await openDB();
-    const store = txStore(db, STORES.PENDING_TABLE_ORDERS, 'readwrite');
-    const record = await promisify(store.get(offline_id));
-    if (record) {
-        await promisify(store.put({ ...record, synced: true, syncStatus: 'synced', syncError: null }));
-    }
-}
+/** The cloud has it, so the till's copy goes (see markOrderSynced). */
+export const markTableOrderSynced = (offline_id) => discardPendingTableOrder(offline_id);
 
 export async function markTableOrderSyncFailed(offline_id, errorMessage) {
     const db = await openDB();

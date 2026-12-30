@@ -124,7 +124,9 @@ export default function POSDashboard() {
     // Opened from the copy on this device, because the server could not be reached.
     const [openedOffline, setOpenedOffline] = useState(false);
     const [cannotStart, setCannotStart] = useState(false);
-    const { isOnline, pendingCount, isSyncing } = useOfflineSyncState();
+    const { isOnline, pendingCount, sendingCount: slowCount, stuckCount, unsentCount, isSyncing } = useOfflineSyncState();
+    // On its way, or to be tried again in a moment: both only take a little longer. Stuck ones have their own strip.
+    const sendingCount = slowCount + Math.max(0, pendingCount - stuckCount);
     useTillSync(restaurant?.id);
     const [posTheme, setPosTheme] = useState(() => localStorage.getItem('pos_theme') || 'dark');
     // New POS design, per till (src/lib/posDesignV2.js). Off = the classic POS, untouched.
@@ -586,7 +588,7 @@ export default function POSDashboard() {
                 <POSConfirmDialog
                     isDark={isDark}
                     title="Sign the restaurant out of this till?"
-                    message={`The till stops until someone signs in with the restaurant account's email and password.${pendingCount > 0 ? ` ${pendingCount} sale${pendingCount === 1 ? ' is' : 's are'} still waiting to sync and will stay on this device.` : ''}${activeStaffMember ? ' To change who is serving, tap the name in the top bar instead.' : ''}`}
+                    message={`The till stops until someone signs in with the restaurant account's email and password.${unsentCount > 0 ? ` ${unsentCount} sale${unsentCount === 1 ? ' is' : 's are'} still waiting to sync and will stay on this device.` : ''}${activeStaffMember ? ' To change who is serving, tap the name in the top bar instead.' : ''}`}
                     confirmLabel="Sign out" cancelLabel="Stay signed in"
                     onConfirm={signOutNow} onCancel={() => setAsking(null)}
                 />
@@ -604,6 +606,7 @@ export default function POSDashboard() {
                     isOnline={isOnline}
                     isSyncing={isSyncing}
                     pendingCount={pendingCount}
+                    sendingCount={sendingCount}
                     menuAge={menuCachedAt ? formatCachedAt(menuCachedAt) : null}
                     pendingOnlineCount={pendingOnlineCount}
                     unreadMessages={mayMessage ? unreadMessages.length : 0}
@@ -648,7 +651,7 @@ export default function POSDashboard() {
                                     <div className={`w-1.5 h-1.5 rounded-full ${isOnline ? 'bg-green-400' : 'bg-red-400'}`} />
                                 )}
                                 <span className={`text-xs ${isSyncing ? 'text-blue-400' : isOnline ? t.textSub : 'text-red-400'}`}>
-                                    {isSyncing ? 'Syncing...' : isOnline ? 'Online' : 'Offline'}
+                                    {isSyncing ? 'Syncing...' : !isOnline ? 'Offline' : sendingCount > 0 ? `Online \u00b7 sending ${sendingCount}` : 'Online'}
                                 </span>
                                 {!isOnline && pendingCount > 0 && (
                                     <span className={`${POS_TEXT.micro} bg-red-500/20 text-red-300 border border-red-500/30 px-1.5 py-1 rounded-full`}>

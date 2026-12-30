@@ -30,7 +30,7 @@ const NAV_ICON = { 'order-entry': ShoppingCart, queue: ReceiptText, tables: Layo
  */
 export default function POSHeaderV2({
     restaurant, posName, activeTab, onTab, orderTypes, orderType, onOrderType,
-    isOnline, isSyncing, pendingCount, menuAge, pendingOnlineCount = 0, unreadMessages = 0,
+    isOnline, isSyncing, pendingCount, sendingCount = 0, menuAge, pendingOnlineCount = 0, unreadMessages = 0,
     cartCount = 0, cartTotal = 0, isDark, onToggleTheme, canSwitchTill, onSwitchTill,
     onCustomerDisplay, onKiosk, staff, staffClock, onSwitchStaff, onSignOut, onClassicDesign,
     printerStatus, clock, allowedTabs = null,
@@ -41,7 +41,7 @@ export default function POSHeaderV2({
     const moreNav = MORE_NAV.filter(n => mayOpen(n.id));
     const { money } = useMoney();
     const nav = navState(activeTab);
-    const status = tillStatus({ isOnline, isSyncing, pendingCount });
+    const status = tillStatus({ isOnline, isSyncing, pendingCount, sendingCount });
     // Colours follow the POS theme (it uses data-pos-v2, not Tailwind's .dark class).
     const statusColour = status.tone === 'offline' ? (isDark ? 'text-red-400' : 'text-red-700')
         : status.tone === 'sync' ? (isDark ? 'text-blue-400' : 'text-blue-700') : 'text-pos-muted';

@@ -103,6 +103,8 @@ describe('the new design reads clearly', () => {
         expect(staffInitials('  cher ')).toBe('C');
         expect(tillStatus({ isOnline: false, pendingCount: 3 }).text).toBe('Offline \u00b7 3 to sync');
         expect(tillStatus({ isOnline: true, isSyncing: true }).tone).toBe('sync');
+        expect(tillStatus({ isOnline: true })).toEqual({ tone: 'online', text: 'Online' });
+        expect(tillStatus({ isOnline: true, sendingCount: 2 })).toEqual({ tone: 'online', text: 'Online \u00b7 sending 2' });
     });
 });
 

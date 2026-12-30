@@ -12,7 +12,7 @@ import POSItemCustomizationFullscreen from './POSItemCustomizationFullscreen';
 import POSPayment from './POSPayment';
 import SplitBillDialog from './SplitBillDialog';
 import FloorPlanView from './FloorPlanView';
-import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue, joinedTables, joinedName, joinedBill } from '@/lib/pos-table-logic';
+import { OPEN_TABLE_STATUSES, isOpenTableOrder, isUnpaid, tableAmountDue, joinedTables, joinedName, joinedBill, tableLabel } from '@/lib/pos-table-logic';
 import TableSelectionDialog from './TableSelectionDialog';
 import CustomItemDialog from './CustomItemDialog';
 import OnScreenKeyboard from './OnScreenKeyboard';
@@ -37,10 +37,9 @@ import QuickItemLookupDialog from './QuickItemLookupDialog';
 import ItemNumberStrip from './ItemNumberStrip';
 import { addKey, findByNumber, readEntry } from '@/lib/item-number';
 import { keepRank, keptRank, popularItems, rankBySales } from '@/lib/pos-popular';
-import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestaurant, keepTableChange, setCacheMeta, savePendingTableOrder, newOfflineId, cacheOpenTableOrders, getCachedOpenTableOrders } from './POSOfflineDB';
+import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestaurant, setCacheMeta, newOfflineId, cacheOpenTableOrders, getCachedOpenTableOrders } from './POSOfflineDB';
 import { printKitchenTicket } from '@/lib/printUtils';
 import { isConnectionProblem } from '@/lib/tillOffline';
-import { isNetworkError, isServerFault } from '@/lib/networkStatus';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { usePosStaff } from '@/lib/PosStaffContext';
 import { withUsableOptions } from '@/lib/option-groups';
@@ -52,7 +51,8 @@ import { useMoney } from '@/lib/MoneyContext';
 import { menuThumb, precacheMenuImages } from '@/lib/menuImages';
 import { settleTableBill } from '@/lib/settleTable';
 import { partyChargeRate } from '@/lib/service-charge';
-import { loadTables, refreshTillTables, saveTable, useTableBills } from '@/lib/tillTables';
+import { loadTables, saveTable, useTableBills } from '@/lib/tillTables';
+import { keepTableOrder, onTillSent, postOrder, sendTableOrderBehind } from '@/lib/tillFirst';
 import { noteTillNumbers, readyTillNumbers, takeTillNumber } from '@/lib/tillNumbers';
 import { itemColor } from '@/lib/posTileColors';
 import { useTillOption } from '@/lib/tillOptions';
@@ -250,6 +250,10 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     enabled: !!restaurantId,
     staleTime: 5 * 60 * 1000, // treat as fresh for 5 min
     });
+
+    // A sale came back with an old price, or an item that is off the menu: read it again
+    // now, or every sale until the next reading would need a manager too.
+    useEffect(() => onTillSent(({ menuChanged }) => { if (menuChanged) refetchMenuItems(); }), [refetchMenuItems]);
 
     // Items switched off are not in the menu above. Their numbers are still typed, and
     // "not on sale now" is a better answer than "no such item".
@@ -685,53 +689,28 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
                     toast.error(`The kitchen ticket for ${table.table_number} did not print${printed.length ? ' on every printer' : ''}: ${failed[0].error}. Tell the kitchen.`, { duration: 10000 });
                 }
             };
-            const keepOnTill = async () => {
-                await savePendingTableOrder({
-                    ...orderData, staff_session: getStaffSessionToken(restaurantId), offline_staff_id: activeStaffMember?.id,
-                }, table.id, table.table_number);
-                // On the table straight away, where its bill can be opened and paid.
-                await keepTableChange(restaurantId, table.id, { status: 'occupied', current_order_id: orderData.offline_id });
-                await refreshTillTables();
-            };
-
-            if (!navigator.onLine) {
-                // Offline: kept on this till for the sync
-                await keepOnTill();
+            // Till first (src/lib/tillFirst.js): on this till and on its table before it is
+            // sent, so the kitchen has its ticket and the cashier the next customer,
+            // whatever the internet is doing. Staff attribution: same verified-session rule.
+            const toSend = { ...orderData, staff_session: getStaffSessionToken(restaurantId) };
+            const online = navigator.onLine;
+            const kept = await keepTableOrder({ ...toSend, offline_staff_id: activeStaffMember?.id }).then(() => true, (e) => {
+                if (!online) throw e;
+                console.warn('[POS-TABLE] this device keeps nothing:', e?.message || e);
+                return false;
+            });
+            if (kept) {
                 sendToKitchenPrinter();
-                toast.success(`Order saved offline for ${table.table_number} — will sync when connected`);
+                if (online) sendTableOrderBehind(toSend).then(() => { refetchTables(); });
+                toast.success(online ? `Order added to ${tableLabel(table.table_number)}!` : `Order saved offline for ${table.table_number} — will sync when connected`);
                 onClearCart();
                 setSelectedTable(null);
-                await refetchTables();
+                refetchTables();   // not waited for: a slow list held the next table's order
                 return;
             }
 
-            // Online: route through posCreateOrder for server-side tenant check + subtotal recompute
-            // If the backend turns out to be unreachable (navigator.onLine lies when
-            // the router is up but the internet is down), fall back to the offline
-            // queue instead of losing the order — see src/lib/networkStatus.js.
-            let created;
-            try {
-                // Staff attribution for table sends - same verified-session rule.
-                const res = await base44.functions.invoke('posCreateOrder', {
-                    ...orderData,
-                    staff_session: getStaffSessionToken(restaurantId),
-                });
-                if (res?.data?.error) throw new Error(res.data.error);
-                created = res?.data?.order;
-                if (!created) throw new Error('Order creation returned no order object');
-            } catch (err) {
-                if (isNetworkError(err) || isServerFault(err)) {
-                    console.warn('[POS-TABLE] No answer from the server — queueing table order offline:', err?.message || err);
-                    await keepOnTill();
-                    sendToKitchenPrinter();
-                    toast.success(`Connection lost — order saved offline for ${table.table_number}, will sync automatically`);
-                    onClearCart();
-                    setSelectedTable(null);
-                    await refetchTables();
-                    return;
-                }
-                throw err;
-            }
+            // A private window keeps nothing: wait for the answer, as every order used to.
+            const created = await postOrder(toSend);
             sendToKitchenPrinter(created);
             // The order is on the table by now. A table that does not save its colour must
             // not read as "failed to add": the cashier would send the food twice.
@@ -1003,7 +982,7 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
     // white space at the bottom of the POS.
     return (
         <div className={`relative flex flex-col h-full min-h-0 ${t.bg}`}>
-            <POSOfflineSyncBanner restaurantId={restaurantId} onForceRefresh={() => { refetchMenuItems(); refetchTables(); }} />
+            <POSOfflineSyncBanner restaurantId={restaurantId} isDark={isDark} />
 
             <div className={isPortrait
                 ? 'flex-1 min-h-0 flex flex-col gap-2 overflow-hidden'

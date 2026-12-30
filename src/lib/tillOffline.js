@@ -61,11 +61,15 @@ export async function forgetTill() {
 /** Was this the connection, rather than the server saying no? Our helpers wrap the real error in `cause`. */
 export const isConnectionProblem = (e) => isNetworkError(e) || isNetworkError(e?.cause);
 
+const TIMED_OUT = 'Connection timed out';
+/** No answer in time, which is not "it did not arrive": the server may still be working on it. */
+export const isTimedOut = (e) => (e?.cause || e)?.message === TIMED_OUT;
+
 export function withTimeout(promise, ms) {
     let timer;
     return Promise.race([
         promise,
-        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Connection timed out')), ms); }),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(TIMED_OUT)), ms); }),
     ]).finally(() => clearTimeout(timer));
 }
 

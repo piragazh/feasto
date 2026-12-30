@@ -135,6 +135,30 @@ ck('a live order for a sold-out item is still refused', r.http === 409 && !r.ord
 r = await run('posCreateOrder', { ...tableOrder, offline_id: 'offline_t5', items: [line('b', 'Breakfast', 4)] });
 ck('a live order below the menu price is still refused', r.http === 409 && !r.order);
 
+// ── Till first (src/lib/tillFirst.js): sent at once, and by the sync if that did not work ──
+reset();
+const till1 = (over = {}) => { const { created_at: _c, ...live } = sale({ staff_session: token(), order_number: 'P2-007', status: 'confirmed', notes: 'x', tip_amount: 100, tip_method: 'card', card_amount: 500, ...over }); return live; };
+const again = (live, at = new Date().toISOString()) => ({ ...live, offline_staff_id: 's1', created_at: at });
+let live = till1();
+r = await run('posCreateOrder', live); const direct = r.order;
+r = await run('syncOfflineOrder', again(live));
+ck('the answer was lost: the sync finds the sale already there', r.isDuplicate && r.order.id === direct.id && db.Order.length === 1);
+live = till1(); r = await run('syncOfflineOrder', again(live)); const synced = r.order;
+r = await run('posCreateOrder', live);
+ck('and the other way round', r.isDuplicate && r.order.id === synced.id && db.Order.length === 2);
+const SAME = ['restaurant_id', 'order_number', 'order_source', 'order_type', 'status', 'payment_status', 'payment_method', 'subtotal', 'discount', 'total', 'tip_amount', 'tip_method', 'cash_amount', 'card_amount', 'terminal', 'staff_id', 'staff_name', 'staff_role', 'notes', 'items'];
+const differ = SAME.filter((k) => JSON.stringify(direct[k]) !== JSON.stringify(synced[k]));
+ck('the same sale is the same order through either door', differ.length === 0, differ.map((k) => `${k}: ${JSON.stringify(direct[k])} / ${JSON.stringify(synced[k])}`).join('; '));
+ck('neither needs a manager', !direct.needs_review && !synced.needs_review);
+live = till1({ items: [line('d', 'Masala Dosai', 280, 4), line('zz', 'Old Special', 90)], total: 1210 });
+r = await run('posCreateOrder', live); ck('an old price is refused on the way in, with nothing saved', r.http === 409 && r.stale_price && db.Order.length === 2, JSON.stringify(r));
+r = await run('syncOfflineOrder', again(live));
+ck('then kept as charged, for a manager to check', r.order?.total === 1210 && r.order.needs_review === true && /Masala Dosai: charged Rs 280.00, menu minimum Rs 300.00/.test(r.order.sync_validation_notes) && /Old Special: no longer on the menu/.test(r.order.sync_validation_notes), JSON.stringify(r));
+db.MenuItem.find((m) => m.id === 'd').is_available = false;
+live = till1(); r = await run('posCreateOrder', live); ck('sold out a second ago: refused on the way in', r.http === 409 && r.unavailable);
+r = await run('syncOfflineOrder', again(live)); ck('the sale stands, with nothing to review: the price is right', r.order?.total === 1200 && r.order.needs_review === false, JSON.stringify(r));
+ck('no till-only marks on any order', !db.Order.some((x) => ['sending_until', 'staff_session', 'offline_staff_id', 'syncAttempts'].some((k) => k in x)));
+
 // ── 20% ──────────────────────────────────────────────────────────────────────
 reset();
 const counter = (over) => ({ restaurant_id: 'uk', items: [line('p', 'Pizza', 12.99)], discount: 2.6, discount_reason_code: 'staff_meal', payment_method: 'cash', card_amount: 0, order_type: 'takeaway', ...over });

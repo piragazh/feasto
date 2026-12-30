@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Search, ChevronDown, ChevronUp, Calendar, Filter, Printer, Loader2, History, ReceiptText, Banknote, TrendingUp, Undo2 } from 'lucide-react';
 import { usePosV2 } from '@/lib/PosDesignContext';
@@ -13,6 +13,7 @@ import POSReportNotice, { useReportConnection } from './POSReportNotice';
 import { isTakings } from '@/lib/day-takings';
 import { paidByText } from '@/lib/receipt-payment';
 import { tableLabel } from '@/lib/pos-table-logic';
+import { onTillSent } from '@/lib/tillFirst';
 import { sumRevenue } from '@/lib/pos-money-logic';
 import { REFUND_REASONS, refundable, refundedSoFar, refundHow, refundOf } from '@/lib/pos-refund-logic';
 import { PERMISSIONS } from '@/lib/posPermissions';
@@ -341,6 +342,9 @@ export default function POSOrderHistory({ restaurantId, posTheme = 'dark', resta
         refetchInterval: datePreset === 'Today' ? 30000 : false,
     });
     const { data: orders = NO_ORDERS, isLoading, error: ordersError, refetch: retryOrders } = ordersQuery;
+    // A sale just taken is on its way to the cloud for a second or two (src/lib/tillFirst.js).
+    // Opened in that time, this list would have been without it for half a minute.
+    useEffect(() => onTillSent(({ saved }) => { if (saved) retryOrders(); }), [retryOrders]);
     const { offline, staleAt } = useReportConnection(ordersQuery);
 
     const filtered = orders.filter(order => {

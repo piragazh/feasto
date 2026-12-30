@@ -119,12 +119,26 @@ export async function loadOpenTableOrders(restaurantId) {
 // Being freed right now: shown as freed at once, while the save (1 to 2 seconds) goes on.
 const freeing = new Map();
 
+/**
+ * An order kept here has now been sent: does it still hold its table? Not when its bill
+ * was paid here while it was on its way, or something newer was put on the table:
+ * marking it occupied again left a table taken with nothing on it.
+ */
+export async function orderHoldsTable({ restaurant_id, table_id, offline_id }) {
+    const [changes, payments] = await Promise.all([getTableChanges(restaurant_id), getPendingSettlements(restaurant_id)]);
+    if (payments.some((p) => p.settlement?.order_ids?.includes(offline_id))) return false;
+    return !changes[table_id] || changes[table_id].current_order_id === offline_id;
+}
+
 /** Save a table (seated, to clean, free). With no connection it is kept here and sent later. */
 export async function saveTable(restaurantId, tableId, patch) {
     const { at: _at, ...waiting } = (await getTableChanges(restaurantId).catch(() => ({})))[tableId] || {};
     if (navigator.onLine) {
+        const next = { ...waiting, ...patch };
+        // An order still on its way has only this till's own id. The cloud gets the real one once it is there.
+        if (String(next.current_order_id || '').startsWith('offline_')) delete next.current_order_id;
         try {
-            await withTimeout(updateRecord('RestaurantTable', tableId, { ...waiting, ...patch }), SAVE_TIMEOUT_MS);
+            await withTimeout(updateRecord('RestaurantTable', tableId, next), SAVE_TIMEOUT_MS);
             if (_at) await dropTableChange(restaurantId, tableId);
             return;
         } catch (e) {
