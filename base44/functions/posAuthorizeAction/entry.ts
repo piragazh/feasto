@@ -94,8 +94,15 @@ function roleHasPermission(rolePermissions, role, permission) {
 }
 
 async function audit(base44, entry) {
+    // The Exceptions report shows discounts as discount.apply. An approval is not the void or
+    // the refund itself, which writes its own entry with the manager's name when it is done:
+    // under the same name the report would add the money up twice.
+    const what = entry.action === 'discount.over_limit' ? 'discount.apply' : entry.action;
+    const action = entry.outcome === 'overridden' ? `approve.${entry.action}` : what;
     try {
-        await base44.asServiceRole.entities.PosAuditLog.create(entry);
+        // The till sends its number as a number. The log keeps it as text and refuses anything
+        // else, so until 31 Dec 2026 a wrong manager PIN was never written down.
+        await base44.asServiceRole.entities.PosAuditLog.create({ ...entry, action, terminal: entry.terminal == null ? undefined : String(entry.terminal) });
     } catch (e) {
         console.error('[OVERRIDE] audit write failed:', e?.message || e);
     }
