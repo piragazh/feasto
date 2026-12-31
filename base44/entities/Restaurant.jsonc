@@ -658,6 +658,10 @@
       "type": "boolean",
       "description": "Whether the till offers a tip on dine-in bills. Not set = yes."
     },
+    "cashier_discount_percent": {
+      "type": "number",
+      "description": "The most a cashier may take off a bill at the till without a manager, in percent. Not set = 10, 0 = a manager is always asked."
+    },
     "service_charge_percent": {
       "type": "number",
       "description": "Added to dine-in bills at the tables where it is switched on (RestaurantTable.service_charge). Not set or 0 = none."

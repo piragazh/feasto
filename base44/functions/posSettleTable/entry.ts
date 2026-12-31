@@ -164,6 +164,48 @@ function overManagerPct(discount, subtotal, maxPct, restaurant) {
 }
 // region-whole:end
 
+// till-discount:start
+// SYNC RULE: server copy of the rule in src/lib/till-discount.js. Every copy must be identical
+// to scripts/till-discount.snippet.js; scripts/check-till-discount.mjs enforces it and compares
+// it with the till. Needs regionLimits and overManagerPct (region-limits, region-whole).
+//
+// The till decides a discount on the spot, with no internet needed: a cashier alone up to the
+// shop's own limit, above it with a manager's PIN. Here it is recorded: who gave it, and who
+// stood behind it. The money has been taken by then, so nothing is refused or cut down: a
+// discount nobody stood behind is kept as given and marked for a manager.
+const CASHIER_PERCENT = 10;
+const DISCOUNT_ROLES = { cashier: ['discount.apply'], manager: ['discount.apply', 'discount.over_limit'] };
+function mayDiscount(restaurant, role, permission) {
+    const map = restaurant?.role_permissions;
+    const granted = (map && Object.keys(map).length > 0 ? map : DISCOUNT_ROLES)[role];
+    return Array.isArray(granted) && granted.includes(permission);
+}
+/** The most a cashier may take off alone, in percent of the bill. 0 = a manager is always asked. */
+function cashierPercent(restaurant) {
+    const set = restaurant?.cashier_discount_percent;
+    if (set === null || set === undefined || set === '' || !Number.isFinite(Number(set))) return CASHIER_PERCENT;
+    return Math.min(100, Math.max(0, Math.round(Number(set))));
+}
+function withinCashierLimit(amount, subtotal, restaurant) {
+    const pct = cashierPercent(restaurant);
+    return pct > 0 && amount <= regionLimits(restaurant).managerDiscountMax + 0.001 && !overManagerPct(amount, subtotal, pct, restaurant);
+}
+/** Who stands behind this discount: { ok, by: the manager who approved it, note: what to tell one if nobody did, say: for the log }. */
+async function discountStanding(base44, { restaurant, amount, subtotal, staff, approval }) {
+    if (staff && mayDiscount(restaurant, staff.role, 'discount.over_limit')) return { ok: true };
+    if (withinCashierLimit(amount, subtotal, restaurant) && (!staff || mayDiscount(restaurant, staff.role, 'discount.apply'))) return { ok: true };
+    const id = typeof approval?.staff_id === 'string' ? approval.staff_id : '';
+    if (id) {
+        try {
+            const m = (await base44.asServiceRole.entities.StaffMember.filter({ id, restaurant_id: restaurant.id }))?.[0];
+            if (m && m.is_active !== false && mayDiscount(restaurant, m.role, 'discount.over_limit')) return { ok: true, by: { id: m.id, name: m.full_name }, say: approval.offline === true ? 'PIN checked on the till, no internet' : null };
+        } catch (_) { /* not found = nobody stood behind it */ }
+    }
+    const pct = subtotal > 0 ? Math.round((amount / subtotal) * 1000) / 10 : 0;
+    return { ok: false, note: `Discount ${regionLimits(restaurant).prefix}${Number(amount).toFixed(2)} (${pct}% of the bill) without a manager's approval`, say: "Without a manager's approval" };
+}
+// till-discount:end
+
 /** Who is on the till: from the signed PIN session only, never the request body (see posCreateOrder). */
 async function verifyStaffSession(token, restaurantId, at = new Date()) {
     try {
@@ -318,7 +360,11 @@ Deno.serve(async (req) => {
             return refuse(400, 'A coupon and a manual discount cannot be applied to the same bill. Remove one before proceeding.', 'MUTUAL_EXCLUSION');
         }
         if (discount > bill) return refuse(400, 'The discount is larger than the bill.');
-        if (discount > 0) {
+        // Decided on the till, which says who approved it: the bill is paid, so the discount
+        // is judged once the staff member is known, and never refused. A till not refreshed
+        // yet says nothing about it, and keeps the rules here.
+        const tillDiscount = discount > 0 && body.discount_approval && typeof body.discount_approval === 'object';
+        if (discount > 0 && !tillDiscount) {
             if (!reason) return refuse(400, 'A reason must be selected for a discount. Please re-apply the discount with a reason.');
             // Compared as the money the till works out: 20% of 12.99 is 2.60, which is allowed.
             if (!isAdmin && (overManagerPct(fromPence(discount), fromPence(bill), MANAGER_MAX_PCT, restaurant) || discount > lim.managerDiscountMax * 100)) {
@@ -376,6 +422,10 @@ Deno.serve(async (req) => {
         const service = chargeOff ? 0 : serviceSent;
         const percent = service > 0 ? chargeRate(body.service_charge_percent) || rate : 0;
 
+        const standing = tillDiscount ? await discountStanding(base44, {
+            restaurant, amount: fromPence(discount), subtotal: fromPence(bill), staff, approval: body.discount_approval,
+        }) : null;
+
         // ── Shares. Anything an earlier, half-saved attempt recorded is taken off first. ──
         const left = { discount: off, tip, service, card };
         for (const l of lines.filter((x) => x.done)) {
@@ -426,6 +476,7 @@ Deno.serve(async (req) => {
                     discount: fromPence(toPence(order.discount) + s.discount),
                     ...(coupon ? { coupon_code: couponCode, coupon_codes: [couponCode] } : { discount_reason_code: reason }),
                 } : {}),
+                ...(standing?.note && i === 0 ? { needs_review: true, sync_validation_notes: [order.sync_validation_notes, standing.note].filter(Boolean).join('; ') } : {}),
                 ...(terminal ? { terminal } : {}),
                 payment_confirmed_at: now,
                 payment_confirmed_by: actor,
@@ -487,8 +538,10 @@ Deno.serve(async (req) => {
         if (off > 0) {
             logs.push({
                 ...who, action: coupon ? 'coupon.apply' : 'discount.apply', amount: fromPence(off),
+                ...(standing?.by ? { outcome: 'overridden', authorised_by_staff_id: standing.by.id, authorised_by_name: standing.by.name } : {}),
                 ...(reason ? { reason } : {}),
                 detail: [`${coupon ? `Coupon ${couponCode}` : 'Manual'} ${text(off)}`, `on ${table || 'table'} bill ${text(bill)}`,
+                    standing?.say,
                     !staff ? 'No staff session - unattributed' : null].filter(Boolean).join(' · '),
             });
         }

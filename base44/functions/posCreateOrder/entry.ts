@@ -244,6 +244,48 @@ function overManagerPct(discount, subtotal, maxPct, restaurant) {
 }
 // region-whole:end
 
+// till-discount:start
+// SYNC RULE: server copy of the rule in src/lib/till-discount.js. Every copy must be identical
+// to scripts/till-discount.snippet.js; scripts/check-till-discount.mjs enforces it and compares
+// it with the till. Needs regionLimits and overManagerPct (region-limits, region-whole).
+//
+// The till decides a discount on the spot, with no internet needed: a cashier alone up to the
+// shop's own limit, above it with a manager's PIN. Here it is recorded: who gave it, and who
+// stood behind it. The money has been taken by then, so nothing is refused or cut down: a
+// discount nobody stood behind is kept as given and marked for a manager.
+const CASHIER_PERCENT = 10;
+const DISCOUNT_ROLES = { cashier: ['discount.apply'], manager: ['discount.apply', 'discount.over_limit'] };
+function mayDiscount(restaurant, role, permission) {
+    const map = restaurant?.role_permissions;
+    const granted = (map && Object.keys(map).length > 0 ? map : DISCOUNT_ROLES)[role];
+    return Array.isArray(granted) && granted.includes(permission);
+}
+/** The most a cashier may take off alone, in percent of the bill. 0 = a manager is always asked. */
+function cashierPercent(restaurant) {
+    const set = restaurant?.cashier_discount_percent;
+    if (set === null || set === undefined || set === '' || !Number.isFinite(Number(set))) return CASHIER_PERCENT;
+    return Math.min(100, Math.max(0, Math.round(Number(set))));
+}
+function withinCashierLimit(amount, subtotal, restaurant) {
+    const pct = cashierPercent(restaurant);
+    return pct > 0 && amount <= regionLimits(restaurant).managerDiscountMax + 0.001 && !overManagerPct(amount, subtotal, pct, restaurant);
+}
+/** Who stands behind this discount: { ok, by: the manager who approved it, note: what to tell one if nobody did, say: for the log }. */
+async function discountStanding(base44, { restaurant, amount, subtotal, staff, approval }) {
+    if (staff && mayDiscount(restaurant, staff.role, 'discount.over_limit')) return { ok: true };
+    if (withinCashierLimit(amount, subtotal, restaurant) && (!staff || mayDiscount(restaurant, staff.role, 'discount.apply'))) return { ok: true };
+    const id = typeof approval?.staff_id === 'string' ? approval.staff_id : '';
+    if (id) {
+        try {
+            const m = (await base44.asServiceRole.entities.StaffMember.filter({ id, restaurant_id: restaurant.id }))?.[0];
+            if (m && m.is_active !== false && mayDiscount(restaurant, m.role, 'discount.over_limit')) return { ok: true, by: { id: m.id, name: m.full_name }, say: approval.offline === true ? 'PIN checked on the till, no internet' : null };
+        } catch (_) { /* not found = nobody stood behind it */ }
+    }
+    const pct = subtotal > 0 ? Math.round((amount / subtotal) * 1000) / 10 : 0;
+    return { ok: false, note: `Discount ${regionLimits(restaurant).prefix}${Number(amount).toFixed(2)} (${pct}% of the bill) without a manager's approval`, say: "Without a manager's approval" };
+}
+// till-discount:end
+
 // Till order numbers - server side of src/lib/pos-order-number.js. The till
 // makes the number (P-023, P2-023 on till 2) so it is on the receipt that
 // prints before this save finishes; a valid one is kept as sent. An order with
@@ -553,7 +595,10 @@ Deno.serve(async (req) => {
 
         const serverSubtotal = verifiedItems.reduce((sum, i) => sum + (i.price * i.quantity), 0);
 
-        // ── Manual discount validation (unchanged) ───────────────────────────────
+        // ── Manual discount ──────────────────────────────────────────────────────
+        // Decided on the till, which says who approved it (till-discount above): the sale
+        // is paid, so it is kept as it is and marked when nobody stood behind it. A till
+        // not refreshed yet says nothing about it, and keeps the rules below.
         const MANAGER_MAX_PCT = 20;
         // Fixed cap in the restaurant's own currency (region-limits below); UK £20 as before.
         const MANAGER_MAX_FIXED = regionLimits(restaurants[0]).managerDiscountMax;
@@ -561,6 +606,16 @@ Deno.serve(async (req) => {
         let approvedDiscount = 0;
         const clientDiscount = typeof orderData.discount === 'number' ? orderData.discount : 0;
         const discountReasonCode = orderData.discount_reason_code || null;
+        const tillDiscount = clientDiscount > 0 && orderData.discount_approval && typeof orderData.discount_approval === 'object';
+        let standing = null;
+        if (tillDiscount) {
+            approvedDiscount = Math.min(clientDiscount, serverSubtotal);
+            standing = await discountStanding(base44, {
+                restaurant: restaurants[0], amount: approvedDiscount, subtotal: serverSubtotal,
+                staff: staffSession, approval: orderData.discount_approval,
+            });
+        }
+        const saleFlags = [...offlineFlags, ...(standing?.note ? [standing.note] : [])];
 
         // An invalid discount REJECTS the order rather than being silently zeroed.
         //
@@ -572,7 +627,7 @@ Deno.serve(async (req) => {
         //
         // Failing loudly lets staff get manager approval and retry, which is the
         // outcome everyone actually wants.
-        if (clientDiscount > 0) {
+        if (clientDiscount > 0 && !tillDiscount) {
             if (!discountReasonCode) {
                 console.warn(`[POS] discount ${clientDiscount} rejected — no reason_code. restaurant=${orderData.restaurant_id} user=${user.email}`);
                 return Response.json({
@@ -853,6 +908,7 @@ Deno.serve(async (req) => {
             last_refund_at: _lr,
             refund_amount: _ra,
             pay_on: _po,
+            discount_approval: _da,
             ...safeOrderData
         } = orderData;
 
@@ -892,8 +948,8 @@ Deno.serve(async (req) => {
                 offline_created_by: staffSession?.staff_id || user.email,
                 offline_created_by_name: staffSession?.staff_name || undefined,
                 offline_created_by_role: staffSession?.role || undefined,
-                ...(offlineFlags.length ? { needs_review: true, sync_validation_notes: offlineFlags.join('; ') } : {}),
             } : {}),
+            ...(saleFlags.length ? { needs_review: true, sync_validation_notes: saleFlags.join('; ') } : {}),
             marketing_opt_in: marketingOptIn,
             // Stamp the channel server-side. The Order entity defaults
             // order_source to 'online', and neither the POS client nor this
@@ -985,7 +1041,8 @@ Deno.serve(async (req) => {
                 await base44.asServiceRole.entities.PosAuditLog.create({
                     restaurant_id: orderData.restaurant_id,
                     action: approvedDiscount > 0 ? 'discount.apply' : 'coupon.apply',
-                    outcome: 'allowed',
+                    outcome: standing?.by ? 'overridden' : 'allowed',
+                    ...(standing?.by ? { authorised_by_staff_id: standing.by.id, authorised_by_name: standing.by.name } : {}),
                     staff_id: staffSession?.staff_id,
                     staff_name: staffSession?.staff_name,
                     staff_role: staffSession?.role,
@@ -995,6 +1052,7 @@ Deno.serve(async (req) => {
                     detail: [
                         parts.join(' + '),
                         `on subtotal ${MONEY_PREFIX}${serverSubtotal.toFixed(2)}`,
+                        standing?.say,
                         !staffSession ? 'No staff session - unattributed' : null,
                     ].filter(Boolean).join(' · '),
                 });

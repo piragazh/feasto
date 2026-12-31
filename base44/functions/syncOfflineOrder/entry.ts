@@ -136,6 +136,48 @@ function overManagerPct(discount, subtotal, maxPct, restaurant) {
 }
 // region-whole:end
 
+// till-discount:start
+// SYNC RULE: server copy of the rule in src/lib/till-discount.js. Every copy must be identical
+// to scripts/till-discount.snippet.js; scripts/check-till-discount.mjs enforces it and compares
+// it with the till. Needs regionLimits and overManagerPct (region-limits, region-whole).
+//
+// The till decides a discount on the spot, with no internet needed: a cashier alone up to the
+// shop's own limit, above it with a manager's PIN. Here it is recorded: who gave it, and who
+// stood behind it. The money has been taken by then, so nothing is refused or cut down: a
+// discount nobody stood behind is kept as given and marked for a manager.
+const CASHIER_PERCENT = 10;
+const DISCOUNT_ROLES = { cashier: ['discount.apply'], manager: ['discount.apply', 'discount.over_limit'] };
+function mayDiscount(restaurant, role, permission) {
+    const map = restaurant?.role_permissions;
+    const granted = (map && Object.keys(map).length > 0 ? map : DISCOUNT_ROLES)[role];
+    return Array.isArray(granted) && granted.includes(permission);
+}
+/** The most a cashier may take off alone, in percent of the bill. 0 = a manager is always asked. */
+function cashierPercent(restaurant) {
+    const set = restaurant?.cashier_discount_percent;
+    if (set === null || set === undefined || set === '' || !Number.isFinite(Number(set))) return CASHIER_PERCENT;
+    return Math.min(100, Math.max(0, Math.round(Number(set))));
+}
+function withinCashierLimit(amount, subtotal, restaurant) {
+    const pct = cashierPercent(restaurant);
+    return pct > 0 && amount <= regionLimits(restaurant).managerDiscountMax + 0.001 && !overManagerPct(amount, subtotal, pct, restaurant);
+}
+/** Who stands behind this discount: { ok, by: the manager who approved it, note: what to tell one if nobody did, say: for the log }. */
+async function discountStanding(base44, { restaurant, amount, subtotal, staff, approval }) {
+    if (staff && mayDiscount(restaurant, staff.role, 'discount.over_limit')) return { ok: true };
+    if (withinCashierLimit(amount, subtotal, restaurant) && (!staff || mayDiscount(restaurant, staff.role, 'discount.apply'))) return { ok: true };
+    const id = typeof approval?.staff_id === 'string' ? approval.staff_id : '';
+    if (id) {
+        try {
+            const m = (await base44.asServiceRole.entities.StaffMember.filter({ id, restaurant_id: restaurant.id }))?.[0];
+            if (m && m.is_active !== false && mayDiscount(restaurant, m.role, 'discount.over_limit')) return { ok: true, by: { id: m.id, name: m.full_name }, say: approval.offline === true ? 'PIN checked on the till, no internet' : null };
+        } catch (_) { /* not found = nobody stood behind it */ }
+    }
+    const pct = subtotal > 0 ? Math.round((amount / subtotal) * 1000) / 10 : 0;
+    return { ok: false, note: `Discount ${regionLimits(restaurant).prefix}${Number(amount).toFixed(2)} (${pct}% of the bill) without a manager's approval`, say: "Without a manager's approval" };
+}
+// till-discount:end
+
 // At most half the bill, as posCreateOrder and posValidateCoupon apply it.
 const MAX_COUPON_DISCOUNT_RATIO = 0.50;
 
@@ -344,36 +386,16 @@ Deno.serve(async (req) => {
 
         const serverSubtotal = verifiedItems.reduce((sum, i) => sum + (i.price * (i.quantity || 1)), 0);
 
-        // ── OFFLINE DISCOUNT RE-VALIDATION ──────────────────────────────────────
-        // Offline orders may have had a discount applied without threshold enforcement.
-        // Re-validate server-side before syncing.
-        const MANAGER_MAX_PCT = 20;
-        // Fixed cap in the restaurant's own currency (region-limits below); UK £20 as before.
-        const MANAGER_MAX_FIXED = regionLimits(restaurants[0]).managerDiscountMax;
-
-        let approvedDiscount = 0;
-        let discountWasOffline = false;
+        // ── The discount, as it was given ──────────────────────────────────────
+        // The customer has paid and gone. This used to cut a discount down to the limit,
+        // or drop one with no reason, and the sale then said more than was in the drawer.
+        // It is kept as it was given, and marked when nobody stood behind it.
         const clientDiscount = typeof offlineOrderData.discount === 'number' ? offlineOrderData.discount : 0;
         const discountReasonCode = offlineOrderData.discount_reason_code || null;
-
-        if (clientDiscount > 0) {
-            discountWasOffline = true;
-            if (!discountReasonCode) {
-                console.warn(`[OFFLINE-SYNC] Discount ${clientDiscount} rejected — no reason_code. restaurant=${offlineOrderData.restaurant_id} user=${user.email} offline_id=${offlineOrderData.offline_id || 'unknown'}`);
-                approvedDiscount = 0;
-            } else if (user.role === 'admin') {
-                approvedDiscount = clientDiscount;
-            } else {
-                // Manager threshold check
-                const pct = serverSubtotal > 0 ? (clientDiscount / serverSubtotal) * 100 : 0;
-                if (overManagerPct(clientDiscount, serverSubtotal, MANAGER_MAX_PCT, restaurants[0]) || clientDiscount > MANAGER_MAX_FIXED) {
-                    console.warn(`[OFFLINE-SYNC] Discount ${clientDiscount} exceeds manager threshold (${pct.toFixed(1)}%). Capped. restaurant=${offlineOrderData.restaurant_id} user=${user.email}`);
-                    approvedDiscount = Math.min(clientDiscount, MANAGER_MAX_FIXED);
-                } else {
-                    approvedDiscount = clientDiscount;
-                }
-            }
-        }
+        const approvedDiscount = clientDiscount > 0 ? Math.min(clientDiscount, serverSubtotal) : 0;
+        const standing = approvedDiscount > 0 ? await discountStanding(base44, {
+            restaurant: restaurants[0], amount: approvedDiscount, subtotal: serverSubtotal, staff, approval: offlineOrderData.discount_approval,
+        }) : null;
 
         // ── OFFLINE COUPON RE-VALIDATION ───────────────────────────────────────
         // Offline mode should block coupons entirely (new policy), but in case an offline
@@ -487,12 +509,8 @@ Deno.serve(async (req) => {
 
         // ── COLLECT VALIDATION ISSUES FOR AUDIT ────────────────────────────────
         const validationIssues = [];
-        if (discountWasOffline && approvedDiscount === 0 && clientDiscount > 0) {
-            validationIssues.push('Offline discount zeroed: no reason code');
-        }
-        if (discountWasOffline && approvedDiscount < clientDiscount) {
-            validationIssues.push(`Offline discount capped: ${clientDiscount} → ${approvedDiscount}`);
-        }
+        if (approvedDiscount > 0 && !discountReasonCode) validationIssues.push('Discount without a reason');
+        if (standing?.note) validationIssues.push(standing.note);
         if (couponValidationNote) {
             validationIssues.push(couponValidationNote);
         }
@@ -553,6 +571,7 @@ Deno.serve(async (req) => {
             last_refund_at: _lr,
             refund_amount: _ra,
             pay_on: _po,
+            discount_approval: _da,
             ...safeOrderData
         } = offlineOrderData;
 
@@ -580,7 +599,7 @@ Deno.serve(async (req) => {
             items: verifiedItems,
             subtotal: serverSubtotal,
             discount: totalDiscount,
-            discount_reason_code: approvedDiscount > 0 ? discountReasonCode : undefined,
+            discount_reason_code: approvedDiscount > 0 ? discountReasonCode || undefined : undefined,
             coupon_code: approvedCouponCode || undefined,
             total: serverTotal,
             offline_created: true,
@@ -616,6 +635,24 @@ Deno.serve(async (req) => {
                 }
             } catch (couponErr) {
                 console.error(`[OFFLINE-SYNC-COUPON] Failed to increment usage_count for coupon ${approvedCouponId} on order ${order.id}:`, couponErr.message);
+            }
+        }
+
+        // In the Exceptions report like a discount given with a connection: it was missing there.
+        if (approvedDiscount > 0) {
+            const { prefix } = regionLimits(restaurants[0]);
+            try {
+                await base44.asServiceRole.entities.PosAuditLog.create({
+                    restaurant_id: offlineOrderData.restaurant_id, action: 'discount.apply', outcome: standing.by ? 'overridden' : 'allowed',
+                    ...(standing.by ? { authorised_by_staff_id: standing.by.id, authorised_by_name: standing.by.name } : {}),
+                    staff_id: staff?.staff_id, staff_name: staff?.staff_name, staff_role: staff?.role,
+                    order_id: order.id, amount: approvedDiscount, reason: discountReasonCode || undefined,
+                    detail: [`Manual ${prefix}${approvedDiscount.toFixed(2)}`, `on subtotal ${prefix}${serverSubtotal.toFixed(2)}`,
+                        standing.say,
+                        !staff ? 'No staff session - unattributed' : null].filter(Boolean).join(' · '),
+                });
+            } catch (auditErr) {
+                console.warn('[AUDIT] Could not persist discount entry:', auditErr?.message);
             }
         }
 

@@ -88,6 +88,48 @@ function overManagerPct(discount, subtotal, maxPct, restaurant) {
 }
 // region-whole:end
 
+// till-discount:start
+// SYNC RULE: server copy of the rule in src/lib/till-discount.js. Every copy must be identical
+// to scripts/till-discount.snippet.js; scripts/check-till-discount.mjs enforces it and compares
+// it with the till. Needs regionLimits and overManagerPct (region-limits, region-whole).
+//
+// The till decides a discount on the spot, with no internet needed: a cashier alone up to the
+// shop's own limit, above it with a manager's PIN. Here it is recorded: who gave it, and who
+// stood behind it. The money has been taken by then, so nothing is refused or cut down: a
+// discount nobody stood behind is kept as given and marked for a manager.
+const CASHIER_PERCENT = 10;
+const DISCOUNT_ROLES = { cashier: ['discount.apply'], manager: ['discount.apply', 'discount.over_limit'] };
+function mayDiscount(restaurant, role, permission) {
+    const map = restaurant?.role_permissions;
+    const granted = (map && Object.keys(map).length > 0 ? map : DISCOUNT_ROLES)[role];
+    return Array.isArray(granted) && granted.includes(permission);
+}
+/** The most a cashier may take off alone, in percent of the bill. 0 = a manager is always asked. */
+function cashierPercent(restaurant) {
+    const set = restaurant?.cashier_discount_percent;
+    if (set === null || set === undefined || set === '' || !Number.isFinite(Number(set))) return CASHIER_PERCENT;
+    return Math.min(100, Math.max(0, Math.round(Number(set))));
+}
+function withinCashierLimit(amount, subtotal, restaurant) {
+    const pct = cashierPercent(restaurant);
+    return pct > 0 && amount <= regionLimits(restaurant).managerDiscountMax + 0.001 && !overManagerPct(amount, subtotal, pct, restaurant);
+}
+/** Who stands behind this discount: { ok, by: the manager who approved it, note: what to tell one if nobody did, say: for the log }. */
+async function discountStanding(base44, { restaurant, amount, subtotal, staff, approval }) {
+    if (staff && mayDiscount(restaurant, staff.role, 'discount.over_limit')) return { ok: true };
+    if (withinCashierLimit(amount, subtotal, restaurant) && (!staff || mayDiscount(restaurant, staff.role, 'discount.apply'))) return { ok: true };
+    const id = typeof approval?.staff_id === 'string' ? approval.staff_id : '';
+    if (id) {
+        try {
+            const m = (await base44.asServiceRole.entities.StaffMember.filter({ id, restaurant_id: restaurant.id }))?.[0];
+            if (m && m.is_active !== false && mayDiscount(restaurant, m.role, 'discount.over_limit')) return { ok: true, by: { id: m.id, name: m.full_name }, say: approval.offline === true ? 'PIN checked on the till, no internet' : null };
+        } catch (_) { /* not found = nobody stood behind it */ }
+    }
+    const pct = subtotal > 0 ? Math.round((amount / subtotal) * 1000) / 10 : 0;
+    return { ok: false, note: `Discount ${regionLimits(restaurant).prefix}${Number(amount).toFixed(2)} (${pct}% of the bill) without a manager's approval`, say: "Without a manager's approval" };
+}
+// till-discount:end
+
 // ── Menu schedule (MIRROR of src/lib/pos-schedule-logic.js) ────────────────
 // Functions are self-contained on this platform, so this is duplicated. Keep
 // it in step: the tests in pos-schedule.test.js cover the src/ copy, and
@@ -180,7 +222,7 @@ Deno.serve(async (req) => {
             return Response.json({ error: 'Unauthorized' }, { status: 401 });
         }
 
-        const { order_id, updates, staff_session } = await req.json();
+        const { order_id, updates, staff_session, discount_approval } = await req.json();
 
         if (!order_id || !updates) {
             return Response.json({ error: 'order_id and updates required' }, { status: 400 });
@@ -386,6 +428,8 @@ Deno.serve(async (req) => {
             delete safeUpdates.discount_reason_code;
         }
         const hasDiscountUpdate = 'discount' in safeUpdates;
+        const staffSession = await verifyStaffSession(staff_session, existingOrder.restaurant_id);
+        let standing = null;
 
         if (hasDiscountUpdate && alreadyPaid) return paidAlready();
         if (hasDiscountUpdate && !coupon) {
@@ -408,8 +452,20 @@ Deno.serve(async (req) => {
                 : (existingOrder.subtotal || 0);
             const discountPct = baseSubtotal > 0 ? (newDiscount / baseSubtotal) * 100 : 0;
 
+            // The till asks a manager above the shop's limit and says who approved it. Nothing
+            // has been paid yet, so one nobody stood behind is refused. Taking less off than
+            // before needs nobody. A till not refreshed yet keeps the rule under this.
+            if (discount_approval && typeof discount_approval === 'object') {
+                if (newDiscount > (Number(existingOrder.discount) || 0)) {
+                    standing = await discountStanding(base44, { restaurant: limitsRestaurant, amount: newDiscount, subtotal: baseSubtotal, staff: staffSession, approval: discount_approval });
+                }
+                if (standing && !standing.ok) {
+                    return Response.json({ error: 'A manager has to approve this discount. The order has not been changed.', requires_override: true }, { status: 403 });
+                }
+            }
+            const byTill = !!discount_approval && typeof discount_approval === 'object';
             const exceedsThreshold = newDiscount > lim.managerDiscountMax || overManagerPct(newDiscount, baseSubtotal, MANAGER_MAX_PCT, limitsRestaurant);
-            if (exceedsThreshold && user.role !== 'admin') {
+            if (exceedsThreshold && !byTill && user.role !== 'admin') {
                 console.warn(`[POS-ORDER-EDIT] Discount threshold exceeded by ${user.email}: £${newDiscount} (${discountPct.toFixed(1)}%) — requires admin`);
                 return Response.json({
                     error: `Discounts above ${lim.prefix}${lim.managerDiscountMax} or ${MANAGER_MAX_PCT}% require admin approval`,
@@ -482,14 +538,14 @@ Deno.serve(async (req) => {
         // three items, then edit the order down to two), so it belongs in the
         // exceptions report with who did it and what changed.
         try {
-            const staffSession = await verifyStaffSession(staff_session, existingOrder.restaurant_id);
             const changed = Object.keys(safeUpdates).filter(k => k !== 'updated_date');
             const prevTotal = Number(existingOrder.total || 0);
             const newTotal = Number(order?.total ?? prevTotal);
             await base44.asServiceRole.entities.PosAuditLog.create({
                 restaurant_id: existingOrder.restaurant_id,
                 action: coupon ? 'coupon.apply' : 'order.edit',
-                outcome: 'allowed',
+                outcome: standing?.by ? 'overridden' : 'allowed',
+                ...(standing?.by ? { authorised_by_staff_id: standing.by.id, authorised_by_name: standing.by.name, reason: safeUpdates.discount_reason_code } : {}),
                 staff_id: staffSession?.staff_id,
                 staff_name: staffSession?.staff_name,
                 staff_role: staffSession?.role,
@@ -499,6 +555,7 @@ Deno.serve(async (req) => {
                 detail: [
                     coupon ? `Coupon ${coupon.code}, ${lim.prefix}${coupon.off.toFixed(2)} off` : `Changed: ${changed.join(', ') || 'nothing'}`,
                     `Total ${lim.prefix}${prevTotal.toFixed(2)} → ${lim.prefix}${newTotal.toFixed(2)}`,
+                    standing?.say,
                     !staffSession ? 'No staff session - unattributed' : null,
                 ].filter(Boolean).join(' · '),
             });
