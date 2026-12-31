@@ -15,8 +15,8 @@
  * came off the menu is not a reason to lose the sale. It goes through the same door
  * as a sale taken with no internet: recorded as charged, and marked for a manager
  * (syncOfflineOrder, or posCreateOrder with offline_created_at for a table).
- * What really has a limit to check - a discount, a coupon, a loyalty reward - still
- * waits for the answer (POSPayment).
+ * What really has a limit to check - a coupon, a loyalty reward - still
+ * waits for the answer (POSPayment). A discount is decided on the till (till-discount.js).
  */
 import { toast } from 'sonner';
 import { base44 } from '@/api/base44Client';

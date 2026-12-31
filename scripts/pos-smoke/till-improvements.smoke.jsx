@@ -76,14 +76,16 @@ for (const v2 of [true, false]) describe(`${v2 ? 'new' : 'classic'} design`, () 
     const restaurant = setup(opts); const done = vi.fn();
     const { default: POSPayment } = await import('@/components/pos/POSPayment.jsx');
     mount(<POSPayment cart={[{ id: 'a', menu_item_id: 'm3', name: 'Pepsi Can', price: 6.5, quantity: 1 }]} cartTotal={6.5} onPaymentComplete={done} restaurantId="r1" restaurantName="Smoke" orderType="takeaway" posTheme="light" discount={null} restaurant={restaurant} terminal={1} {...(opts?.props || {})} />, { restaurant, v2 });
-    await flush(100, 2); await tap(/^£10$/); await tap(/^Process/, 100); return done;
+    await flush(100, 2);
+    if (opts?.fn?.posValidateCoupon) { await tap(/^(Add )?Coupon$/, 100); const b = [...document.querySelectorAll('[role="dialog"] button')].filter(x => /^Apply$/.test(x.textContent.trim()) && !x.disabled).pop(); fireEvent.click(b); await flush(100, 2); }
+    await tap(/^£10$/); await tap(/^Process/, 100); return done;
   };
   const paid = () => document.querySelector('[data-paid]');
   // Only a sale with a limit to check waits for the server (till-first.smoke.jsx has the rest).
-  const withDiscount = { discount: { amount: 0.5, reason_code: 'staff', type: 'fixed', value: 0.5 } };
+  const coupon = { posGetCoupons: () => ({ coupons: [{ id: 'c1', code: 'HALF', discount_type: 'fixed', discount_value: 0.5 }] }), posValidateCoupon: () => ({ valid: true, coupon_code: 'HALF', discount_amount: 0.5 }) };
   for (const [label, printer_config] of [['no receipt printer', { centralized_printers: [] }], ['a receipt printer', printer]]) {
-    it(`${label}: the change is on screen while a discounted sale saves, and stays until New sale`, async () => {
-      setCase(label); let save; const done = await payTen({ props: withDiscount, restaurant: { printer_config }, fn: { posCreateOrder: (a) => new Promise(r => { save = () => r({ order: { id: 'n1', ...a } }); }) } });
+    it(`${label}: the change is on screen while a sale with a coupon saves, and stays until New sale`, async () => {
+      setCase(label); let save; const done = await payTen({ restaurant: { printer_config }, fn: { ...coupon, posCreateOrder: (a) => new Promise(r => { save = () => r({ order: { id: 'n1', ...a } }); }) } });
       expect(paid()?.textContent).toContain('£4.00'); expect(button(/^New sale$|^New Order$/i)).toBeFalsy();      // still saving
       await act(async () => { save(); }); await flush(100, 2);
       expect(paid()?.textContent).toContain('£4.00'); expect(done).not.toHaveBeenCalled();
@@ -92,7 +94,7 @@ for (const v2 of [true, false]) describe(`${v2 ? 'new' : 'classic'} design`, () 
     }, 30000);
   }
   it('a refused sale takes the change off the screen again', async () => {
-    setCase('refused'); const done = await payTen({ props: withDiscount, fn: { posCreateOrder: () => { const e = new Error('Request failed with status code 400'); e.data = { error: 'Price changed' }; throw e; } } });
+    setCase('refused'); const done = await payTen({ fn: { ...coupon, posCreateOrder: () => { const e = new Error('Request failed with status code 400'); e.data = { error: 'Price changed' }; throw e; } } });
     await flush(100, 2); expect(paid()).toBeNull(); expect(done).not.toHaveBeenCalled(); expect(toasts.some(t => /Sale NOT saved: Price changed/.test(t.text))).toBe(true);
     expect(display().status).toBe('order');
   }, 30000);
@@ -118,13 +120,13 @@ for (const v2 of [true, false]) describe(`${v2 ? 'new' : 'classic'} design`, () 
     expect(paid()?.textContent).toContain('£3.50'); expect(toasts.some(t => /NOT saved/.test(t.text))).toBe(false); expect(toasts.some(t => /kept on this till/i.test(t.text))).toBe(table); await tap(/^New sale$|^New Order$/i); expect(done).toHaveBeenCalledTimes(1);
   }, 30000);
   it('a refused sale never reads "Paid in full": the reason stays up, and trying again is the same sale', async () => {
-    setCase('refused stays'); let refuse = true; const done = await payTen({ props: withDiscount, fn: { posCreateOrder: (a) => { if (a.warmup) return {}; if (refuse) throw Object.assign(new Error('Request failed with status code 409'), { status: 409, data: { error: 'The price for "Pepsi Can" has changed.' } }); return { order: { id: 'n1', ...a } }; } } }); await flush(120, 2);
+    setCase('refused stays'); let refuse = true; const done = await payTen({ fn: { ...coupon, posCreateOrder: (a) => { if (a.warmup) return {}; if (refuse) throw Object.assign(new Error('Request failed with status code 409'), { status: 409, data: { error: 'The price for "Pepsi Can" has changed.' } }); return { order: { id: 'n1', ...a } }; } } }); await flush(120, 2);
     expect(shown()).not.toMatch(/Paid in full/i); const notice = document.querySelector('[data-not-saved]'); expect(notice.textContent).toMatch(/NOT saved/); expect(notice.textContent).toContain('The price for "Pepsi Can" has changed.');
     refuse = false; await tap(/^Try again$/, 150); const tries = invoked('posCreateOrder').filter(a => !a.warmup); expect(tries).toHaveLength(2); expect(tries[1].offline_id).toBe(tries[0].offline_id); expect(tries[1].order_number).toBe(tries[0].order_number);
     expect(document.querySelector('[data-not-saved]')).toBeNull(); await tap(/^New sale$|^New Order$/i); expect(done).toHaveBeenCalledTimes(1);
   }, 30000);
   it('or the payment can be taken off and done again', async () => {
-    setCase('refused remove'); await payTen({ props: withDiscount, fn: { posCreateOrder: (a) => { if (a.warmup) return {}; throw Object.assign(new Error('x'), { status: 409, data: { error: 'Price changed' } }); } } }); await flush(120, 2);
+    setCase('refused remove'); await payTen({ fn: { ...coupon, posCreateOrder: (a) => { if (a.warmup) return {}; throw Object.assign(new Error('x'), { status: 409, data: { error: 'Price changed' } }); } } }); await flush(120, 2);
     await tap(/^Remove the payment$/, 100); expect(document.querySelector('[data-not-saved]')).toBeNull(); expect(button(/^£10$/)).toBeTruthy();
   }, 30000);
   it("a table's bill shows the change as well", async () => {

@@ -44,7 +44,9 @@ const pepsi = { id: 'a', menu_item_id: 'm3', name: 'Pepsi Can', price: 6.5, quan
 const pay = async (opts = {}) => {
   const restaurant = setup(opts); const done = vi.fn(); const { default: P } = await import('@/components/pos/POSPayment.jsx');
   mount(<P cart={[pepsi]} cartTotal={6.5} onPaymentComplete={done} restaurantId="r1" restaurantName="Smoke" orderType="takeaway" posTheme="light" discount={null} restaurant={restaurant} terminal={1} {...(opts.props || {})} />, { restaurant, v2: opts.v2, staff: staff[0] });
-  await flush(100, 2); await tap(/^£10$/); await tap(/^Process/, 120); return done;
+  await flush(100, 2);
+  if (opts.fn?.posValidateCoupon) { await tap(/^(Add )?Coupon$/, 100); const b = [...document.querySelectorAll('[role="dialog"] button')].filter(x => /^Apply$/.test(x.textContent.trim()) && !x.disabled).pop(); fireEvent.click(b); await flush(100, 2); }
+  await tap(/^£10$/); await tap(/^Process/, 120); return done;
 };
 const state = async () => { const { refreshPending } = await import('@/components/pos/POSOfflineSyncBanner.jsx'); let s; const { useOfflineSyncState } = await import('@/components/pos/POSOfflineSyncBanner.jsx'); const See = () => { s = useOfflineSyncState(); return null; }; mount(<See />, {}); await act(async () => { await refreshPending('r1'); }); await flush(20, 1); return s; };
 
@@ -78,12 +80,12 @@ for (const v2 of [true, false]) describe(`a counter sale, ${v2 ? 'new' : 'classi
     expect(done).toHaveBeenCalledTimes(1); expect(said(/Payment complete/)).toHaveLength(1);
   }, 30000);
 
-  it('a discount still waits for the cloud, which may say no', async () => {
-    setCase('discount'); const d = await db(); let no = true; const props = { discount: { amount: 1, reason_code: 'staff', type: 'fixed', value: 1 } };
-    await pay({ v2, props, fn: { posCreateOrder: slow((a) => { if (no) throw refusal('Discount over the limit.'); return { order: a }; }) } });
+  it('a coupon still waits for the cloud, which may say no', async () => {
+    setCase('coupon'); const d = await db(); let no = true; const coupon = { posGetCoupons: () => ({ coupons: [{ id: 'c1', code: 'ONE', discount_type: 'fixed', discount_value: 1 }] }), posValidateCoupon: () => ({ valid: true, coupon_code: 'ONE', discount_amount: 1 }) };
+    await pay({ v2, fn: { ...coupon, posCreateOrder: slow((a) => { if (no) throw refusal('This coupon has been used up.'); return { order: a }; }) } });
     expect(button(NEW)).toBeFalsy(); expect(await d.getAllPendingUnsynced()).toHaveLength(1);      // kept all the same: a power cut now loses nothing
     await act(async () => { answer(); }); await flush(100, 2);
-    expect(document.querySelector('[data-not-saved]').textContent).toContain('Discount over the limit.'); expect(await d.getAllPendingUnsynced()).toEqual([]);
+    expect(document.querySelector('[data-not-saved]').textContent).toContain('This coupon has been used up.'); expect(await d.getAllPendingUnsynced()).toEqual([]);
     no = false; await tap(/^Try again$/, 120); await act(async () => { answer(); }); await flush(100, 2);
     const [a, b] = invoked('posCreateOrder'); expect(b.offline_id).toBe(a.offline_id); await tap(NEW); expect(await d.getAllPendingUnsynced()).toEqual([]);
   }, 30000);

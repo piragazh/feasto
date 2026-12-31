@@ -5,6 +5,8 @@ import { Gift, Loader2, UserRound, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { POS_TOUCH } from '@/lib/posDesign';
 import { useMoney } from '@/lib/MoneyContext';
+import { useCloudCheck } from '@/lib/useCloudCheck';
+import CloudCheckNote from './CloudCheckNote';
 
 /**
  * Loyalty on the till (restaurants with Restaurant.loyalty_v2_enabled).
@@ -18,13 +20,15 @@ import { useMoney } from '@/lib/MoneyContext';
  *
  * Loyalty never blocks a sale: any error just leaves the order without it.
  */
-export default function POSLoyaltyPanel({ restaurantId, cartSubtotal, cartItems = [], isDark, customer, onCustomerChange, onRewardApplied, couponActive, discountActive, isOffline }) {
+export default function POSLoyaltyPanel({ restaurantId, cartSubtotal, cartItems = [], isDark, customer, onCustomerChange, onRewardApplied, onRewardLate, couponActive, discountActive, isOffline }) {
     const { money } = useMoney();
     const [open, setOpen] = useState(false);
     const [phone, setPhone] = useState(customer?.phone || '');
     const [looking, setLooking] = useState(false);
     const [result, setResult] = useState(null);
-    const [applying, setApplying] = useState(null);
+    const [asked, setAsked] = useState(null);
+    const check = useCloudCheck();
+    const applying = check.state ? asked : null;
     const [error, setError] = useState(null);
 
     const btn = isDark
@@ -53,25 +57,29 @@ export default function POSLoyaltyPanel({ restaurantId, cartSubtotal, cartItems 
     };
 
     // A points reward ({ id }) or a full stamp card ({ program_id }).
-    const apply = async (reward) => {
-        const tapId = reward.program_id || reward.id;
-        setApplying(tapId); setError(null);
-        try {
-            const res = await base44.functions.invoke('posLoyalty', {
+    const apply = (reward) => {
+        setAsked(reward.program_id || reward.id); setError(null);
+        const asCoupon = (data) => ({ coupon_code: data.coupon_code, discount_amount: data.discount_amount, loyalty: true, reward_name: data.reward_name });
+        const sayNo = (e) => setError(e?.message || 'Could not apply the reward');
+        check.start({
+            what: 'reward',
+            ask: () => base44.functions.invoke('posLoyalty', {
                 action: 'redeem', restaurant_id: restaurantId, phone: result.phone, subtotal: cartSubtotal, items,
                 ...(reward.program_id ? { program_id: reward.program_id } : { reward_id: reward.id }),
-            });
-            const data = res?.data || {};
-            if (data.error) throw new Error(data.error);
-            onRewardApplied({ coupon_code: data.coupon_code, discount_amount: data.discount_amount, loyalty: true, reward_name: data.reward_name });
-            onCustomerChange({ phone: result.phone, points: data.points_left ?? customer?.points ?? result.available_points, is_new: false });
-            toast.success(`${data.reward_name} applied`);
-            setOpen(false);
-        } catch (e) {
-            setError(e?.message || 'Could not apply the reward');
-        } finally {
-            setApplying(null);
-        }
+            }),
+            got: (res) => {
+                const data = res?.data || {};
+                if (data.error) { sayNo(new Error(data.error)); return; }
+                onRewardApplied(asCoupon(data));
+                onCustomerChange({ phone: result.phone, points: data.points_left ?? customer?.points ?? result.available_points, is_new: false });
+                toast.success(`${data.reward_name} applied`);
+                setOpen(false);
+            },
+            refused: sayNo,
+            left: () => setOpen(false),
+            // The points were spent after the cashier went on without it: give them back.
+            late: (res) => { if (res?.data?.coupon_code) onRewardLate?.(asCoupon(res.data)); },
+        });
     };
 
     const clear = () => { onCustomerChange(null); setResult(null); setPhone(''); };
@@ -102,7 +110,7 @@ export default function POSLoyaltyPanel({ restaurantId, cartSubtotal, cartItems 
                 </button>
             )}
 
-            <Dialog open={open} onOpenChange={setOpen}>
+            <Dialog open={open} onOpenChange={(yes) => { if (!yes) check.leave(); setOpen(yes); }}>
                 <DialogContent className={`max-w-md rounded-2xl ${isDark ? 'bg-[#151720] border-white/[0.06] text-white' : ''}`}>
                     <DialogHeader>
                         <DialogTitle className="flex items-center gap-2"><Gift className="h-4 w-4" /> Loyalty</DialogTitle>
@@ -123,6 +131,8 @@ export default function POSLoyaltyPanel({ restaurantId, cartSubtotal, cartItems 
                             {looking ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Find'}
                         </button>
                     </div>
+
+                    <CloudCheckNote check={check} isDark={isDark} />
 
                     {error && (
                         <div className="flex items-center gap-2 text-xs text-red-400"><AlertCircle className="h-3.5 w-3.5" />{error}</div>
@@ -189,7 +199,7 @@ export default function POSLoyaltyPanel({ restaurantId, cartSubtotal, cartItems 
                                 ))}
                             </div>
 
-                            <button onClick={() => setOpen(false)} className={`w-full ${POS_TOUCH.control} rounded-xl text-sm font-semibold border ${btn}`}>
+                            <button onClick={() => { check.leave(); setOpen(false); }} className={`w-full ${POS_TOUCH.control} rounded-xl text-sm font-semibold border ${btn}`}>
                                 Done
                             </button>
                         </div>

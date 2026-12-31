@@ -61,6 +61,7 @@ export { receiptPaymentLines, receiptTotal };
 export function paidByText(order, money) {
     if (notPaidYet(order)) return order.pay_on ? `To pay on ${order.pay_on}` : 'Not paid yet';
     const card = Number(order.card_amount || 0), cash = Number(order.cash_amount || 0), tip = Number(order.tip_amount || 0);
+    if (Number(order.total) === 0 && Number(order.discount) > 0 && !card && !cash) return 'Nothing to pay';
     const how = card > 0 && cash > 0
         ? `Paid ${money(card)} card + ${money(cash)} cash`
         : `Paid by ${(paidWith(order) || 'cash').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}`;

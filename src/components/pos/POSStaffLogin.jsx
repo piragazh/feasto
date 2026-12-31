@@ -7,6 +7,7 @@ import { usePosV2 } from '@/lib/PosDesignContext';
 import { isNetworkError, isServerFault } from '@/lib/networkStatus';
 import { staffErrorMessage } from '@/lib/function-errors';
 import { withTimeout } from '@/lib/tillOffline';
+import { pinHash as computePinHash } from '@/lib/tillApproval';
 
 /**
  * The server checks the PIN. On a connection that is up but going nowhere the
@@ -17,12 +18,6 @@ const askServer = (payload) => withTimeout(base44.functions.invoke('posVerifySta
 
 /** The server answered, and the answer was no. Only when it did not answer may the copy kept for outages decide. */
 const saidNo = (e) => !isNetworkError(e) && !isServerFault(e);
-
-async function computePinHash(staffId, pin, restaurantId) {
-    const data = new TextEncoder().encode(`${staffId}:${pin}:${restaurantId}`);
-    const hash = await crypto.subtle.digest('SHA-256', data);
-    return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
-}
 
 const ROLES = {
     waiter:        { label: 'Waiter',        color: 'bg-blue-500' },

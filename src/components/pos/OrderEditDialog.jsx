@@ -27,6 +27,10 @@ import { changePendingTableOrder, getCachedMenuItems } from './POSOfflineDB';
 import POSItemCustomization from './POSItemCustomization';
 import POSItemOptionsPanel from './POSItemOptionsPanel';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { usePosStaff } from '@/lib/PosStaffContext';
+import { PERMISSIONS } from '@/lib/posPermissions';
+import { approvalBy, whoDecides } from '@/lib/till-discount';
+import ManagerOverrideDialog from './ManagerOverrideDialog';
 import { PosButton, PosSectionLabel } from './POSUIKit';
 import { Search } from 'lucide-react';
 
@@ -50,6 +54,8 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
     const [saving, setSaving] = useState(false);
     const v2 = usePosV2();
     const [addSearch, setAddSearch] = useState('');
+    const { activeStaffMember, terminal } = usePosStaff();
+    const [askManager, setAskManager] = useState(false);   // the discount is above what this person may give
     const [choosing, setChoosing] = useState(null);   // an item whose size or options are being picked
     // Taken with no connection and not sent yet: it is changed here, on the till.
     const kept = !!order?.kept_on_till;
@@ -68,6 +74,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
             setPendingRemoveIdx(null);
             setSaving(false);
             setChoosing(null);
+            setAskManager(false);
         }
     }, [open, order?.id]);
 
@@ -146,8 +153,17 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
     const discountChanged = Math.abs((discount || 0) - (order?.discount || 0)) > 0.001;
     const canSave = !saving && (!discountChanged || !!discountReasonCode) && (!kept || items.length > 0) && paidChange === 0;
 
-    const handleSaveConfirmed = async () => {
+    // The payment screen asks a manager above the shop's limit. So does this, or Edit
+    // would be the way round it. Taking less off than before asks nobody.
+    const handleSaveConfirmed = () => {
         setConfirmSave(false);
+        const more = discountChanged && discount > Number(order?.discount || 0);
+        const decides = more ? whoDecides(discount, subtotal, restaurant, activeStaffMember) : 'limit';
+        if (!kept && decides === 'manager') setAskManager(true);
+        else save(approvalBy(decides, activeStaffMember));
+    };
+
+    const save = async (approval) => {
         setSaving(true);
         try {
             if (kept) {
@@ -168,6 +184,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
             const res = await base44.functions.invoke('posUpdateOrder', {
                 order_id: order.id,
                 updates,
+                ...(discountChanged ? { discount_approval: approval } : {}),
                 // Attributes the edit in the audit log. Editing items down after
                 // taking payment is a classic under-ring, so who did it matters.
                 staff_session: getStaffSessionToken(order.restaurant_id),
@@ -206,7 +223,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
 
     return (
         <>
-            <Dialog open={open} onOpenChange={onClose}>
+            <Dialog open={open && !askManager} onOpenChange={onClose}>
                 {v2 ? (
                 <DialogContent className="pos-sheet bg-pos-surface border-pos-line text-pos-text max-w-3xl p-0 gap-0 max-h-[92dvh] flex flex-col overflow-hidden">
                     <DialogHeader className="px-6 pt-6 pb-4 border-b border-pos-line">
@@ -421,6 +438,23 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
 
             {choosing && !v2 && (
                 <POSItemCustomization item={choosing} open onClose={() => setChoosing(null)} onConfirm={addChosen} />
+            )}
+
+            {askManager && (
+                <ManagerOverrideDialog
+                    open
+                    onTill="discount"
+                    permission={PERMISSIONS.DISCOUNT_OVER_LIMIT}
+                    permissionLabel={`give ${money(discount)} off this order`}
+                    restaurantId={restaurantId}
+                    actingStaff={activeStaffMember}
+                    context={`${activeStaffMember?.full_name || 'The till'} asked for ${money(discount)} off with Edit`}
+                    orderId={order.id}
+                    amount={discount}
+                    terminal={terminal}
+                    onAuthorized={(_override, manager) => save(approvalBy('manager', manager))}
+                    onClose={() => setAskManager(false)}
+                />
             )}
 
             {/* Confirm save changes */}

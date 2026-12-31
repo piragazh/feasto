@@ -547,6 +547,12 @@ export async function cacheStaffPin(staffId, restaurantId, pinHash, staffInfo) {
     return record;
 }
 
+/** A PIN the server no longer accepts. */
+export async function forgetStaffPin(staffId) {
+    const db = await openDB();
+    await promisify(txStore(db, STORES.STAFF_PINS, 'readwrite').delete(staffId));
+}
+
 export async function getCachedStaffPin(staffId) {
     const db = await openDB();
     const store = txStore(db, STORES.STAFF_PINS);

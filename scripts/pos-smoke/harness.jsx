@@ -25,9 +25,9 @@ class Boundary extends React.Component {
   componentDidCatch(err) { problems.push({ case: current, kind: 'RENDER CRASH', msg: String(err?.stack || err).split('\n').slice(0, 6).join(' | ').slice(0, 900) }); }
   render() { return this.state.err ? <div data-crashed="1">crashed</div> : this.props.children; }
 }
-export function mount(node, { restaurant, v2 = false, staff } = {}) {
+export function mount(node, { restaurant, v2 = false, staff, staffList } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false }, mutations: { retry: false } } });
-  const inner = staff !== undefined ? <PosStaffProvider activeStaffMember={staff} restaurant={restaurant} terminal={1}>{node}</PosStaffProvider> : node;
+  const inner = staff !== undefined ? <PosStaffProvider activeStaffMember={staff} staffList={staffList} restaurant={restaurant} terminal={1}>{node}</PosStaffProvider> : node;
   return render(<QueryClientProvider client={qc}><MoneyProvider restaurant={restaurant}><PosDesignProvider v2={v2}><Boundary>{inner}</Boundary></PosDesignProvider></MoneyProvider></QueryClientProvider>);
 }
 export async function flush(ms = 120, rounds = 2) { for (let i = 0; i < rounds; i++) await act(async () => { await new Promise(r => setTimeout(r, ms)); }); }

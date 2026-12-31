@@ -2,7 +2,12 @@ import React, { useState, useEffect, useRef } from 'react';
 import { base44 } from '@/api/base44Client';
 import { ShieldCheck, X, Delete } from 'lucide-react';
 import { usePosV2 } from '@/lib/PosDesignContext';
+import { usePosStaff } from '@/lib/PosStaffContext';
 import { staffErrorMessage } from '@/lib/function-errors';
+import { askTill, rememberPin } from '@/lib/tillApproval';
+import { useCloudCheck } from '@/lib/useCloudCheck';
+import CloudCheckNote from './CloudCheckNote';
+import { forgetStaffPin } from './POSOfflineDB';
 
 /**
  * Manager override prompt.
@@ -17,6 +22,12 @@ import { staffErrorMessage } from '@/lib/function-errors';
  *
  * Keypad rather than a text field — this is used on a touch terminal, often in a
  * hurry, and a numeric pad is faster and less error-prone than a keyboard.
+ *
+ * onTill: what is approved ('discount') is decided on this till (src/lib/tillApproval.js):
+ * the PIN is checked here, at once and with no internet. The cloud is told straight after,
+ * and onDoubt(approver) is called if it does not accept that PIN any more. It is only
+ * waited for when this till does not know the person, with a way on if no answer comes
+ * (onLeft: they carried on without it).
  */
 export default function ManagerOverrideDialog({
     open,
@@ -31,7 +42,12 @@ export default function ManagerOverrideDialog({
     amount,
     terminal,
     isDark = true,
+    onTill = null,
+    onDoubt,
+    onLeft,
 }) {
+    const { staffList, restaurant } = usePosStaff();
+    const cloud = useCloudCheck();
     const [step, setStep] = useState('number');   // 'number' | 'pin'
     const [staffNumber, setStaffNumber] = useState('');
     const [pin, setPin] = useState('');
@@ -75,6 +91,67 @@ export default function ManagerOverrideDialog({
         else setValue(value.slice(0, -1));
     };
 
+    const askCloud = (pinValue) => base44.functions.invoke('posAuthorizeAction', {
+        restaurant_id: restaurantId,
+        permission,
+        staff_number: staffNumber,
+        pin: pinValue,
+        acting_staff_id: actingStaff?.id,
+        acting_staff_name: actingStaff?.full_name,
+        acting_staff_role: actingStaff?.role,
+        context,
+        order_id: orderId,
+        amount,
+        terminal,
+    }).then((res) => res?.data ?? res);
+
+    const tryAgain = (message, { otherPerson = false } = {}) => {
+        setError(message);
+        setPin('');
+        if (otherPerson) { setStep('number'); setStaffNumber(''); }
+        setChecking(false);
+        submittedRef.current = false;
+    };
+    const refusedBy = (e) => tryAgain(staffErrorMessage(e, 'Could not check that. Try again.'), { otherPerson: (e?.status ?? e?.response?.status) === 403 });
+
+    const decideHere = async (pinValue) => {
+        const here = await askTill({ restaurant, staffList, staffNumber, pin: pinValue, permission });
+        const { person } = here;
+        if (here.answer === 'yes') {
+            // Not waited for. Only a clear no about this person counts: no answer, or an
+            // account that has been signed out, says nothing about the PIN.
+            if (navigator.onLine) {
+                askCloud(pinValue).then((d) => d, (e) => e?.data ?? e?.response?.data).then((data) => {
+                    if (data?.authorized !== false) return;
+                    forgetStaffPin(person.id).catch(() => {});
+                    onDoubt?.({ id: person.id, name: person.full_name });
+                });
+            }
+            onAuthorized?.(null, { id: person.id, name: person.full_name, role: person.role });
+            onClose?.();
+            return;
+        }
+        if (here.answer === 'not_allowed') { tryAgain(`${person.full_name} can\u2019t approve this. Ask a manager.`, { otherPerson: true }); return; }
+        if (here.answer === 'locked') { tryAgain('Too many wrong PINs. Wait 15 minutes, or ask another manager.', { otherPerson: true }); return; }
+        if (!navigator.onLine) {
+            if (here.answer === 'wrong') tryAgain('Incorrect staff number or PIN');
+            else tryAgain('No internet, and this person has not signed in on this till before, so their PIN can\u2019t be checked. Ask a manager who has.', { otherPerson: true });
+            return;
+        }
+        cloud.start({
+            what: onTill,
+            ask: () => askCloud(pinValue),
+            got: (data) => {
+                if (!data?.authorized) { tryAgain(data?.error || 'Not authorised'); return; }
+                rememberPin({ restaurant, staffList, staffId: data.approver?.id, pin: pinValue });
+                onAuthorized?.(data.override, data.approver);
+                onClose?.();
+            },
+            refused: refusedBy,
+            left: () => (onLeft || onClose)?.(),
+        });
+    };
+
     const submit = async (pinValue = pin) => {
         if (step === 'number') {
             if (staffNumber.length < 3) { setError('Enter a staff number'); return; }
@@ -85,35 +162,16 @@ export default function ManagerOverrideDialog({
         if (submittedRef.current) return;
         submittedRef.current = true;
         setChecking(true);
+        if (onTill) { await decideHere(pinValue); return; }
         try {
-            const res = await base44.functions.invoke('posAuthorizeAction', {
-                restaurant_id: restaurantId,
-                permission,
-                staff_number: staffNumber,
-                pin: pinValue,
-                acting_staff_id: actingStaff?.id,
-                acting_staff_name: actingStaff?.full_name,
-                acting_staff_role: actingStaff?.role,
-                context,
-                order_id: orderId,
-                amount,
-                terminal,
-            });
-            const data = res?.data ?? res;
+            const data = await askCloud(pinValue);
             if (data?.authorized) {
                 onAuthorized?.(data.override, data.approver);
                 onClose?.();
-            } else {
-                setError(data?.error || 'Not authorised');
-                setPin('');
-                submittedRef.current = false;
-            }
+            } else tryAgain(data?.error || 'Not authorised');
         } catch (e) {
-            setError(staffErrorMessage(e, 'Could not check that. Try again.'));
-            setPin('');
-            // Right PIN, wrong person: it is another number that is needed.
-            if ((e?.status ?? e?.response?.status) === 403) { setStep('number'); setStaffNumber(''); }
-            submittedRef.current = false;
+            // Right PIN, wrong person (403): it is another number that is needed.
+            refusedBy(e);
         } finally {
             setChecking(false);
         }
@@ -166,6 +224,7 @@ export default function ManagerOverrideDialog({
                     <p className={v2 ? 'pos-tone-danger rounded-xl px-3 py-2 text-sm font-bold text-center mb-3' : 'text-red-400 text-xs text-center mb-3'} role="alert">{error}</p>
                 )}
 
+                {cloud.state && cloud.state.phase !== 'checking' ? <CloudCheckNote check={cloud} isDark={isDark} /> : (
                 <div className={`grid grid-cols-3 ${v2 ? 'gap-2.5' : 'gap-2'}`}>
                     {[1,2,3,4,5,6,7,8,9].map(d => (
                         <button key={d} onClick={() => press(String(d))} disabled={checking}
@@ -186,6 +245,7 @@ export default function ManagerOverrideDialog({
                         {checking ? '…' : step === 'number' ? 'Next' : 'OK'}
                     </button>
                 </div>
+                )}
             </div>
         </div>
     );

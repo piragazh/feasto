@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useMemo } from 'react';
 
+const NOBODY = [];
+
 /**
  * Who is signed in on this till, for any POS component that needs to check a
  * permission (No Sale, taking payment, moving or merging tables) without the
@@ -9,10 +11,10 @@ import React, { createContext, useContext, useMemo } from 'react';
  * there is no provider: activeStaffMember is null, which usePermissionGate
  * treats as "no staff set up" - the same behaviour those screens had before.
  */
-const PosStaffContext = createContext({ activeStaffMember: null, restaurant: null, terminal: 1 });
+const PosStaffContext = createContext({ activeStaffMember: null, staffList: [], restaurant: null, terminal: 1 });
 
-export function PosStaffProvider({ activeStaffMember = null, restaurant = null, terminal = 1, children }) {
-    const value = useMemo(() => ({ activeStaffMember, restaurant, terminal }), [activeStaffMember, restaurant, terminal]);
+export function PosStaffProvider({ activeStaffMember = null, staffList = NOBODY, restaurant = null, terminal = 1, children }) {
+    const value = useMemo(() => ({ activeStaffMember, staffList, restaurant, terminal }), [activeStaffMember, staffList, restaurant, terminal]);
     return <PosStaffContext.Provider value={value}>{children}</PosStaffContext.Provider>;
 }
 

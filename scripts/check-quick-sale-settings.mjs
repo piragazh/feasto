@@ -41,4 +41,7 @@ r = await send({ pos_popular_items: [] }); check('none is allowed: all automatic
 r = await send({ pos_popular_items: 'a1' }); check('anything but a list is refused', r.status === 400 && !saved);
 r = await send({ pos_popular_items: ['a1'] }, { restaurant: 'r2' }); check('another restaurant is refused', r.status === 403 && !saved);
 r = await send({ pos_popular_items: ['a1'] }, { user: null }); check('a stranger is refused', r.status === 401 && !saved);
+r = await send({ cashier_discount_percent: 0 }); check('the discount without a manager: 0 = always asked', r.status === 200 && saved?.cashier_discount_percent === 0);
+r = await send({ cashier_discount_percent: '15' }); check('or a whole percent', r.status === 200 && saved?.cashier_discount_percent === 15);
+for (const bad of [-1, 101, 'x', null, '']) { r = await send({ cashier_discount_percent: bad }); check(`but not ${JSON.stringify(bad)}`, r.status === 400 && !saved); }
 const good = checks.filter(Boolean).length; log(`\n  ${good}/${checks.length} correct`); process.exit(good === checks.length ? 0 : 1);

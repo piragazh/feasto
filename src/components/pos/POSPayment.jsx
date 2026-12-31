@@ -7,6 +7,7 @@ import NumericKeypad, { keypadValue, keypadRaw } from './NumericKeypad';
 import POSDiscountPanel from './POSDiscountPanel';
 import ApplyPromotionDialog from './ApplyPromotionDialog';
 import POSLoyaltyPanel from './POSLoyaltyPanel';
+import { discountNow } from '@/lib/till-discount';
 import { discardPendingOrder, markOrderSynced, newOfflineId, releasePendingOrder } from './POSOfflineDB';
 import { publishCustomerDisplay } from './CustomerDisplay';
 import { printWithCentralizedConfig, hasPrinterForChannel, openCashDrawer } from '@/lib/printUtils';
@@ -215,7 +216,16 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
     // Recompute effective total from cartSubtotal to avoid stale prop
     // Both manual discount and coupon discount are applied
     const couponDiscountAmount = coupon?.discount_amount || 0;
-    const manualDiscountAmount = discount?.amount || 0;
+    // Worked out for the bill as it is now: it was given before an item was added or taken off.
+    const discountHere = discountNow(discount, cartSubtotal, restaurant);
+    const manualDiscountAmount = discountHere?.amount || 0;
+    const approval = manualDiscountAmount > 0 && discountHere.approval ? { discount_approval: discountHere.approval } : {};
+    const outgrown = !!discount && !discountHere;
+    useEffect(() => {
+        if (!outgrown) return;
+        handleRemoveDiscount();
+        toast.warning('The discount was taken off: the order has changed and it is now more than the limit. Add it again.', { duration: 9000 });
+    }, [outgrown]); // eslint-disable-line react-hooks/exhaustive-deps
     const effectiveTotal = Math.max(0, cartSubtotal - manualDiscountAmount - couponDiscountAmount);
 
     // Card terminal config from restaurant
@@ -292,6 +302,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
 
     const totalPaid = payments.reduce((s, p) => s + p.amount, 0);
     const remaining = Math.max(0, amountDue - totalPaid);
+    // A staff meal, or a bill a manager took off altogether: there was no way to finish it.
+    const nothingToPay = cart.length > 0 && amountDue <= 0 && payments.length === 0;
     // Denominations recalculate as the amount owed changes (split payments, part-cash).
     const quickCash = quickCashOptions(remaining, quickCashSteps);
 
@@ -399,6 +411,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
                 bill_total: cartSubtotal,
                 discount: manualDiscountAmount,
                 discount_reason_code: discount?.reason_code || undefined,
+                ...approval,
                 coupon_code: coupon?.coupon_code || undefined,
                 tip_amount: tipAmount,
                 tip_method: tipAmount > 0 ? (dominantTipMethod(paymentSummary) || 'cash') : undefined,
@@ -438,9 +451,10 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
             })),
             subtotal: cartSubtotal,
             delivery_fee: 0,
-            // Manual discount — server re-validates in posCreateOrder
-            discount: discount?.amount || 0,
+            // Decided on this till, with who stood behind it (src/lib/till-discount.js).
+            discount: manualDiscountAmount,
             discount_reason_code: discount?.reason_code || undefined,
+            ...approval,
             // Coupon — server re-validates + increments usage_count in posCreateOrder
             coupon_code: coupon?.coupon_code || undefined,
             total: effectiveTotal,
@@ -500,14 +514,13 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
 
         // The usual sale: the money is taken and there is nothing the server could say
         // no to, so the cashier does not wait for the internet.
-        const hasLimitToCheck = manualDiscountAmount > 0 || !!coupon;
-        if (kept && !hasLimitToCheck) {
+        if (kept && !coupon) {
             orderPlacedRef.current = true;
             sendSaleBehind(sale);
             return { offline: false };
         }
 
-        // A discount, a coupon or a loyalty reward has limits only the server can check
+        // A coupon or a loyalty reward has limits only the server can check
         // (posCreateOrder re-validates it and counts its use), so this one waits.
         //
         // CRITICAL: navigator.onLine only reports whether a network interface is
@@ -608,7 +621,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
      *
      * TILL FIRST. The sale is on this till before it is sent, so New sale is ready at
      * once, whatever the internet is doing (src/lib/tillFirst.js). Only a sale with a
-     * discount, a coupon or a reward waits for the answer, because the server may say
+     * coupon or a reward waits for the answer, because the server may say
      * no: the receipt has printed by then, and the cashier gets a loud error that the
      * sale was NOT saved. Connection problems are not refusals - those sales sync.
      *
@@ -636,7 +649,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
         completingRef.current = true;
         setIsProcessing(true);
 
-        const hasCash = finalPayments.find(p => p.method === 'cash');
+        const hasCash = finalPayments.find(p => p.method === 'cash' && p.amount > 0);
         const totalPaidNow = finalPayments.reduce((s, p) => s + p.amount, 0);
         const changeNow = later ? 0 : Math.max(0, totalPaidNow - amountDue);
 
@@ -909,6 +922,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
             restaurant={restaurant} orderId={existingOrderIds?.[0]} terminal={terminal} isDark={isDark} text={t.text} muted={t.subtext} />
     );
 
+    const finishFree = () => completePayment([{ method: 'cash', amount: 0 }]);
     const itemCount = cart.reduce((n, i) => n + (Number(i.quantity) || 0), 0);
     const changeOwed = Math.max(0, totalPaid - amountDue);
     const startExactCash = () => {
@@ -980,14 +994,14 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
                     <div className="space-y-2">
                         <POSDiscountPanel
                             cartSubtotal={cartSubtotal}
-                            discount={discount}
+                            discount={discountHere}
                             onApply={handleApplyDiscount}
                             onRemove={handleRemoveDiscount}
-                            restaurantId={restaurantId}
+                            restaurant={restaurant}
                             t={t}
                             isDark={isDark}
                             couponActive={!!coupon}
-                            isOffline={isOffline}
+                            terminal={terminal}
                         />
                         {coupon ? (
                             <div className="pos-tone-success flex items-center justify-between gap-2 h-11 px-3 rounded-xl">
@@ -1018,6 +1032,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
                             customer={loyaltyCustomer}
                             onCustomerChange={setLoyaltyCustomer}
                             onRewardApplied={handleApplyCoupon}
+                            onRewardLate={releaseLoyaltyReward}
                             couponActive={!!coupon}
                             discountActive={!!discount}
                             isOffline={isOffline}
@@ -1089,8 +1104,20 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
                     </div>
                 )}
 
+                {nothingToPay && !notSaved && (
+                    <div className="flex-1 min-h-0 flex flex-col">
+                        <div className="pos-tint-green pos-tile-tint mt-5 flex-1 min-h-[120px] flex flex-col items-center justify-center text-center rounded-2xl p-6">
+                            <p className="text-lg font-extrabold text-pos-text">Nothing to pay</p>
+                            <p className="mt-1 text-sm font-semibold pos-tile-ink max-w-sm">The discount covers the whole bill. The drawer stays shut.</p>
+                        </div>
+                        <PosButton variant="primary" size="hero" block className="mt-5" icon={CheckCircle} disabled={blockedForPhoneDetails || isProcessing} onClick={finishFree}>
+                            {isProcessing ? 'Saving…' : 'Finish the sale'}
+                        </PosButton>
+                    </div>
+                )}
+
                 {/* Choosing how to pay */}
-                {!activeMethod && !(notSaved && remaining <= 0) && (
+                {!activeMethod && !nothingToPay && !(notSaved && remaining <= 0) && (
                     <>
                         {tipsEnabled && (
                             <div className="mt-5">
@@ -1258,14 +1285,14 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
                 <div className={`border-t ${t.divider} pt-3 space-y-2`}>
                     <POSDiscountPanel
                         cartSubtotal={cartSubtotal}
-                        discount={discount}
+                        discount={discountHere}
                         onApply={handleApplyDiscount}
                         onRemove={handleRemoveDiscount}
-                        restaurantId={restaurantId}
+                        restaurant={restaurant}
                         t={t}
                         isDark={isDark}
                         couponActive={!!coupon}
-                        isOffline={isOffline}
+                        terminal={terminal}
                     />
 
                     {/* Table bills settle orders that already exist; loyalty is taken on new sales. */}
@@ -1278,6 +1305,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
                             customer={loyaltyCustomer}
                             onCustomerChange={setLoyaltyCustomer}
                             onRewardApplied={handleApplyCoupon}
+                            onRewardLate={releaseLoyaltyReward}
                             couponActive={!!coupon}
                             discountActive={!!discount}
                             isOffline={isOffline}
@@ -1376,8 +1404,14 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
             {/* RIGHT: Payment */}
             <div className={`${t.right} ${POS_RADIUS.panel} border p-4 flex flex-col min-h-0 overflow-y-auto`}>
                 {notSavedNotice}
+                {nothingToPay && !notSaved && (
+                    <div className="flex-1 flex flex-col justify-end gap-4">
+                        <p className={`${t.text} text-lg font-bold text-center`}>Nothing to pay<span className={`${t.subtext} block text-sm font-medium`}>The discount covers the whole bill. The drawer stays shut.</span></p>
+                        <Button onClick={finishFree} disabled={blockedForPhoneDetails || isProcessing} className={`w-full h-16 text-xl font-bold disabled:opacity-40 ${t.cardBtn}`}>{isProcessing ? 'Saving…' : 'Finish the sale'}</Button>
+                    </div>
+                )}
                 {/* Method buttons */}
-                {!activeMethod && !(notSaved && remaining <= 0) && (
+                {!activeMethod && !nothingToPay && !(notSaved && remaining <= 0) && (
                     <>
                         {blockedForPhoneDetails && (
                             <div className="mb-4 p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-sm">
@@ -1752,7 +1786,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
             {/* Payment success view — new design: the change to hand back is the
                 largest thing on the screen, then Reprint / New sale at 56px. Up
                 while the sale saves. New sale is ready as soon as the sale is on
-                this till; with a discount or a coupon it waits for the server, so
+                this till; with a coupon it waits for the server, so
                 a refused sale is never left behind. */}
             {completedOrder && v2 && (
                 <div data-paid className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-6" role="dialog" aria-modal="true" aria-labelledby="pos-paid-title">

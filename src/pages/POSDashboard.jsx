@@ -32,6 +32,7 @@ import ServiceChargeSettings from '@/components/pos/ServiceChargeSettings';
 import useFreshServiceRate from '@/lib/useFreshServiceRate';
 import POSSoundSettings from '@/components/pos/POSSoundSettings.jsx';
 import POSQuickSaleSettings from '@/components/pos/POSQuickSaleSettings.jsx';
+import DiscountLimitSettings from '@/components/pos/DiscountLimitSettings';
 import POSPermissionSettings from '@/components/pos/POSPermissionSettings.jsx';
 import POSStaffMaintenance from '@/components/pos/POSStaffMaintenance.jsx';
 import POSExceptionsReport from '@/components/pos/POSExceptionsReport.jsx';
@@ -571,7 +572,7 @@ export default function POSDashboard() {
     return (
         <MoneyProvider restaurant={restaurant}>
         <PosDesignProvider v2={newDesign}>
-        <PosStaffProvider activeStaffMember={activeStaffMember} restaurant={restaurant} terminal={posNumber || 1}>
+        <PosStaffProvider activeStaffMember={activeStaffMember} staffList={staffList} restaurant={restaurant} terminal={posNumber || 1}>
 <div
             data-pos-root
             data-pos-v2={newDesign ? (isDark ? 'dark' : 'light') : undefined}
@@ -925,6 +926,7 @@ export default function POSDashboard() {
                             <POSSalesScreenSettings restaurantId={restaurant.id} />
                             <POSSoundSettings />
                             <POSQuickSaleSettings restaurantId={restaurant.id} restaurant={restaurant} />
+                            <DiscountLimitSettings restaurantId={restaurant.id} restaurant={restaurant} onSaved={(patch) => setRestaurant(r => ({ ...r, ...patch }))} />
                             <POSPermissionSettings restaurantId={restaurant.id} restaurant={restaurant} />
                             <POSTimeClockSettings restaurantId={restaurant.id} restaurant={restaurant} onSaved={(patch) => setRestaurant(r => ({ ...r, ...patch }))} />
                             <POSWaiterPhonesSettings restaurantId={restaurant.id} />

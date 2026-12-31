@@ -29,6 +29,8 @@ import { Tag, Loader2, XCircle, AlertCircle } from 'lucide-react';
 import { useMoney } from '@/lib/MoneyContext';
 import { usePosV2 } from '@/lib/PosDesignContext';
 import { staffErrorMessage } from '@/lib/function-errors';
+import { useCloudCheck } from '@/lib/useCloudCheck';
+import CloudCheckNote from './CloudCheckNote';
 
 const MAX_COUPONS = 3;
 
@@ -48,7 +50,12 @@ export default function ApplyPromotionDialog({
     const isDark = posTheme === 'dark';
     const v2 = usePosV2();
     const [manualCode, setManualCode] = useState('');
-    const [validating, setValidating] = useState(null); // coupon code being validated
+    const [asking, setAsking] = useState(null);     // the code the cloud is asked about
+    const [saving, setSaving] = useState(false);    // on an order already placed: being saved
+    const check = useCloudCheck();
+    const validating = check.state || saving ? asking : null;
+    // Closed while it is being asked: the cashier goes on without it (useCloudCheck).
+    const close = () => { check.leave(); onClose(); };
     const [error, setError] = useState(null);
 
     const couponLimitReached = appliedCouponCount >= MAX_COUPONS;
@@ -64,51 +71,50 @@ export default function ApplyPromotionDialog({
         staleTime: 30_000, // 30s — short enough to catch usage_limit changes
     });
 
-    const validateAndApply = async (couponCode) => {
+    const validateAndApply = (couponCode) => {
         const code = couponCode.trim().toUpperCase();
-        if (!code) return;
+        if (!code || validating) return;
 
-        setValidating(code);
+        setAsking(code);
         setError(null);
+        const sayNo = (msg) => { setError(msg); toast.error(msg); };
 
-        try {
-            const res = await base44.functions.invoke('posValidateCoupon', {
+        check.start({
+            what: 'coupon',
+            ask: () => base44.functions.invoke('posValidateCoupon', {
                 restaurant_id: restaurantId,
                 coupon_code: code,
                 subtotal: cartSubtotal,
                 customer_phone: customerPhone || undefined,
                 customer_email: customerEmail || undefined,
                 has_manual_discount: hasManualDiscount,
-            });
-
-            const result = res?.data;
-
-            if (!result?.valid) {
-                setError(result?.error || 'Coupon is not valid');
-                toast.error(result?.error || 'Coupon is not valid');
-                return;
-            }
-
-            // On an order already placed this saves it, and may be refused.
-            await onApplyCoupon(result);
-            toast.success(`Coupon ${result.coupon_code} applied: ${money(result.discount_amount)} off`);
-            setManualCode('');
-            setError(null);
-            onClose();
-
-        } catch (err) {
-            const msg = staffErrorMessage(err, 'The coupon could not be checked. Check the connection and try again.');
-            setError(msg);
-            toast.error(msg);
-        } finally {
-            setValidating(null);
-        }
+            }),
+            got: async (res) => {
+                const result = res?.data;
+                if (!result?.valid) { sayNo(result?.error || 'Coupon is not valid'); return; }
+                setSaving(true);
+                try {
+                    // On an order already placed this saves it, and may be refused.
+                    await onApplyCoupon(result);
+                    toast.success(`Coupon ${result.coupon_code} applied: ${money(result.discount_amount)} off`);
+                    setManualCode('');
+                    setError(null);
+                    onClose();
+                } catch (err) {
+                    sayNo(staffErrorMessage(err, 'The coupon could not be added. Check the connection and try again.'));
+                } finally {
+                    setSaving(false);
+                }
+            },
+            refused: (err) => sayNo(staffErrorMessage(err, 'The coupon could not be checked. Check the connection and try again.')),
+            left: onClose,
+        });
     };
 
     const handleManualApply = () => validateAndApply(manualCode);
 
     return (
-        <Dialog open={open} onOpenChange={onClose}>
+        <Dialog open={open} onOpenChange={close}>
             <DialogContent className={v2 ? 'pos-sheet bg-pos-surface border-pos-line text-pos-text max-w-lg p-6' : `${isDark ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'} max-w-lg`}>
                 <DialogHeader>
                     <DialogTitle className={`${isDark ? 'text-white' : 'text-gray-900'} flex items-center gap-2`}>
@@ -172,6 +178,8 @@ export default function ApplyPromotionDialog({
                         </p>
                     )}
                 </div>
+
+                <CloudCheckNote check={check} isDark={isDark} />
 
                 {/* Eligible coupon list */}
                 <div className="mt-3">
@@ -239,7 +247,7 @@ export default function ApplyPromotionDialog({
                 </div>
 
                 <DialogFooter>
-                    <Button variant="outline" onClick={onClose} className={isDark ? 'bg-gray-700 border-gray-600 text-white' : 'bg-gray-100 border-gray-300 text-gray-900'}>
+                    <Button variant="outline" onClick={close} className={isDark ? 'bg-gray-700 border-gray-600 text-white' : 'bg-gray-100 border-gray-300 text-gray-900'}>
                         Cancel
                     </Button>
                 </DialogFooter>

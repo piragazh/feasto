@@ -60,8 +60,8 @@ export const PERMISSION_GROUPS = [
     {
         group: 'Discounts',
         items: [
-            { key: PERMISSIONS.DISCOUNT_APPLY, label: 'Apply a discount', desc: 'Up to the manager limit' },
-            { key: PERMISSIONS.DISCOUNT_OVER_LIMIT, label: 'Discount above the limit', desc: 'Exceed the 20% / £20 manager cap' },
+            { key: PERMISSIONS.DISCOUNT_APPLY, label: 'Apply a discount', desc: 'Up to the limit set under Discounts, without a manager' },
+            { key: PERMISSIONS.DISCOUNT_OVER_LIMIT, label: 'Discount above the limit', desc: 'Give any discount, approve one for someone else, or take off a service charge' },
             { key: PERMISSIONS.COUPON_APPLY, label: 'Apply a coupon', desc: 'Redeem a promotional code' },
         ],
     },
