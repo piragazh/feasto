@@ -1,7 +1,6 @@
-import { formatMoney } from '@/lib/money';
 import { needsPicture, pictureLine, VALUE_MARK } from '@/lib/printer-picture';
 import { PRINTER_TEXT_INIT, encodePrinterText } from '@/lib/printer-text';
-import { receiptPaymentLines, receiptTotal } from '@/lib/receipt-payment';
+import { ticketBytes } from '@/lib/ticket-bytes';
 // Bluetooth Thermal Printer Service
 // Supports dual printers (A/B), heartbeat monitoring, auto-reconnect
 
@@ -260,166 +259,15 @@ export class PrinterService {
     }
 
     // ── Printing ──────────────────────────────────────────────────────────
+    // The same ticket as every other printer (ticket-bytes.js). This had a layout of its
+    // own, which ignored the text size and printed less than the others.
     async printReceipt(order, restaurant, config) {
         if (!config.bluetooth_printer) throw new Error('No printer configured.');
         this.setCommandSet(config.command_set);
-        const cmd = this.getCommands();
-        // Kitchen tickets are item-focused and never show prices/totals/payment.
-        const isKitchen = config.role === 'kitchen';
-        this.columns = config.printer_width === '80mm' ? 48 : 32;
-
         if (!this.isConnected()) {
             await this.connect(config.bluetooth_printer, true);
         }
-
-        await this.sendCommand(cmd.init);
-        await this.sendCommand(new Uint8Array(PRINTER_TEXT_INIT));
-        await this.sendCommand(cmd.alignCenter);
-
-        if (config.show_logo && restaurant?.logo_url) {
-            try { await this.printImage(restaurant.logo_url); } catch {}
-        }
-
-        await this.sendCommand(cmd.boldOn);
-        await this.sendText(`${restaurant?.name || 'KITCHEN ORDER'}\n`);
-        await this.sendCommand(cmd.boldOff);
-        await this.sendCommand(cmd.normal);
-
-        if (restaurant?.address && config.template !== 'compact') {
-            await this.sendText(`${restaurant.address}\n`);
-        }
-
-        await this.sendCommand(cmd.alignLeft);
-        await this.sendText('================================\n');
-
-        if (config.header_text) {
-            await this.sendText(`${config.header_text}\n`);
-            await this.sendText('================================\n');
-        }
-
-        if (config.show_order_number) {
-            await this.sendCommand(cmd.boldOn);
-            await this.sendCommand(cmd.alignCenter);
-            if (config.template === 'itemized') await this.sendCommand(cmd.doubleHeight);
-            const orderNum = order.order_number || `#${order.id.slice(-6)}`;
-            await this.sendText(`ORDER ${orderNum}\n`);
-            await this.sendCommand(cmd.normal);
-            await this.sendCommand(cmd.boldOff);
-            await this.sendCommand(cmd.alignLeft);
-        }
-
-        if (config.template !== 'compact') {
-            await this.sendText(`${new Date(order.created_date || Date.now()).toLocaleString()}\n`);
-        }
-        const orderTypeLabel = order.order_type
-            ? order.order_type.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
-            : (order.order_source === 'pos' ? 'POS' : order.order_source === 'kiosk' ? 'Kiosk' : 'Delivery');
-        await this.sendText(`Type: ${orderTypeLabel}\n`);
-        if (order.table_number) await this.sendText(`TABLE: ${order.table_number}\n`);
-        await this.sendText('--------------------------------\n');
-
-        if (config.show_customer_details && config.template !== 'compact') {
-            await this.sendCommand(cmd.boldOn);
-            await this.sendText('Customer:\n');
-            await this.sendCommand(cmd.boldOff);
-            await this.sendText(`${order.guest_name || order.created_by || 'N/A'}\n`);
-            if (order.phone) await this.sendText(`Tel: ${order.phone}\n`);
-            if (order.delivery_address) await this.sendText(`${order.delivery_address}\n`);
-            await this.sendText('--------------------------------\n');
-        }
-
-        const lineWidth = config.printer_width === '80mm' ? 48 : 32;
-
-        if (isKitchen) {
-            await this.sendCommand(cmd.alignCenter);
-            await this.sendCommand(cmd.boldOn);
-            await this.sendText('*** KITCHEN TICKET ***\n');
-            await this.sendCommand(cmd.boldOff);
-            await this.sendCommand(cmd.alignLeft);
-        }
-
-        for (const item of (order.items || [])) {
-            if (isKitchen) {
-                // Kitchen tickets: no price, larger text — what to make, not what it costs.
-                await this.sendCommand(cmd.boldOn);
-                await this.sendCommand(cmd.doubleHeight);
-                await this.sendText(`${item.quantity}x ${item.name}\n`);
-                await this.sendCommand(cmd.normal);
-                await this.sendCommand(cmd.boldOff);
-            } else if (config.template === 'itemized') {
-                await this.sendCommand(cmd.boldOn);
-                await this.sendText(`${item.quantity}x ${item.name}\n`);
-                await this.sendCommand(cmd.boldOff);
-                await this.sendText(`    ${formatMoney(((item.price || 0) * item.quantity), restaurant)}\n`);
-            } else {
-                const itemName = `${item.quantity}x ${item.name}`;
-                const price = `${formatMoney(((item.price || 0) * item.quantity), restaurant)}`;
-                const padding = lineWidth - itemName.length - price.length;
-                await this.sendText(`${itemName}${' '.repeat(Math.max(1, padding))}${price}\n`);
-            }
-            if ((config.template === 'detailed' || config.template === 'itemized' || isKitchen) && item.customizations) {
-                for (const [key, value] of Object.entries(item.customizations)) {
-                    if (typeof value !== 'object') await this.sendText(`  ${key}: ${value}\n`);
-                }
-            }
-            // "No onions": the same line the other printer routes print.
-            const note = typeof item.specialInstructions === 'string' ? item.specialInstructions.trim() : '';
-            if (note) await this.sendText(`  >> ${note}\n`);
-        }
-
-        await this.sendText('================================\n');
-
-        if (!isKitchen) {
-            if (config.template !== 'compact') {
-                const subtotal = `${formatMoney((order.subtotal || 0), restaurant)}`;
-                await this.sendText(`Subtotal:${' '.repeat(Math.max(1, lineWidth - 9 - subtotal.length))}${subtotal}\n`);
-                if ((order.delivery_fee || 0) > 0) {
-                    const fee = `${formatMoney(order.delivery_fee, restaurant)}`;
-                    await this.sendText(`Delivery:${' '.repeat(Math.max(1, lineWidth - 9 - fee.length))}${fee}\n`);
-                }
-                if ((order.discount || 0) > 0) {
-                    const disc = `-${formatMoney(order.discount, restaurant)}`;
-                    await this.sendText(`Discount:${' '.repeat(Math.max(1, lineWidth - 9 - disc.length))}${disc}\n`);
-                }
-            }
-
-            const pay = receiptTotal(order);
-            if (pay.service > 0) {
-                const charge = formatMoney(pay.service, restaurant);
-                await this.sendText(`${pay.label}${' '.repeat(Math.max(1, lineWidth - pay.label.length - charge.length))}${charge}\n`);
-            }
-            await this.sendCommand(cmd.boldOn);
-            if (config.template === 'itemized') await this.sendCommand(cmd.doubleHeight);
-            const total = `${formatMoney(pay.total, restaurant)}`;
-            await this.sendText(`TOTAL:${' '.repeat(Math.max(1, lineWidth - 6 - total.length))}${total}\n`);
-            await this.sendCommand(cmd.normal);
-            await this.sendCommand(cmd.boldOff);
-
-            // How it was paid, the same lines as every other receipt (receipt-payment.js).
-            for (const [label, amount, bold] of config.template === 'minimal' ? [] : receiptPaymentLines(order, config.show_cash_details !== false)) {
-                if (label === '---') { await this.sendText('--------------------------------\n'); continue; }
-                const value = amount == null ? '' : formatMoney(amount, restaurant);
-                if (bold) await this.sendCommand(cmd.boldOn);
-                await this.sendText(value ? `${label}${' '.repeat(Math.max(1, lineWidth - label.length - value.length))}${value}\n` : `${label}\n`);
-                if (bold) await this.sendCommand(cmd.boldOff);
-            }
-        }
-        if (order.notes) {
-            await this.sendText('--------------------------------\n');
-            await this.sendText(`Notes: ${order.notes}\n`);
-        }
-
-        if (config.footer_text && !isKitchen) {
-            await this.sendText('================================\n');
-            await this.sendCommand(cmd.alignCenter);
-            await this.sendText(`${config.footer_text}\n`);
-            await this.sendCommand(cmd.alignLeft);
-        }
-
-        await this.sendText('================================\n');
-        await this.sendCommand(cmd.alignCenter);
-        await this.sendText('Thank you!\n\n\n');
-        await this.sendCommand(cmd.cut);
+        await this.sendCommand(await ticketBytes(order, restaurant, { ...config, printer_width: config.printer_width || '58mm' }));
         return true;
     }
 
@@ -450,40 +298,6 @@ export class PrinterService {
                 ? pictureLine(l.replace(/\n$/, '').replace(/^(.*\S) {2,}(\S.*)$/, `$1${VALUE_MARK}$2`), { columns: this.columns || 32 })
                 : l);
         }
-    }
-
-    async printImage(imageUrl) {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        await new Promise((resolve, reject) => {
-            img.onload = resolve;
-            img.onerror = reject;
-            img.src = imageUrl;
-        });
-        const canvas = document.createElement('canvas');
-        const maxWidth = 384;
-        const scale = Math.min(1, maxWidth / img.width);
-        canvas.width = Math.floor(img.width * scale);
-        canvas.height = Math.floor(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const bitmap = [];
-        for (let y = 0; y < canvas.height; y++) {
-            for (let x = 0; x < canvas.width; x += 8) {
-                let byte = 0;
-                for (let bit = 0; bit < 8; bit++) {
-                    const px = (y * canvas.width + x + bit) * 4;
-                    const brightness = (imageData.data[px] + imageData.data[px + 1] + imageData.data[px + 2]) / 3;
-                    if (brightness < 128) byte |= (1 << (7 - bit));
-                }
-                bitmap.push(byte);
-            }
-        }
-        const widthBytes = Math.ceil(canvas.width / 8);
-        const cmd = new Uint8Array([0x1D, 0x76, 0x30, 0x00, widthBytes & 0xFF, (widthBytes >> 8) & 0xFF, canvas.height & 0xFF, (canvas.height >> 8) & 0xFF, ...bitmap]);
-        await this.sendCommand(cmd);
-        await this.sendText('\n');
     }
 
     // ── Test print ────────────────────────────────────────────────────────

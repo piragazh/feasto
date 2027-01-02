@@ -7,6 +7,9 @@ import { Plus, Minus, Trash2, AlertTriangle, Loader2 } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { useQuery } from '@tanstack/react-query';
+import { itemsSignature } from '@/lib/kds-board';
+import { printKitchenNotice } from '@/lib/printUtils';
+import { sayMissedTickets } from '@/lib/missedTickets';
 import { toast } from 'sonner';
 import {
     AlertDialog, AlertDialogAction, AlertDialogCancel,
@@ -163,12 +166,22 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
         else save(approvalBy(decides, activeStaffMember));
     };
 
+    // A kitchen that works from paper has the old ticket. What it should make now.
+    const tellKitchen = (now) => {
+        const before = order;
+        if (itemsSignature({ items: now }) === itemsSignature(before)) return;
+        const ticket = { ...before, items: now };
+        printKitchenNotice(ticket, restaurant, 'CHANGED')
+            .then((r) => sayMissedTickets(r, { order: { ...ticket, ticket_banner: 'CHANGED' }, restaurant, channel: 'pos_order' }));
+    };
+
     const save = async (approval) => {
         setSaving(true);
         try {
             if (kept) {
                 await changePendingTableOrder(order.offline_id, { items });
                 toast.success('Order changed. It will sync when the connection returns.');
+                tellKitchen(items);
                 onUpdate();
                 onClose();
                 return;
@@ -200,6 +213,7 @@ export default function OrderEditDialog({ order, open, onClose, onUpdate, restau
             if (Number.isFinite(savedTotal) && Math.abs(savedTotal - total) > 0.005) {
                 toast.warning(`Order updated. It now comes to ${money(savedTotal)}, not ${money(total)}: a price on the menu has changed.`, { duration: 12000 });
             } else toast.success('Order updated');
+            tellKitchen(items);
             onUpdate();
             onClose();
         } catch (error) {

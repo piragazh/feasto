@@ -11,6 +11,9 @@ import { discountNow } from '@/lib/till-discount';
 import { discardPendingOrder, markOrderSynced, newOfflineId, releasePendingOrder } from './POSOfflineDB';
 import { publishCustomerDisplay } from './CustomerDisplay';
 import { printWithCentralizedConfig, hasPrinterForChannel, openCashDrawer } from '@/lib/printUtils';
+import { hasParcelPrinter, parcelTickedFor } from '@/lib/printer-routing';
+import { sayMissedTickets } from '@/lib/missedTickets';
+import ParcelTick from './ParcelTick';
 import { isNetworkError, isServerFault } from '@/lib/networkStatus';
 import { isTimedOut } from '@/lib/tillOffline';
 import { keepSale, postOrder, sendSaleBehind } from '@/lib/tillFirst';
@@ -247,6 +250,11 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
     const [completedOrder, setCompletedOrder] = useState(null);
     const [reprinting, setReprinting] = useState(false);
     const canReprint = hasPrinterForChannel(restaurant, 'pos_order');
+    // A copy for the parcel counter's own printer, for this sale only. Not on a table's
+    // bill: that food was made long ago.
+    const canParcel = hasParcelPrinter(restaurant) && !skipOrderCreation;
+    const [parcelChoice, setParcelChoice] = useState(null);   // null = as the shop has it for this kind of order
+    const parcel = canParcel && (parcelChoice ?? parcelTickedFor(restaurant, orderType));
     // Set the moment a sale starts completing. A second tap on "Process" (easy on
     // a touchscreen, and the screen stays up while the order saves) must never
     // ring the same sale twice - two orders, two receipts, two drawer kicks.
@@ -572,11 +580,16 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
             };
             result = await printWithCentralizedConfig(printOrder, restaurant, 'pos_order', undefined, {
                 openCashDrawer: openDrawer,
+                parcel,
                 // The kitchen had its ticket when the order was sent to the table.
                 ...(skipOrderCreation ? { role: 'receipt' } : {}),
             });
+            // The receipt came out and the kitchen's or the parcel counter's did not:
+            // nobody was told, and the food was never made.
+            sayMissedTickets(result, { order: printOrder, restaurant, channel: 'pos_order' });
             // No printer set up at all is a choice, not a fault to report on every sale.
-            if (result.printed.length === 0 && (result.failed.length > 0 || restaurant?.printer_config?.centralized_printers?.length > 0)) {
+            const noReceipt = result.failed.some(f => f.role === 'receipt') && !result.printed.some(p => p.role === 'receipt');
+            if (noReceipt || (result.printed.length === 0 && result.failed.length === 0 && restaurant?.printer_config?.centralized_printers?.length > 0)) {
                 console.error('[POS-PRINT] Receipt auto-print failed after payment:', result.failed, { restaurantId, orderTotal: effectiveTotal });
                 toast.error(receiptFailedText({ online: navigator.onLine, inApp: isNativePrintApp(), later: orderData.pay_on && orderData.payment_status === 'pending_payment' }), { duration: 6000 });
             }
@@ -1069,6 +1082,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
                         {tipAmount > 0 && <p className="mt-2 text-sm font-semibold text-pos-muted">Includes {money(tipAmount)} tip</p>}
                         {serviceCharge > 0 && <p className="mt-2 text-sm font-semibold text-pos-muted">Includes {money(serviceCharge)} service charge</p>}
                     </div>
+                    {canParcel && (remaining > 0 || nothingToPay) && <ParcelTick v2 on={parcel} onChange={setParcelChoice} disabled={isProcessing} />}
                     {payments.length > 0 && remaining <= 0 && changeOwed > 0.005 && (
                         <div className="pos-tone-success rounded-2xl px-5 py-3 text-right">
                             <p className="text-xs font-extrabold uppercase tracking-wider">Change due</p>
@@ -1404,6 +1418,7 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
             {/* RIGHT: Payment */}
             <div className={`${t.right} ${POS_RADIUS.panel} border p-4 flex flex-col min-h-0 overflow-y-auto`}>
                 {notSavedNotice}
+                {canParcel && !activeMethod && (remaining > 0 || nothingToPay) && <div className="mb-3 flex-shrink-0"><ParcelTick block isDark={isDark} on={parcel} onChange={setParcelChoice} disabled={isProcessing} /></div>}
                 {nothingToPay && !notSaved && (
                     <div className="flex-1 flex flex-col justify-end gap-4">
                         <p className={`${t.text} text-lg font-bold text-center`}>Nothing to pay<span className={`${t.subtext} block text-sm font-medium`}>The discount covers the whole bill. The drawer stays shut.</span></p>
@@ -1609,6 +1624,8 @@ export default function POSPayment({ cart: cartProp, cartTotal: cartTotalProp, s
                             </>)}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
+                    {/* Here too: a quick sale opens this at once, over the tick on the screen behind it. */}
+                    {canParcel && <ParcelTick block v2={v2} isDark={isDark} on={parcel} onChange={setParcelChoice} />}
                     <AlertDialogFooter>
                         <AlertDialogCancel className={t.cancelDlg}>Go Back</AlertDialogCancel>
                         <AlertDialogAction onClick={() => { setShowCashConfirm(false); addPayment('cash', numericInput); }} className={`bg-green-600 hover:bg-green-700 text-white ${t.cta}`}>

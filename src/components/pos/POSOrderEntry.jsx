@@ -39,6 +39,7 @@ import { addKey, findByNumber, readEntry } from '@/lib/item-number';
 import { keepRank, keptRank, popularItems, rankBySales } from '@/lib/pos-popular';
 import { cacheMenuItems, getCachedMenuItems, cacheRestaurant, getCachedRestaurant, setCacheMeta, newOfflineId, cacheOpenTableOrders, getCachedOpenTableOrders } from './POSOfflineDB';
 import { printKitchenTicket } from '@/lib/printUtils';
+import { sayMissedTickets } from '@/lib/missedTickets';
 import { isConnectionProblem } from '@/lib/tillOffline';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import { usePosStaff } from '@/lib/PosStaffContext';
@@ -678,16 +679,14 @@ export default function POSOrderEntry({ restaurantId, cart, onAddItem, onRemoveI
             // A printed ticket for the kitchen, where a kitchen printer is set up.
             const categories = new Map(menuItems.map(m => [m.id, m.category]));
             const sendToKitchenPrinter = async (saved) => {
-                const { printed, failed } = await printKitchenTicket({
+                const ticket = {
                     ...orderData,
                     id: saved?.id || orderData.offline_id,
                     order_number: saved?.order_number || orderData.order_number,
                     created_date: new Date().toISOString(),
                     items: orderData.items.map(i => ({ ...i, category: categories.get(i.menu_item_id) })),
-                }, restaurant);
-                if (failed.length > 0) {
-                    toast.error(`The kitchen ticket for ${table.table_number} did not print${printed.length ? ' on every printer' : ''}: ${failed[0].error}. Tell the kitchen.`, { duration: 10000 });
-                }
+                };
+                sayMissedTickets(await printKitchenTicket(ticket, restaurant), { order: ticket, restaurant, channel: 'pos_order' });
             };
             // Till first (src/lib/tillFirst.js): on this till and on its table before it is
             // sent, so the kitchen has its ticket and the cashier the next customer,

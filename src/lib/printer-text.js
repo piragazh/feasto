@@ -59,3 +59,7 @@ function printerTextWidth(str) {
 // ── END PRINTER TEXT ─────────────────────────────────────────────────────────
 
 export { PRINTER_TEXT_INIT, encodePrinterText, printerTextWidth };
+
+const FROM_CP437 = new Map(Object.entries(CP437).map(([ch, code]) => [code, ch]));
+/** A printer byte as the character it prints, for a ticket shown on screen. */
+export const printedChar = (code) => (code < 0x7F ? String.fromCharCode(code) : FROM_CP437.get(code) || '?');

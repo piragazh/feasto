@@ -7,8 +7,9 @@
  * source of truth for printer configuration. Every printer entry has:
  *   - connection_type: 'android_app' | 'qz_tray' | 'network' | 'bluetooth'
  *                      ('usb' is a legacy value - only the Android app can print over USB)
- *   - role:            'receipt' | 'kitchen'   (kitchen tickets omit prices)
+ *   - role:            'receipt' | 'kitchen' (no prices) | 'parcel' (only orders ticked for it)
  *   - assigned_channels: any of 'online_order' | 'pos_order' | 'kiosk_order'
+ * Who gets what: printer-routing.js. How it looks: ticket-look.js, ticket-bytes.js.
  * See CentralizedPrinterSettings.jsx for the settings UI that manages this
  * array (used both from the Restaurant Dashboard "Printers" tab and from
  * POS Settings — there is only one printer list, not two).
@@ -17,6 +18,9 @@
  * printWithCentralizedConfig() BROADCASTS to every enabled printer assigned
  * to the resolved channel — so a receipt printer and a kitchen printer can
  * both be assigned to 'pos_order' and both get a copy automatically.
+ *
+ * Different printers print at the same time, so one that is switched off does not
+ * hold up the kitchen's ticket; two tickets for the same printer wait their turn.
  *
  * A kitchen printer can be tied to one kitchen station (station_id, the stations
  * the kitchen screens use): it then prints only the lines that station makes.
@@ -37,9 +41,12 @@ import { base44 } from '@/api/base44Client';
 import { getCachedMenuItems } from '@/components/pos/POSOfflineDB';
 import { orderAllergenSummary } from '@/lib/allergen-logic';
 import qzTrayService from '@/lib/qzTrayService';
-import { buildCashDrawerBytes, buildReceiptBytes } from '@/lib/escpos';
+import { buildCashDrawerBytes } from '@/lib/escpos';
 import { isNativePrintApp, resolveNativeTarget, nativePrintRaw, nativeOpenDrawer } from '@/lib/nativePrint';
-import { needsPicture } from '@/lib/printer-picture';
+import { PARCEL, printerRole, printersFor } from '@/lib/printer-routing';
+import { printedLook } from '@/lib/ticket-look';
+import { ticketBytes } from '@/lib/ticket-bytes';
+import { kitchenStage } from '@/lib/kds-board';
 import { lineStations, normaliseStations } from '@/lib/kds-stations';
 
 // Only two physical Bluetooth radios/services exist in this app (Web Bluetooth
@@ -49,20 +56,6 @@ import { lineStations, normaliseStations } from '@/lib/kds-stations';
 // network printer occupying an earlier array index could push a real
 // bluetooth printer past the 2 available hardware slots.
 const BT_SLOTS = [printerManager.printerA, printerManager.printerB];
-
-/**
- * Resolve the effective printer channel — kiosk falls back to online_order
- * if no kiosk_order printer is explicitly configured.
- */
-function resolveChannel(channel, printers) {
-    if (
-        channel === 'kiosk_order' &&
-        !printers.some(p => (p.assigned_channels || []).includes('kiosk_order'))
-    ) {
-        return 'online_order';
-    }
-    return channel;
-}
 
 /**
  * Build the per-printer receipt config. Merges defaults → legacy global
@@ -75,8 +68,6 @@ function buildPerPrinterConfig(globalCfg, printerConfig) {
         printer_width: globalCfg.printer_width,
         command_set: globalCfg.command_set,
         template: globalCfg.template,
-        font_size: globalCfg.font_size,
-        show_logo: globalCfg.show_logo,
         show_order_number: globalCfg.show_order_number,
         show_customer_details: globalCfg.show_customer_details,
         header_text: globalCfg.header_text,
@@ -85,20 +76,20 @@ function buildPerPrinterConfig(globalCfg, printerConfig) {
     return {
         printer_width: printerConfig.printer_width || legacy.printer_width || '80mm',
         command_set: printerConfig.command_set || legacy.command_set || 'esc_pos',
-        template: printerConfig.template || legacy.template || 'standard',
-        font_size: printerConfig.font_size || legacy.font_size || 'medium',
-        show_logo: printerConfig.show_logo !== undefined ? printerConfig.show_logo : (legacy.show_logo !== false),
+        ...printedLook({ ...printerConfig, template: printerConfig.template || legacy.template }),
         show_order_number: printerConfig.show_order_number !== undefined ? printerConfig.show_order_number : (legacy.show_order_number !== false),
         show_customer_details: printerConfig.show_customer_details !== undefined ? printerConfig.show_customer_details : (legacy.show_customer_details !== false),
         header_text: printerConfig.header_text !== undefined ? printerConfig.header_text : (legacy.header_text || ''),
         footer_text: printerConfig.footer_text !== undefined ? printerConfig.footer_text : (legacy.footer_text || ''),
+        qr_text: printerConfig.qr_text || '',
+        qr_label: printerConfig.qr_label || '',
         bluetooth_printer: printerConfig.bluetooth_printer || null,
         show_cash_details: printerConfig.show_cash_details !== undefined ? printerConfig.show_cash_details : (globalCfg.show_cash_details !== false),
         // Honour the "Allergen Warnings" option, which nothing read before.
         show_allergens: printerConfig.custom_show_allergens !== undefined
             ? printerConfig.custom_show_allergens
             : (globalCfg.custom_show_allergens === true),
-        role: printerConfig.role || 'receipt',
+        role: printerRole(printerConfig),
         ...(printerConfig.role === 'kitchen' && printerConfig.station_id ? { station_id: printerConfig.station_id } : {}),
     };
 }
@@ -180,20 +171,10 @@ function resolveBtService(printers, printerConfig) {
     return BT_SLOTS[btIndex];
 }
 
-/**
- * Print on this tablet through the MealDrop POS Android app. Returns the
- * resolved target, or null when this is a Network printer the app does not
- * know about (the caller then sends it to the print-agent queue instead).
- */
-async function printViaNativeApp(order, restaurant, printerConfig, globalCfg, openCashDrawer = false) {
-    const resolved = await resolveNativeTarget(printerConfig);
-    if (!resolved.matched && (printerConfig.connection_type === 'network') && printerConfig.network_ip) {
-        return null;
-    }
-    const cfg = buildPerPrinterConfig(globalCfg, printerConfig);
-    const receipt = buildReceiptBytes(order, restaurant, cfg);
-    await nativePrintRaw(openCashDrawer ? withDrawerFirst(receipt) : receipt, resolved.target);
-    return resolved;
+/** This printer's copy as printer bytes, with the drawer kick in front of it when asked. */
+async function copyFor(order, restaurant, printerConfig, globalCfg, openCashDrawer = false) {
+    const ticket = await ticketBytes(order, restaurant, buildPerPrinterConfig(globalCfg, printerConfig));
+    return openCashDrawer ? withDrawerFirst(ticket) : ticket;
 }
 
 async function printViaQz(order, restaurant, printerConfig, globalCfg, openCashDrawer = false) {
@@ -204,9 +185,7 @@ async function printViaQz(order, restaurant, printerConfig, globalCfg, openCashD
     if (!qzTrayService.isConnected()) {
         throw new Error(qzTrayService.getStatus().lastError || 'QZ Tray is not connected');
     }
-    const cfg = buildPerPrinterConfig(globalCfg, printerConfig);
-    const receipt = buildReceiptBytes(order, restaurant, cfg);
-    await qzTrayService.print(printerConfig.qz_printer_name, openCashDrawer ? withDrawerFirst(receipt) : receipt);
+    await qzTrayService.print(printerConfig.qz_printer_name, await copyFor(order, restaurant, printerConfig, globalCfg, openCashDrawer));
 }
 
 async function printViaBluetooth(order, restaurant, printerConfig, globalCfg, printers) {
@@ -233,11 +212,10 @@ async function printViaBluetooth(order, restaurant, printerConfig, globalCfg, pr
 async function printViaNetwork(order, restaurant, printerConfig, globalCfg, { openCashDrawer = false, drawerOnly = false } = {}) {
     if (!printerConfig.network_ip) throw new Error('Printer IP not configured');
     const cfg = buildPerPrinterConfig(globalCfg, printerConfig);
-    // Tamil and Sinhala are drawn here, with this device's fonts: the server and
-    // the print agent would print "?" for every letter.
-    if (!drawerOnly && needsPicture(JSON.stringify([order, restaurantPayload(restaurant), cfg.header_text, cfg.footer_text]))) {
-        cfg.raw_base64 = toBase64(buildReceiptBytes(order, restaurant, cfg));
-    }
+    // Laid out here, like every other route. The server and the print agent have an
+    // older layout of their own (no text size, logo, parcel ticket), and print "?"
+    // for Tamil and Sinhala, which are drawn with this device's fonts.
+    if (!drawerOnly) cfg.raw_base64 = toBase64(await ticketBytes(order, restaurant, cfg));
 
     try {
         const res = await base44.functions.invoke('networkPrint', {
@@ -279,60 +257,35 @@ async function printViaNetwork(order, restaurant, printerConfig, globalCfg, { op
     return 'agent_queue';
 }
 
-/**
- * Printers that should get this order: assigned to the channel, else the first enabled one.
- * role: only printers with that role. A kitchen ticket never falls back to another printer.
- */
-function matchPrintersForChannel(printers, channel, role = null) {
-    if (role) {
-        const list = role === 'kitchen'
-            ? printers.filter(p => p.enabled !== false && (p.assigned_channels || []).includes(resolveChannel(channel, printers)))
-            : matchPrintersForChannel(printers, channel);
-        return list.filter(p => (p.role || 'receipt') === role);
-    }
-    const effectiveChannel = resolveChannel(channel, printers);
-    const matched = printers.filter(p => p.enabled !== false && (p.assigned_channels || []).includes(effectiveChannel));
-    if (matched.length > 0) return matched;
-    const anyEnabled = printers.filter(p => p.enabled !== false);
-    return anyEnabled.length > 0 ? [anyEnabled[0]] : [];
-}
+/** Where this printer's copy goes from this device, and which machine that is. */
+async function wayTo(printerConfig, printers, globalCfg, restaurant) {
+    const role = printerRole(printerConfig);
+    const type = printerConfig.connection_type || 'bluetooth';
+    const network = (copy, kick) => printViaNetwork(copy, restaurant, printerConfig, globalCfg, { openCashDrawer: kick });
+    const ip = `ip:${printerConfig.network_ip}:${printerConfig.network_port || 9100}`;
 
-/**
- * Inside the Android app: send each assigned printer's copy to the matching
- * app printer. With no printer set up on the web side at all, the receipt
- * still prints on the app's default printer — the tablet works out of the box.
- */
-async function printOnNativeApp(order, restaurant, channel, globalCfg, printers, printed, failed, drawer, onlyRole) {
-    const matched = printers.length > 0 ? matchPrintersForChannel(printers, channel, onlyRole) : [];
-    const jobs = matched.length > 0 || onlyRole === 'kitchen' ? matched : [{ name: 'Receipt', role: 'receipt' }];
-    const sent = new Set(); // one copy per app printer per role (no duplicate receipts)
-
-    for (const printerConfig of jobs) {
-        const role = printerConfig.role || 'receipt';
-        const name = printerConfig.name || 'Printer';
-        // The drawer is wired to the receipt printer: kick it once, with the first receipt.
-        const kick = drawer.want && !drawer.done && role === 'receipt';
-        try {
-            const resolved = await resolveNativeTarget(printerConfig);
-            const station = (role === 'kitchen' && printerConfig.station_id) || '';
-            if (sent.has(`${resolved.target}|${role}|${station}`)) continue;
-            const copy = await orderForPrinter(order, restaurant, printerConfig);
-            if (!copy) continue;
-            const result = await printViaNativeApp(copy, restaurant, printerConfig, globalCfg, kick);
-            if (result === null) {
-                const method = await printViaNetwork(copy, restaurant, printerConfig, globalCfg, { openCashDrawer: kick });
-                if (kick) drawer.done = true;
-                printed.push({ name, role, method });
-                continue;
-            }
-            if (kick) drawer.done = true;
-            sent.add(`${result.target}|${role}|${station}`);
-            printed.push({ name: result.label || name, role, method: 'android_app' });
-        } catch (e) {
-            console.warn(`[printUtils] ${name} (android_app/${role}) failed:`, e?.message || e);
-            failed.push({ name, role, error: e?.message || String(e) });
+    if (isNativePrintApp()) {
+        const to = await resolveNativeTarget(printerConfig);
+        // A Network printer the app does not know: the print agent has it.
+        if (!to.matched && type === 'network' && printerConfig.network_ip) return { machine: ip, print: network };
+        // A receipt may come out of the app's default printer. A parcel or kitchen ticket
+        // that did would lie at the wrong counter with nobody the wiser.
+        if (!to.matched && (role === PARCEL || (role === 'kitchen' && to.missing))) {
+            throw new Error(role === PARCEL && !to.missing
+                ? 'its printer is not chosen yet. Settings > Printing on this tablet, "Printer in the app"'
+                : 'it is not one of the printers in the app on this tablet. Settings > Printing, "Printer in the app"');
         }
+        return {
+            machine: `app:${to.key}`, label: to.label,
+            print: async (copy, kick) => { await nativePrintRaw(await copyFor(copy, restaurant, printerConfig, globalCfg, kick), to.target); return 'android_app'; },
+        };
     }
+    if (type === 'qz_tray') return { machine: `qz:${printerConfig.qz_printer_name}`, print: async (copy, kick) => { await printViaQz(copy, restaurant, printerConfig, globalCfg, kick); return 'qz_tray'; } };
+    // Bluetooth receipts can't carry the pulse; the caller kicks it separately.
+    if (type === 'bluetooth') return { machine: `bt:${printerConfig.bluetooth_printer?.id}`, noKick: true, print: async (copy) => { await printViaBluetooth(copy, restaurant, printerConfig, globalCfg, printers); return 'bluetooth'; } };
+    if (type === 'network') return { machine: ip, print: network };
+    if (type === 'android_app' || type === 'usb') throw new Error('This printer is connected to the MealDrop POS Android app — it prints from that tablet only.');
+    throw new Error(`Unknown connection type: ${type}`);
 }
 
 /**
@@ -340,18 +293,23 @@ async function printOnNativeApp(order, restaurant, channel, globalCfg, printers,
  * e.g. a receipt printer AND a kitchen printer both assigned to 'pos_order'
  * will both receive a copy of the same order.
  *
+ * Inside the Android app with no printer set up on the web side at all, the
+ * receipt still prints on the app's default printer: the tablet works out of the box.
+ *
  * @param {object}   order
  * @param {object}   restaurant
  * @param {string}   channel          - 'pos_order' | 'kiosk_order' | 'online_order'
  * @param {function} [browserFallback] - called only if NOTHING printed successfully
- * @param {{openCashDrawer?: boolean, role?: 'receipt'|'kitchen'}} [options] - role: only the
- *   printers with that role (a table's bill must not send the kitchen a second ticket).
+ * @param {{openCashDrawer?: boolean, role?: 'receipt'|'kitchen'|'parcel', parcel?: boolean, only?: number[]}} [options]
+ *   role: only the printers with that role (a table's bill must not send the kitchen a second ticket).
+ *   parcel: the parcel counter gets its ticket as well.
+ *   only: just these printers, by their place in the list (a second try for the ones that failed).
  *   openCashDrawer: kick the drawer in the
  *   same job as the first receipt (QZ Tray, Android app, network). Check `drawerOpened`
  *   in the result - Bluetooth, or a sale where nothing printed, needs openCashDrawer().
- * @returns {{printed: Array<{name:string,role:string,method:string}>, failed: Array<{name:string,role:string,error:string}>, usedFallback: boolean, drawerOpened: boolean}}
+ * @returns {{printed: Array<{name:string,role:string,method:string}>, failed: Array<{name:string,role:string,error:string,index:number}>, usedFallback: boolean, drawerOpened: boolean}}
  */
-export async function printWithCentralizedConfig(order, restaurant, channel, browserFallback, { openCashDrawer = false, role: onlyRole = null } = {}) {
+export async function printWithCentralizedConfig(order, restaurant, channel, browserFallback, { openCashDrawer = false, role: onlyRole = null, parcel = false, only = null } = {}) {
     // Work out the order's allergens for any printer that wants them. Best
     // effort: if the menu can't be read (offline, for instance) the ticket says
     // the information was UNAVAILABLE rather than printing nothing, because a
@@ -372,64 +330,77 @@ export async function printWithCentralizedConfig(order, restaurant, channel, bro
 
     const globalCfg = restaurant?.printer_config || {};
     const printers = globalCfg.centralized_printers || [];
-    const printed = [];
-    const failed = [];
-    const drawer = { want: !!openCashDrawer, done: false };
+    let targets = only ? printers.filter((_, i) => only.includes(i)) : printersFor(printers, channel, onlyRole);
+    if (!targets.length && !only && isNativePrintApp() && !['kitchen', PARCEL].includes(onlyRole)) targets = [{ name: 'Receipt', role: 'receipt', layout: 0 }];
+    else if (!printers.length) console.warn('[printUtils] No printers configured (printer_config.centralized_printers is empty)');
+    if (parcel && !only) targets = [...targets, ...printersFor(printers, channel, PARCEL).filter(p => !targets.includes(p))];
 
-    if (isNativePrintApp()) {
-        await printOnNativeApp(order, restaurant, channel, globalCfg, printers, printed, failed, drawer, onlyRole);
-    } else if (printers.length > 0) {
-        // Nothing explicitly assigned to this channel — falls back to the first
-        // enabled printer only (not all of them).
-        const matched = matchPrintersForChannel(printers, channel, onlyRole);
-        const fullOrder = order;
-
-        for (const printerConfig of matched) {
-            const type = printerConfig.connection_type || 'bluetooth';
-            const role = printerConfig.role || 'receipt';
-            const name = printerConfig.name || `Printer (${type})`;
-            const kick = drawer.want && !drawer.done && role === 'receipt';
-            try {
-                order = await orderForPrinter(fullOrder, restaurant, printerConfig);
-                if (!order) continue;   // nothing on this order for that station
-                if (type === 'qz_tray') {
-                    await printViaQz(order, restaurant, printerConfig, globalCfg, kick);
-                    if (kick) drawer.done = true;
-                    printed.push({ name, role, method: 'qz_tray' });
-                } else if (type === 'bluetooth') {
-                    // Bluetooth receipts can't carry the pulse; the caller kicks it separately.
-                    await printViaBluetooth(order, restaurant, printerConfig, globalCfg, printers);
-                    printed.push({ name, role, method: 'bluetooth' });
-                } else if (type === 'network') {
-                    const method = await printViaNetwork(order, restaurant, printerConfig, globalCfg, { openCashDrawer: kick });
-                    if (kick) drawer.done = true;
-                    printed.push({ name, role, method });
-                } else if (type === 'android_app' || type === 'usb') {
-                    throw new Error('This printer is connected to the MealDrop POS Android app — it prints from that tablet only.');
-                } else {
-                    throw new Error(`Unknown connection type: ${type}`);
-                }
-            } catch (e) {
-                console.warn(`[printUtils] ${name} (${type}/${role}) failed:`, e?.message || e);
-                failed.push({ name, role, error: e?.message || String(e) });
-            }
-        }
-    } else {
-        // Restaurant has never configured a printer via the Printers screen.
-        console.warn('[printUtils] No printers configured (printer_config.centralized_printers is empty)');
+    const tickets = [];           // one per printer, in the order of the list
+    const queues = new Map();     // machine -> its tickets, one after another
+    const sent = new Set();       // one copy per machine per role (no duplicate receipts)
+    let drawerOpened = false, kicked = !openCashDrawer;
+    const failed = (ticket, e) => {
+        console.warn(`[printUtils] ${ticket.name} (${ticket.role}) failed:`, e?.message || e);
+        ticket.error = e?.message || String(e);
+    };
+    for (const printerConfig of targets) {
+        const ticket = { name: printerConfig.name || 'Printer', role: printerRole(printerConfig), index: printers.indexOf(printerConfig) };
+        try {
+            const way = await wayTo(printerConfig, printers, globalCfg, restaurant);
+            const station = (ticket.role === 'kitchen' && printerConfig.station_id) || '';
+            const same = `${way.machine}|${ticket.role}|${station}`;
+            if (isNativePrintApp() && sent.has(same)) continue;
+            const copy = await orderForPrinter(order, restaurant, printerConfig);
+            if (!copy) continue;   // nothing on this order for that station
+            sent.add(same);
+            // The drawer is wired to the receipt printer: kick it once, with the first receipt.
+            const kick = !kicked && ticket.role === 'receipt' && !way.noKick;
+            if (kick) kicked = true;
+            if (way.label) ticket.name = way.label;
+            const print = async () => {
+                try {
+                    ticket.method = await way.print(copy, kick);
+                    if (kick) drawerOpened = true;
+                } catch (e) { failed(ticket, e); }
+            };
+            queues.set(way.machine, [...(queues.get(way.machine) || []), print]);
+        } catch (e) { failed(ticket, e); }
+        tickets.push(ticket);
     }
+    await Promise.all([...queues.values()].map(async (jobs) => { for (const job of jobs) await job(); }));
 
-    if (printed.length === 0) {
+    const result = {
+        printed: tickets.filter(t => t.method).map(({ name, role, method }) => ({ name, role, method })),
+        failed: tickets.filter(t => t.error).map(({ name, role, error, index }) => ({ name, role, error, index })),
+    };
+    if (result.printed.length === 0) {
         if (browserFallback) browserFallback();
-        return { printed, failed, usedFallback: true, drawerOpened: false };
+        return { ...result, usedFallback: true, drawerOpened: false };
     }
-    return { printed, failed, usedFallback: false, drawerOpened: drawer.done };
+    return { ...result, usedFallback: false, drawerOpened };
 }
+
+const TICKET_OF = { kitchen: 'The kitchen ticket', parcel: 'The parcel ticket', receipt: 'The receipt' };
+/**
+ * What to tell the cashier when some tickets printed and others did not. The
+ * receipt printing used to count as success: a kitchen printer out of paper
+ * went unnoticed until the customer asked where the food was. '' = nothing to say.
+ */
+export function missedTicketText(result, { receipts = false } = {}) {
+    const missed = (result?.failed || []).filter(f => receipts || f.role !== 'receipt');
+    if (!missed.length) return '';
+    const first = missed[0], others = missed.length - 1;
+    return `${TICKET_OF[first.role] || 'A ticket'} did not print${others ? `, and ${others} more` : ''}: ${first.error}.${missed.some(f => f.role === 'kitchen') ? ' Tell the kitchen.' : ''}`;
+}
+
+/** Print again, only on the printers that failed. */
+export const printMissed = (order, restaurant, channel, result) =>
+    printWithCentralizedConfig(order, restaurant, channel, undefined, { only: (result?.failed || []).map(f => f.index).filter(i => i >= 0) });
 
 /** Is a kitchen printer set up for orders sent from the till? */
 export function hasKitchenPrinter(restaurant) {
     const printers = restaurant?.printer_config?.centralized_printers || [];
-    return matchPrintersForChannel(printers, 'pos_order', 'kitchen').length > 0;
+    return printersFor(printers, 'pos_order', 'kitchen').length > 0;
 }
 
 /**
@@ -447,6 +418,17 @@ export async function printKitchenTicket(order, restaurant) {
 }
 
 /**
+ * Tell a kitchen that works from paper that an order is off, or has changed. Its
+ * screen shows that by itself; a printed ticket just lay there and was cooked.
+ * banner: 'CANCELLED' | 'CHANGED'. Nothing where there is no kitchen printer, or
+ * where the kitchen has finished with the order.
+ */
+export async function printKitchenNotice(order, restaurant, banner) {
+    if (!order || order.status === 'pending' || kitchenStage(order) === 'ready') return { printed: [], failed: [] };
+    return printKitchenTicket({ ...order, id: `${order.id}:${banner}:${Date.now()}`, ticket_banner: banner }, restaurant);
+}
+
+/**
  * Open the cash drawer by sending the ESC/POS drawer-open command to the
  * first available printer assigned to 'pos_order'. Inside the Android app the
  * app opens the drawer wired to its printer; in a browser it prefers QZ Tray,
@@ -454,7 +436,9 @@ export async function printKitchenTicket(order, restaurant) {
  */
 export async function openCashDrawer(restaurant) {
     const globalCfg = restaurant?.printer_config || {};
-    const printers = globalCfg.centralized_printers || [];
+    // The parcel counter's printer has no drawer.
+    const all = globalCfg.centralized_printers || [];
+    const printers = all.filter(p => printerRole(p) !== PARCEL);
     const candidates = printers.filter(p => p.enabled !== false && (p.assigned_channels || []).includes('pos_order'));
     const toTry = candidates.length > 0 ? candidates : printers.filter(p => p.enabled !== false);
 
@@ -487,7 +471,7 @@ export async function openCashDrawer(restaurant) {
                 await qzTrayService.print(printerConfig.qz_printer_name, drawerBytes);
                 return true;
             } else if (type === 'bluetooth') {
-                const service = resolveBtService(printers, printerConfig);
+                const service = resolveBtService(all, printerConfig);
                 if (!service) continue;
                 if (!service.isConnected()) await service.tryAutoConnect().catch(() => {});
                 if (!service.isConnected()) continue;
@@ -533,7 +517,7 @@ export function printOrderTicket(order, restaurant, options) {
 export function hasPrinterForChannel(restaurant, channel) {
     const cfg = restaurant?.printer_config || {};
     const printers = cfg.centralized_printers || [];
-    return printers.some(p => p.enabled !== false && (p.assigned_channels || []).includes(channel));
+    return printers.some(p => p.enabled !== false && printerRole(p) !== PARCEL && (p.assigned_channels || []).includes(channel));
 }
 
 /**
@@ -549,7 +533,7 @@ export function hasPrinterForChannel(restaurant, channel) {
 export function resolvePosUtilityPrinter(restaurant) {
     const cfg = restaurant?.printer_config || {};
     const printers = cfg.centralized_printers || [];
-    const posPrinters = printers.filter(p => p.enabled !== false && (p.assigned_channels || []).includes('pos_order'));
+    const posPrinters = printers.filter(p => p.enabled !== false && printerRole(p) !== PARCEL && (p.assigned_channels || []).includes('pos_order'));
     if (posPrinters.length === 0) {
         // Inside the Android app the app's default printer is always available.
         return isNativePrintApp() ? { name: 'App printer', role: 'receipt', connection_type: 'android_app' } : null;

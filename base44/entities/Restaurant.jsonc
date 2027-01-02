@@ -674,6 +674,10 @@
       "type": "boolean",
       "description": "Whether signing in to a till with a PIN also clocks the person in. Not set = yes."
     },
+    "kitchen_auto_minutes": {
+      "type": "number",
+      "description": "For a shop without a kitchen screen: minutes after which an order taken in the shop is finished by itself, by the till (src/lib/auto-kitchen.js). Not set or 0 = by hand."
+    },
     "kds_stations": {
       "type": "array",
       "description": "Kitchen display stations (Kitchen, Parcel counter, Cocktail bar...). Each kitchen screen picks one. Lines are routed by menu category and optionally order type; lines no station claims go to the default station. See src/lib/kds-stations.js.",

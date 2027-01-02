@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { base44 } from '@/api/base44Client';
 import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Edit2, Split, Percent, Ban, Globe, Store, Monitor, QrCode, Truck, UtensilsCrossed, Bike, Phone, Printer, Loader2, ReceiptText, Search, MoreHorizontal, X, Undo2, Banknote } from 'lucide-react';
+import { Edit2, Split, Percent, Ban, Globe, Store, Monitor, QrCode, Truck, UtensilsCrossed, Bike, Phone, Printer, Loader2, ReceiptText, Search, MoreHorizontal, X, Undo2, Banknote, ShoppingBag, ChefHat } from 'lucide-react';
 import {
     DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -22,11 +22,14 @@ import usePermissionGate from '@/lib/usePermissionGate';
 import { getStaffSessionToken } from '@/lib/posStaffSession';
 import POSKioskPaymentLane, { isAwaitingKioskPayment } from './POSKioskPaymentLane';
 import UberPushWarning from './UberPushWarning';
-import { statusUpdateFor, byPlacedTime } from '@/lib/kds-board';
+import { statusUpdateFor, byPlacedTime, kitchenStateOf } from '@/lib/kds-board';
+import { autoMinutes, finishNow, minutesLeft, onTheClock } from '@/lib/auto-kitchen';
 import { saleTime } from '@/lib/saleTime';
 import { PERMISSIONS } from '@/lib/posPermissions';
 import { formatMoney } from '@/lib/money';
-import { printOrderTicket } from '@/lib/printUtils';
+import { hasKitchenPrinter, orderPrintChannel, printOrderTicket } from '@/lib/printUtils';
+import { hasParcelPrinter } from '@/lib/printer-routing';
+import { sayMissedTickets } from '@/lib/missedTickets';
 import { orderSourceKey, sourceCounts } from '@/lib/order-source';
 import { isUnpaid, paysLater, tableLabel } from '@/lib/pos-table-logic';
 import { itemsLeft, refundable, refundedSoFar } from '@/lib/pos-refund-logic';
@@ -56,6 +59,10 @@ export default function POSOrderQueue({ restaurantId, posTheme = 'dark', restaur
     };
 
     const [searchResults, setSearchResults] = useState(null);
+    // The minutes on the cards. The list is read every few seconds, but when nothing
+    // on it has changed nothing was drawn again, and "3 min" stayed 3 min.
+    const [, setClock] = useState(0);
+    useEffect(() => { const timer = setInterval(() => setClock(n => n + 1), 15000); return () => clearInterval(timer); }, []);
 /**
  * Where an order came from, at a glance.
  *
@@ -127,14 +134,18 @@ function SourceBadge({ order }) {
 
     // Print / reprint an order's ticket - the same routing as Live Orders on the
     // Restaurant Dashboard (online, kiosk and phone orders included).
-    const printOrder = async (order, { quiet = false } = {}) => {
+    // role: only that kind of ticket. None: every printer, as when the order comes in.
+    const printOrder = async (order, { quiet = false, role } = {}) => {
         if (!order) return;
         setPrintingId(order.id);
         try {
-            const result = await printOrderTicket(order, restaurant);
+            // Said on the ticket, or the kitchen makes it a second time.
+            const ticket = role === 'kitchen' ? { ...order, id: `${order.id}:copy:${Date.now()}`, ticket_banner: 'COPY' } : order;
+            const result = await printOrderTicket(ticket, restaurant, role ? { role } : undefined);
+            const missed = sayMissedTickets(result, { order: ticket, restaurant, channel: orderPrintChannel(order) });
             if (result.printed.length > 0) {
                 if (!quiet) toast.success(`Printed via ${result.printed.map(p => p.name).join(', ')}`);
-            } else {
+            } else if (!missed) {
                 toast.error(`Print failed: ${result.failed[0]?.error || 'no printer set up - see Settings > Printing'}`, { duration: 6000 });
             }
         } catch (e) {
@@ -182,12 +193,30 @@ function SourceBadge({ order }) {
         sourceOptions.push({ value: sourceFilter, label, count: 0 });
     }
 
+    // A kitchen with no screen: the clock finishes these (src/lib/auto-kitchen.js).
+    // They are cooking from the start, so there is nothing to "start" or "mark ready".
+    const auto = autoMinutes(restaurant);
+    const clocked = (o) => auto > 0 && onTheClock(o);
+    const servedToPay = (o) => auto > 0 && isUnpaidDineIn(o) && kitchenStateOf(o)?.stage === 'bumped';
+    const finish = async (order) => {
+        const update = finishNow(order);
+        if (!update) { refetch(); return; }
+        try {
+            await updateRecord('Order', order.id, update);
+            toast.success(`${order.order_number || 'The order'} is ${order.order_type === 'dine_in' ? 'served' : 'done'}`);
+            refetch();
+        } catch (e) { toast.error(`Not changed: ${e?.message || 'try again'}`); }
+    };
+    // An order that has been in before goes to the customer's printer only: the kitchen
+    // would take a second ticket for a second order. It has its own line in the menu.
+    const again = (order) => printOrder(order, order.status !== 'pending' && hasKitchenPrinter(restaurant) ? { role: 'receipt' } : {});
+
     const statusGroups = {
         // Unpaid kiosk orders are NOT pending kitchen work - they wait in their own
         // lane above until paid, so they never look like something to cook.
         pending: visibleOrders.filter(o => o.status === 'pending' && !isAwaitingKioskPayment(o)),
-        confirmed: visibleOrders.filter(o => o.status === 'confirmed'),
-        preparing: visibleOrders.filter(o => o.status === 'preparing'),
+        confirmed: visibleOrders.filter(o => o.status === 'confirmed' && !clocked(o)),
+        preparing: visibleOrders.filter(o => o.status === 'preparing' || (o.status === 'confirmed' && clocked(o))),
         ready: visibleOrders.filter(o => o.status === 'ready_for_collection'),
         out_for_delivery: visibleOrders.filter(o => o.status === 'out_for_delivery'),
     };
@@ -375,13 +404,13 @@ function SourceBadge({ order }) {
     if (v2) {
         const STAGES = [
             { key: 'pending', label: 'New', tone: 'danger', dot: 'bg-red-600' },
-            { key: 'confirmed', label: 'Accepted', tone: 'warning', dot: 'bg-amber-500' },
-            { key: 'preparing', label: 'Preparing', tone: 'info', dot: 'bg-blue-600' },
+            ...(auto && !statusGroups.confirmed.length ? [] : [{ key: 'confirmed', label: 'Accepted', tone: 'warning', dot: 'bg-amber-500' }]),
+            { key: 'preparing', label: auto ? 'Cooking' : 'Preparing', tone: 'info', dot: 'bg-blue-600' },
             { key: 'ready', label: 'Ready', tone: 'success', dot: 'bg-green-600' },
             { key: 'out_for_delivery', label: 'Out for delivery', tone: 'accent', dot: 'bg-accent-500' },
         ];
         const TYPE_LABEL = { collection: 'Collection', takeaway: 'Takeaway', delivery: 'Delivery', dine_in: 'Dine in', phone: 'Phone' };
-        const stageOf = (o) => (o.status === 'ready_for_collection' ? 'ready' : o.status);
+        const stageOf = (o) => (o.status === 'ready_for_collection' ? 'ready' : o.status === 'confirmed' && clocked(o) ? 'preparing' : o.status);
         const searching = query.trim().length > 0;
         const results = searching ? visibleOrders.filter(o => matchesSearch(o, query)) : [];
         const activeCount = Object.values(statusGroups).reduce((n, g) => n + g.length, 0);
@@ -389,6 +418,8 @@ function SourceBadge({ order }) {
         const nextAction = (order, stage) => {
             // Handing it over is taking the money. Not sent yet: that is all that can be done here.
             if (paysLater(order) && (order.kept_on_till || ['ready', 'out_for_delivery'].includes(stage))) return { label: 'Take payment', pay: true, cls: 'bg-emerald-600 hover:bg-emerald-700' };
+            if (servedToPay(order)) return null;   // the bill is paid on the Tables screen
+            if (stage === 'preparing' && order.order_type !== 'delivery' && !order.kept_on_till && clocked(order)) return { label: order.order_type === 'dine_in' ? 'Served' : 'Done now', finish: true, cls: 'bg-green-600 hover:bg-green-700' };
             if (stage === 'pending') return { label: order.order_source === 'pos' ? 'Accept' : 'Accept & print', to: 'confirmed', cls: 'bg-yellow-600 hover:bg-yellow-700' };
             if (stage === 'confirmed') return { label: 'Start preparing', to: 'preparing', cls: 'bg-blue-600 hover:bg-blue-700' };
             if (stage === 'preparing') return order.order_type === 'delivery'
@@ -436,8 +467,10 @@ function SourceBadge({ order }) {
                         <span className="text-base font-extrabold tabular-nums text-pos-text">{formatMoney(order.total, restaurant)}</span>
                     </div>
                     {comingBack(order) && <p className="mx-3 mb-2 rounded-xl pos-tone-danger px-3 py-2 text-sm font-bold leading-snug">{comingBack(order)}</p>}
-                    {(paysLater(order) || order.kept_on_till || order.refunds?.length > 0) && (
+                    {(paysLater(order) || order.kept_on_till || order.refunds?.length > 0 || clocked(order) || servedToPay(order)) && (
                         <div className="px-3 pb-2 flex flex-wrap gap-1.5">
+                            {clocked(order) && <PosBadge tone="info">{minutesLeft(order, auto) > 0 ? `Done in ${minutesLeft(order, auto)} min` : 'Finishing'}</PosBadge>}
+                            {servedToPay(order) && <PosBadge tone="warning">Served, still to pay</PosBadge>}
                             {paysLater(order) && <PosBadge tone="warning">To pay on {order.pay_on}</PosBadge>}
                             {order.kept_on_till && <PosBadge tone="neutral">Waiting to sync</PosBadge>}
                             {order.refunds?.length > 0 && <PosBadge tone="neutral">{formatMoney(refundedSoFar(order).amount, restaurant)} refunded</PosBadge>}
@@ -449,13 +482,13 @@ function SourceBadge({ order }) {
                         sit beneath it, quieter. */}
                     <footer className="p-2 pt-1 space-y-2">
                         {action && (
-                            <button type="button" onClick={() => (action.pay ? setPayingOrder(order) : updateOrderStatus(order.id, action.to))}
+                            <button type="button" onClick={() => (action.pay ? setPayingOrder(order) : action.finish ? finish(order) : updateOrderStatus(order.id, action.to))}
                                 className={`pos-action w-full px-3 text-white rounded-xl transition-colors ${action.cls}`}>
                                 {action.label}
                             </button>
                         )}
                         <div className="flex gap-2">
-                        <button type="button" onClick={() => printOrder(order)} disabled={printingId === order.id}
+                        <button type="button" onClick={() => again(order)} disabled={printingId === order.id}
                             className="h-11 flex-1 gap-2 px-3 rounded-xl bg-pos-ground hover:bg-pos-line text-pos-text flex items-center justify-center font-bold text-sm disabled:opacity-40"
                             title="Print this order's ticket">
                             {printingId === order.id ? <Loader2 className="h-5 w-5 animate-spin" /> : <Printer className="h-5 w-5" />}
@@ -471,6 +504,12 @@ function SourceBadge({ order }) {
                                 <DropdownMenuContent align="end" className="w-56">
                                     {paysLater(order) && (
                                         <DropdownMenuItem className="h-12 text-base font-semibold" onSelect={() => setPayingOrder(order)}><Banknote className="h-5 w-5 mr-3" />Take payment</DropdownMenuItem>
+                                    )}
+                                    {hasParcelPrinter(restaurant) && (
+                                        <DropdownMenuItem className="h-12 text-base font-semibold" onSelect={() => printOrder(order, { role: 'parcel' })}><ShoppingBag className="h-5 w-5 mr-3" />Parcel ticket</DropdownMenuItem>
+                                    )}
+                                    {hasKitchenPrinter(restaurant) && order.status !== 'pending' && (
+                                        <DropdownMenuItem className="h-12 text-base font-semibold" onSelect={() => printOrder(order, { role: 'kitchen' })}><ChefHat className="h-5 w-5 mr-3" />Kitchen ticket again</DropdownMenuItem>
                                     )}
                                     {/* Part of it refunded: the refund names its items by their place, so they stay put. */}
                                     {!order.refunds?.length && <DropdownMenuItem className="h-12 text-base font-semibold" onSelect={() => guard(PERMISSIONS.ORDER_EDIT, () => setEditingOrder(order), {
@@ -555,7 +594,7 @@ function SourceBadge({ order }) {
                         )}
                     </div>
                 ) : (
-                    <div className="flex-1 min-h-0 grid gap-3 grid-cols-5 max-lg:grid-flow-col max-lg:auto-cols-[minmax(240px,1fr)] max-lg:grid-cols-none max-lg:overflow-x-auto">
+                    <div className={`flex-1 min-h-0 grid gap-3 ${STAGES.length === 4 ? 'grid-cols-4' : 'grid-cols-5'} max-lg:grid-flow-col max-lg:auto-cols-[minmax(240px,1fr)] max-lg:grid-cols-none max-lg:overflow-x-auto`}>
                         {STAGES.map(s => {
                             const list = statusGroups[s.key] || [];
                             return (
@@ -596,7 +635,7 @@ function SourceBadge({ order }) {
                 )}
                 {overrideDialog}
                 {refundingOrder && <RefundDialog order={refundingOrder} open onClose={() => { setRefundingOrder(null); refetch(); }} restaurant={restaurant} terminal={terminal || 1} isDark={isDark} overrideToken={refundingOrder.__override} />}
-                {voidingOrder && <VoidOrderDialog order={voidingOrder} open={!!voidingOrder} onClose={() => setVoidingOrder(null)} onUpdate={refetch} isDark={isDark} overrideToken={voidingOrder?.__override} />}
+                {voidingOrder && <VoidOrderDialog order={voidingOrder} open={!!voidingOrder} onClose={() => setVoidingOrder(null)} onUpdate={refetch} isDark={isDark} overrideToken={voidingOrder?.__override} restaurant={restaurant} />}
             </div>
         );
     }
@@ -674,7 +713,7 @@ function SourceBadge({ order }) {
                 {Object.entries(displayOrders).map(([status, statusOrders]) => (
                 <div key={status} className={`${t.bg} rounded-xl border ${t.border} p-4`}>
                     <h3 className={`${t.text} font-bold mb-4 capitalize text-center p-2 ${t.colHeader} rounded-xl text-sm`}>
-                        {status.replace(/_/g, ' ')} ({statusOrders.length})
+                        {auto && status === 'preparing' ? 'Cooking' : status.replace(/_/g, ' ')} ({statusOrders.length})
                     </h3>
                     <div className="space-y-3 max-h-[calc(100vh-300px)] overflow-y-auto">
                         {statusOrders.length === 0 ? (
@@ -699,7 +738,7 @@ function SourceBadge({ order }) {
                                                     {order.guest_name ? ` · ${order.guest_name}` : ''}
                                                 </p>
                                             </div>
-                                            <StatusBadge status={order.status} />
+                                            {clocked(order) && order.status !== 'ready_for_collection' ? <Badge className="bg-blue-500">Cooking</Badge> : <StatusBadge status={order.status} />}
                                         </div>
                                         
                                         <div className={`mb-3 border-t ${isDark ? 'border-white/[0.06]' : 'border-gray-100'} pt-2`}>
@@ -712,9 +751,9 @@ function SourceBadge({ order }) {
 
                                         <p className="text-accent-500 font-bold mb-3">{formatMoney(order.total, restaurant)}</p>
                                         {comingBack(order) && <p className={`mb-3 text-sm font-bold ${isDark ? 'text-red-300' : 'text-red-700'}`}>{comingBack(order)}</p>}
-                                        {(paysLater(order) || order.kept_on_till || order.refunds?.length > 0) && (
+                                        {(paysLater(order) || order.kept_on_till || order.refunds?.length > 0 || clocked(order) || servedToPay(order)) && (
                                             <p className={`mb-3 text-sm font-bold ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>
-                                                {[paysLater(order) && `To pay on ${order.pay_on}`, order.kept_on_till && 'Waiting to sync', order.refunds?.length > 0 && `${formatMoney(refundedSoFar(order).amount, restaurant)} refunded`].filter(Boolean).join(' · ')}
+                                                {[clocked(order) && (minutesLeft(order, auto) > 0 ? `Done in ${minutesLeft(order, auto)} min` : 'Finishing'), servedToPay(order) && 'Served, still to pay', paysLater(order) && `To pay on ${order.pay_on}`, order.kept_on_till && 'Waiting to sync', order.refunds?.length > 0 && `${formatMoney(refundedSoFar(order).amount, restaurant)} refunded`].filter(Boolean).join(' · ')}
                                             </p>
                                         )}
 
@@ -792,7 +831,7 @@ function SourceBadge({ order }) {
 
                                         <div className="space-y-1 flex flex-col gap-1">
                                             <Button
-                                                onClick={() => printOrder(order)}
+                                                onClick={() => again(order)}
                                                 disabled={printingId === order.id}
                                                 variant="outline"
                                                 className={`w-full text-xs h-11 rounded-xl ${isDark ? 'bg-white/5 border-white/10 text-gray-200 hover:bg-white/10' : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'}`}
@@ -803,6 +842,12 @@ function SourceBadge({ order }) {
                                                     : <Printer className="h-4 w-4 mr-1.5" />}
                                                 Print
                                             </Button>
+                                            {[hasParcelPrinter(restaurant) && ['parcel', 'Parcel ticket', ShoppingBag], hasKitchenPrinter(restaurant) && order.status !== 'pending' && ['kitchen', 'Kitchen ticket again', ChefHat]].filter(Boolean).map(([role, label, Icon]) => (
+                                                <Button key={role} onClick={() => printOrder(order, { role })} disabled={printingId === order.id} variant="outline"
+                                                    className={`w-full text-xs h-11 rounded-xl ${isDark ? 'bg-white/5 border-white/10 text-gray-200 hover:bg-white/10' : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'}`}>
+                                                    <Icon className="h-4 w-4 mr-1.5" />{label}
+                                                </Button>
+                                            ))}
                                             {paysLater(order) && (
                                                 <Button onClick={() => setPayingOrder(order)}
                                                     className="pos-action w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-11">
@@ -825,7 +870,11 @@ function SourceBadge({ order }) {
                                                     Start Preparing
                                                 </Button>
                                             )}
-                                            {status === 'preparing' && (
+                                            {status === 'preparing' && order.order_type !== 'delivery' && !order.kept_on_till && clocked(order) ? (
+                                                <Button onClick={() => finish(order)} className="pos-action w-full bg-green-600 hover:bg-green-700 text-white text-xs h-11">
+                                                    {order.order_type === 'dine_in' ? 'Served' : 'Done now'}
+                                                </Button>
+                                            ) : status === 'preparing' && !order.kept_on_till && (
                                                 <Button
                                                     onClick={() => updateOrderStatus(order.id, order.order_type === 'delivery' ? 'out_for_delivery' : 'ready_for_collection')}
                                                     className="pos-action w-full bg-green-600 hover:bg-green-700 text-white text-xs h-11"
@@ -836,7 +885,7 @@ function SourceBadge({ order }) {
                                             {/* Final step - without this the order stays in the queue forever.
                                                 Delivery orders complete as 'delivered', everything else as
                                                 'collected'; both are terminal so the order leaves the queue. */}
-                                            {(status === 'ready' || status === 'out_for_delivery') && !paysLater(order) && (
+                                            {(status === 'ready' || status === 'out_for_delivery') && !paysLater(order) && !servedToPay(order) && (
                                                 <Button
                                                     onClick={() => updateOrderStatus(order.id, order.order_type === 'delivery' ? 'delivered' : 'collected')}
                                                     className="pos-action w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-11"
@@ -906,6 +955,7 @@ function SourceBadge({ order }) {
                     onUpdate={refetch}
                     isDark={isDark}
                     overrideToken={voidingOrder?.__override}
+                    restaurant={restaurant}
                 />
                 )}
                 </div>

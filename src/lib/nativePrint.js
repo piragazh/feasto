@@ -83,17 +83,25 @@ export async function listNativePrinters({ fresh = false } = {}) {
  * Order: the app printer picked in Settings → one with the same IP → one with
  * the same name → the app's default printer.
  *
- * @returns {Promise<{ target: string, label: string, matched: boolean }>}
- *   target '' means "the app's default printer".
+ * The one picked in Settings is known by the id ONE tablet gave it. A second
+ * tablet, or the app set up again, has other ids: the job went to an id the app
+ * had never heard of and failed. Now the IP and the name are tried, and
+ * `missing` says that the picked printer is not on this tablet.
+ *
+ * @returns {Promise<{ target: string, label: string, matched: boolean, key: string, missing?: boolean }>}
+ *   target '' means "the app's default printer". key: the actual machine, so two
+ *   entries that end up at the same one are never printed on top of each other.
  */
 export async function resolveNativeTarget(printerConfig) {
     const explicit = (printerConfig?.android_printer_id || '').trim();
-    let list = [];
-    try { list = await listNativePrinters(); } catch { /* fall through to default */ }
+    let list = [], read = true;
+    try { list = await listNativePrinters(); } catch { read = false; /* fall through to default */ }
+    const found = (p) => ({ target: p.id, label: p.name || p.address || p.id, matched: true, key: p.id });
 
     if (explicit) {
         const p = list.find(x => x.id === explicit || (x.name || '').toLowerCase() === explicit.toLowerCase());
-        return { target: explicit, label: p?.name || explicit, matched: true };
+        if (p) return { ...found(p), target: explicit };
+        if (!read || list.length === 0) return { target: explicit, label: explicit, matched: true, key: explicit };
     }
 
     const ip = (printerConfig?.network_ip || '').trim();
@@ -101,17 +109,17 @@ export async function resolveNativeTarget(printerConfig) {
         const port = String(printerConfig?.network_port || '9100');
         const p = list.find(x => x.address === ip && (!x.port || String(x.port) === port))
             || list.find(x => x.address === ip);
-        if (p) return { target: p.id, label: p.name || ip, matched: true };
+        if (p) return found(p);
     }
 
     const name = (printerConfig?.name || '').trim().toLowerCase();
     if (name) {
         const p = list.find(x => (x.name || '').trim().toLowerCase() === name);
-        if (p) return { target: p.id, label: p.name, matched: true };
+        if (p) return found(p);
     }
 
     const def = list.find(x => x.isDefault) || list[0];
-    return { target: '', label: def?.name || 'app default printer', matched: false };
+    return { target: '', label: def?.name || 'app default printer', matched: false, key: def?.id || '', ...(explicit ? { missing: true } : {}) };
 }
 
 /** Send ready-made ESC/POS bytes to an app printer ('' = default). */

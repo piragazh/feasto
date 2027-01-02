@@ -246,7 +246,7 @@ describe('stage 5: service screens', () => {
     const css = read('index.css');
     it('REGRESSION GUARD: the queue status buttons and Take payment are actions, 44px classic / 48px new', () => {
         const actions = [...queue.matchAll(/<Button[\s\S]*?className="(pos-action [^"]*)"/g)].map(m => m[1]);
-        expect(actions.length).toBe(5);
+        expect(actions.length).toBe(6);   // Done now, for a kitchen without a screen, was the sixth
         expect(actions.every(c => /\bh-11\b/.test(c))).toBe(true);
     });
     it('kitchen: bump is an action; header icons and the chevron are 48px targets with names', () => {

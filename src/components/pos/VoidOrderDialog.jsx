@@ -17,6 +17,8 @@ import { staffErrorMessage } from '@/lib/function-errors';
 import { moneyToGiveBack } from '@/lib/pos-cash-logic';
 import { isUnpaid } from '@/lib/pos-table-logic';
 import { changePendingTableOrder } from './POSOfflineDB';
+import { printKitchenNotice } from '@/lib/printUtils';
+import { sayMissedTickets } from '@/lib/missedTickets';
 
 const REASON_CODES = [
     { value: 'customer_changed_mind', label: 'Customer changed mind' },
@@ -29,7 +31,7 @@ const REASON_CODES = [
     { value: 'other', label: 'Other' },
 ];
 
-export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark = true, overrideToken }) {
+export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark = true, overrideToken, restaurant = null }) {
     const { money } = useMoney();
     const v2 = usePosV2();
     const { activeStaffMember } = usePosStaff();
@@ -43,6 +45,10 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
     ].filter(Boolean).join(' ');
     const refundedOnline = !giveBack && ['card', 'apple_pay', 'google_pay'].includes(order?.payment_method) && !isUnpaid(order || {});
 
+    // A kitchen that works from paper has the ticket already, and would cook it.
+    const tellKitchen = () => printKitchenNotice(order, restaurant, 'CANCELLED')
+        .then((r) => sayMissedTickets(r, { order: { ...order, ticket_banner: 'CANCELLED' }, restaurant, channel: 'pos_order' }));
+
     const handleVoid = async () => {
         if (!reasonCode) {
             toast.error('Please select a reason');
@@ -54,6 +60,7 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
                 // Not sent yet. The void goes with it, so the reports still show it and who did it.
                 await changePendingTableOrder(order.offline_id, { void: { reason_code: reasonCode, reason_note: reasonNote || undefined, at: new Date().toISOString(), staff_id: activeStaffMember?.id, staff_session: getStaffSessionToken(order.restaurant_id) } });
                 toast.success('Order voided. It will show in the reports once the till has synced.');
+                tellKitchen();
                 setReasonCode('');
                 setReasonNote('');
                 onUpdate?.();
@@ -77,6 +84,7 @@ export default function VoidOrderDialog({ order, open, onClose, onUpdate, isDark
                 else if (giveBack) toast.warning(`Order voided. ${giveBack}`, { duration: 15000 });
                 else if (d.refund_on_card_machine) toast.warning('Order voided. Refund the customer on your card machine.', { duration: 15000 });
                 else toast.success('Order voided');
+                tellKitchen();
                 setReasonCode('');
                 setReasonNote('');
                 onUpdate?.();

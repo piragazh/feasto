@@ -117,6 +117,8 @@ const ALLOWED_FIELDS = new Set([
     'service_charge_percent',
     // The most a cashier may take off without a manager (src/lib/till-discount.js)
     'cashier_discount_percent',
+    // Kitchen without a screen: minutes until an order is finished by itself.
+    'kitchen_auto_minutes',
     // Signing in to a till starts the shift
     'pos_auto_clock_in',
 ]);
@@ -481,6 +483,12 @@ Deno.serve(async (req) => {
             const sent = safeUpdates.cashier_discount_percent, n = Math.round(Number(sent));
             if (sent === null || sent === '' || !(n >= 0 && n <= 100)) return Response.json({ error: 'The discount without a manager must be between 0% and 100%' }, { status: 400 });
             safeUpdates.cashier_discount_percent = n;
+        }
+
+        if ('kitchen_auto_minutes' in safeUpdates) {
+            const n = Math.round(Number(safeUpdates.kitchen_auto_minutes ?? 0));
+            if (!(n >= 0 && n <= 180)) return Response.json({ error: 'The time must be between 0 and 180 minutes' }, { status: 400 });
+            safeUpdates.kitchen_auto_minutes = n;
         }
 
         // VAT number: printed on receipts, so letters, digits and spaces only.

@@ -576,6 +576,7 @@ export default function POSTablesView({ restaurantId, posTheme = 'dark', restaur
                 {voidingOrder && (
                     <VoidOrderDialog
                         order={voidingOrder}
+                        restaurant={restaurant}
                         open={!!voidingOrder}
                         onClose={() => setVoidingOrder(null)}
                         overrideToken={voidingOrder?.__override}

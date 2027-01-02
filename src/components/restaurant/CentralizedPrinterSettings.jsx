@@ -5,6 +5,7 @@ import { saveRestaurantSettings } from '@/lib/restaurantSettings';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +25,11 @@ import PrinterDiagnosticTool from '@/components/restaurant/PrinterDiagnosticTool
 import AndroidAgentSetupPanel from '@/components/restaurant/AndroidAgentSetupPanel';
 import qzTrayService from '@/lib/qzTrayService';
 import { normaliseStations } from '@/lib/kds-stations';
+import { PARCEL, PARCEL_TYPES, printerRole, samePrinterAs } from '@/lib/printer-routing';
+import { LAYOUT, printedLook } from '@/lib/ticket-look';
+import { ticketBytes } from '@/lib/ticket-bytes';
+import { sampleOrder } from '@/lib/ticket-preview';
+import TicketPreview from '@/components/restaurant/TicketPreview';
 import { isNativePrintApp, listNativePrinters, nativePrintRaw, nativeOpenSettings, resolveNativeTarget } from '@/lib/nativePrint';
 
 // How each printer is reached. 'usb' is a legacy value: browsers cannot print
@@ -41,142 +47,22 @@ const ORDER_CHANNELS = [
     { id: 'kiosk_order',  label: 'Kiosk Orders',  icon: TabletSmartphone, color: 'text-purple-600', bg: 'bg-purple-50', border: 'border-purple-200' },
 ];
 
-// ── Template definitions ───────────────────────────────────────────────────
+// ── Receipt layouts ────────────────────────────────────────────────────────
+// What each one prints is in buildReceiptBytes (src/lib/escpos.js). The picture on
+// the screen is drawn from the printer's own bytes, so it can't promise anything else.
 const TEMPLATES = [
-    {
-        id: 'standard',
-        name: 'Standard',
-        desc: 'Balanced layout with all details',
-        color: 'border-blue-400 bg-blue-50',
-        activeColor: 'border-blue-500 bg-blue-50 ring-2 ring-blue-300',
-        badge: 'bg-blue-100 text-blue-700',
-        preview: [
-            { type: 'center-bold', text: 'RESTAURANT NAME' },
-            { type: 'center-sm', text: '123 Main St, London' },
-            { type: 'divider' },
-            { type: 'center-bold', text: 'ORDER #1234' },
-            { type: 'divider' },
-            { type: 'row', left: '1x Margherita', right: '£12.99' },
-            { type: 'row', left: '2x Coca Cola', right: '£5.00' },
-            { type: 'divider' },
-            { type: 'row-bold', left: 'TOTAL', right: '£17.99' },
-            { type: 'divider' },
-            { type: 'center-sm', text: 'Thank you!' },
-        ],
-    },
-    {
-        id: 'detailed',
-        name: 'Detailed',
-        desc: 'Extra info, customisations & notes',
-        color: 'border-purple-400 bg-purple-50',
-        activeColor: 'border-purple-500 bg-purple-50 ring-2 ring-purple-300',
-        badge: 'bg-purple-100 text-purple-700',
-        preview: [
-            { type: 'center-bold', text: 'RESTAURANT NAME' },
-            { type: 'center-sm', text: '123 Main St · Tel: 020 1234 5678' },
-            { type: 'divider' },
-            { type: 'left-bold', text: 'Customer: John Smith' },
-            { type: 'left-sm', text: '12 Delivery Road, London' },
-            { type: 'divider' },
-            { type: 'row', left: '1x Margherita', right: '£12.99' },
-            { type: 'indent', text: '→ Extra cheese' },
-            { type: 'row', left: '2x Coca Cola', right: '£5.00' },
-            { type: 'divider' },
-            { type: 'row', left: 'Subtotal', right: '£17.99' },
-            { type: 'row', left: 'Delivery', right: '£2.50' },
-            { type: 'row-bold', left: 'TOTAL', right: '£20.49' },
-            { type: 'left-sm', text: 'Payment: Card' },
-        ],
-    },
-    {
-        id: 'minimal',
-        name: 'Minimal',
-        desc: 'Clean, fast, no frills',
-        color: 'border-gray-400 bg-gray-50',
-        activeColor: 'border-gray-600 bg-gray-50 ring-2 ring-gray-400',
-        badge: 'bg-gray-200 text-gray-700',
-        preview: [
-            { type: 'center-bold', text: 'ORDER #1234' },
-            { type: 'divider' },
-            { type: 'row', left: '1x Margherita', right: '£12.99' },
-            { type: 'row', left: '2x Coca Cola', right: '£5.00' },
-            { type: 'divider' },
-            { type: 'row-bold', left: 'TOTAL', right: '£17.99' },
-        ],
-    },
-    {
-        id: 'itemized',
-        name: 'Itemized',
-        desc: 'Large text, item-focused for kitchen',
-        color: 'border-orange-400 bg-orange-50',
-        activeColor: 'border-orange-500 bg-orange-50 ring-2 ring-orange-300',
-        badge: 'bg-orange-100 text-orange-700',
-        preview: [
-            { type: 'center-bold-lg', text: 'ORDER #1234' },
-            { type: 'divider' },
-            { type: 'item-lg', text: '1x Margherita Pizza' },
-            { type: 'item-lg', text: '2x Coca Cola' },
-            { type: 'item-lg', text: '1x Garlic Bread' },
-            { type: 'divider' },
-            { type: 'center-sm', text: 'Kitchen Copy' },
-        ],
-    },
-    {
-        id: 'compact',
-        name: 'Compact',
-        desc: 'Minimal paper usage',
-        color: 'border-green-400 bg-green-50',
-        activeColor: 'border-green-500 bg-green-50 ring-2 ring-green-300',
-        badge: 'bg-green-100 text-green-700',
-        preview: [
-            { type: 'row-bold', left: '#1234', right: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) },
-            { type: 'row', left: '1x Margherita', right: '£12.99' },
-            { type: 'row', left: '2x Cola', right: '£5.00' },
-            { type: 'divider' },
-            { type: 'row-bold', left: 'TOTAL', right: '£17.99' },
-        ],
-    },
-    {
-        id: 'custom',
-        name: 'Custom',
-        desc: 'Full control over every section',
-        color: 'border-pink-400 bg-pink-50',
-        activeColor: 'border-pink-500 bg-pink-50 ring-2 ring-pink-300',
-        badge: 'bg-pink-100 text-pink-700',
-        preview: [
-            { type: 'center-bold', text: '✦ RESTAURANT NAME ✦' },
-            { type: 'center-sm', text: '"Your custom header here"' },
-            { type: 'divider' },
-            { type: 'center-bold', text: 'ORDER #1234' },
-            { type: 'divider' },
-            { type: 'row', left: '1x Margherita', right: '£12.99' },
-            { type: 'row-bold', left: 'TOTAL', right: '£17.99' },
-            { type: 'divider' },
-            { type: 'center-sm', text: '"Your custom footer here"' },
-            { type: 'center-sm', text: '★ Thank you! ★' },
-        ],
-    },
+    { id: 'standard', name: 'Standard', desc: 'Everything a customer needs' },
+    { id: 'detailed', name: 'Detailed', desc: 'Also the price of each and the number of items' },
+    { id: 'itemized', name: 'Big items', desc: 'Item names in big letters' },
+    { id: 'minimal', name: 'Minimal', desc: 'Number, items and total' },
+    { id: 'compact', name: 'Compact', desc: 'Least paper, with the payment' },
 ];
-
-function TemplatePreviewStrip({ tpl }) {
-    return (
-        <div className="font-mono text-[9px] leading-[1.4] space-y-0.5 select-none">
-            {tpl.preview.map((line, i) => {
-                if (line.type === 'divider')      return <div key={i} className="border-t border-dashed border-gray-300 my-0.5" />;
-                if (line.type === 'center-bold')  return <div key={i} className="text-center font-bold">{line.text}</div>;
-                if (line.type === 'center-bold-lg') return <div key={i} className="text-center font-bold text-[11px]">{line.text}</div>;
-                if (line.type === 'center-sm')    return <div key={i} className="text-center text-gray-500">{line.text}</div>;
-                if (line.type === 'left-bold')    return <div key={i} className="font-bold">{line.text}</div>;
-                if (line.type === 'left-sm')      return <div key={i} className="text-gray-500">{line.text}</div>;
-                if (line.type === 'indent')       return <div key={i} className="pl-2 text-gray-400 italic">{line.text}</div>;
-                if (line.type === 'item-lg')      return <div key={i} className="font-bold text-[11px]">{line.text}</div>;
-                if (line.type === 'row')          return <div key={i} className="flex justify-between"><span>{line.left}</span><span>{line.right}</span></div>;
-                if (line.type === 'row-bold')     return <div key={i} className="flex justify-between font-bold"><span>{line.left}</span><span>{line.right}</span></div>;
-                return null;
-            })}
-        </div>
-    );
-}
+const LARGE_MEANS = { receipt: 'Food and money in tall letters', kitchen: 'Food in double size', parcel: 'Food in double size' };
+const ROLES = [
+    { id: 'receipt', label: 'Receipt', hint: 'With prices', icon: Receipt },
+    { id: 'kitchen', label: 'Kitchen', hint: 'What to make', icon: ChefHat },
+    { id: PARCEL, label: 'Parcel counter', hint: 'Only orders you tick', icon: ShoppingBag },
+];
 
 // ── Default printer config (must be declared before any component that references it) ──
 const DEFAULT_PRINTER = {
@@ -184,6 +70,7 @@ const DEFAULT_PRINTER = {
     enabled: true,
     // 'receipt' = customer-facing copy (prices, totals, payment method).
     // 'kitchen' = item-only ticket for the kitchen — no prices, larger item text.
+    // 'parcel' = the parcel counter: only orders ticked on the payment screen.
     role: 'receipt',
     connection_type: 'bluetooth',
     bluetooth_printer: null,
@@ -195,13 +82,18 @@ const DEFAULT_PRINTER = {
     // Android POS app: id or name of the printer set up inside the app ('' = app default).
     android_printer_id: '',
     assigned_channels: [],
+    // Parcel counter: order types whose tick is on already.
+    parcel_auto: [],
     printer_width: '80mm',
     command_set: 'esc_pos',
     template: 'standard',
     header_text: '',
     footer_text: '',
     font_size: 'medium',
-    show_logo: true,
+    show_logo: false,
+    layout: LAYOUT,      // these three are what really prints (src/lib/ticket-look.js)
+    qr_text: '',
+    qr_label: '',
     show_order_number: true,
     show_customer_details: true,
     // Prints "Cash Tendered" and "Change Due" on cash sales - lets the customer
@@ -212,35 +104,117 @@ const DEFAULT_PRINTER = {
 };
 
 // ── Per-printer receipt settings ───────────────────────────────────────────
-function PrinterReceiptSettings({ printer, onUpdate }) {
+function PrinterReceiptSettings({ printer, onUpdate, restaurant }) {
     const [expanded, setExpanded] = useState(false);
+    const role = printerRole(printer);
+    const receipt = role === 'receipt';
     const selectedTemplate = printer.template || 'standard';
     const tpl = TEMPLATES.find(t => t.id === selectedTemplate) || TEMPLATES[0];
+    const size = printer.font_size || 'medium';
+    const choice = (on) => (on ? 'border-orange-500 bg-orange-50 text-orange-800' : 'border-gray-200 text-gray-700 hover:border-gray-300');
+    const switches = [
+        ...(role === PARCEL ? [] : [{ key: 'auto_print', label: 'Auto Print on New Order', highlight: true }]),
+        ...(receipt ? [{ key: 'show_logo', label: 'Logo at the top' }, { key: 'show_order_number', label: 'Show Order Number' }] : []),
+        { key: 'show_customer_details', label: 'Show Customer Details' },
+        ...(receipt ? [{ key: 'show_cash_details', label: 'Show Cash Tendered & Change' }] : []),
+        { key: 'custom_show_allergens', label: 'Allergen Warnings' },
+    ];
 
     return (
         <div className="border rounded-lg overflow-hidden">
             <button
+                type="button"
+                aria-expanded={expanded}
                 onClick={() => setExpanded(e => !e)}
-                className="w-full flex items-center justify-between px-4 py-3 bg-gray-50 hover:bg-gray-100 transition-colors text-sm font-medium text-gray-700"
+                className="w-full min-h-11 flex items-center justify-between px-4 py-3 bg-gray-50 hover:bg-gray-100 transition-colors text-sm font-medium text-gray-700"
             >
                 <span className="flex items-center gap-2">
                     <Zap className="h-4 w-4 text-orange-500" />
-                    Receipt & Template Settings
-                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${tpl.badge}`}>{tpl.name}</span>
+                    What the ticket looks like
+                    <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-gray-200 text-gray-800">{receipt ? `${tpl.name}, ${size}` : size}</span>
                 </span>
                 {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             </button>
 
             {expanded && (
                 <div className="p-4 space-y-5 bg-white">
+                    <TicketPreview printer={printer} restaurant={restaurant} />
+
+                    {receipt && (
+                        <div>
+                            <Label className="text-xs mb-2 block">Layout</Label>
+                            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Layout">
+                                {TEMPLATES.map(t => (
+                                    <button key={t.id} type="button" aria-pressed={selectedTemplate === t.id} onClick={() => onUpdate({ template: t.id })}
+                                        className={`min-h-14 px-3 py-2 rounded-lg border-2 text-left ${choice(selectedTemplate === t.id)}`}>
+                                        <span className="block text-sm font-semibold">{t.name}</span>
+                                        <span className="block text-xs text-gray-600 leading-tight">{t.desc}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
+                    <div>
+                        <Label className="text-xs mb-2 block">Text size</Label>
+                        <div className="flex gap-2" role="group" aria-label="Text size">
+                            {['small', 'medium', 'large'].map(f => (
+                                <button key={f} type="button" aria-pressed={size === f} onClick={() => onUpdate({ font_size: f })}
+                                    className={`flex-1 h-11 rounded-lg border-2 font-semibold capitalize ${f === 'small' ? 'text-xs' : f === 'large' ? 'text-lg' : 'text-sm'} ${choice(size === f)}`}>{f}</button>
+                            ))}
+                        </div>
+                        {size === 'large' && <p className="mt-1.5 text-xs text-gray-600">{LARGE_MEANS[role]}. Uses more paper.</p>}
+                    </div>
+
+                    <div>
+                        <Label className="text-xs mb-2 block">On the ticket</Label>
+                        <div className="grid sm:grid-cols-2 gap-2">
+                            {switches.map(({ key, label, highlight }) => (
+                                <div key={key} className={`flex items-center justify-between p-2.5 border rounded-lg ${highlight ? 'border-orange-200 bg-orange-50' : ''}`}>
+                                    <p className="text-xs font-medium text-gray-700">{label}</p>
+                                    <Switch
+                                        aria-label={label}
+                                        checked={printer[key] !== undefined ? !!printer[key] : !!DEFAULT_PRINTER[key]}
+                                        onCheckedChange={v => onUpdate({ [key]: v })}
+                                    />
+                                </div>
+                            ))}
+                        </div>
+                        {receipt && printer.show_logo && !restaurant?.logo_url && <p className="mt-1.5 text-xs text-amber-700">This restaurant has no logo yet. Add one in the restaurant settings.</p>}
+                    </div>
+
+                    {receipt && (
+                        <div className="space-y-3">
+                            <div>
+                                <Label className="text-xs">Text under the address</Label>
+                                <Textarea rows={2} value={printer.header_text || ''} onChange={e => onUpdate({ header_text: e.target.value })} placeholder="e.g. Pure vegetarian" className="mt-1 text-sm" />
+                            </div>
+                            <div>
+                                <Label className="text-xs">Text at the bottom</Label>
+                                <Textarea rows={2} value={printer.footer_text || ''} onChange={e => onUpdate({ footer_text: e.target.value })} placeholder={'e.g. Wi-Fi: guest / password\nFollow us on Facebook'} className="mt-1 text-sm" />
+                            </div>
+                            <div className="grid sm:grid-cols-2 gap-3">
+                                <div>
+                                    <Label className="text-xs">QR code: link</Label>
+                                    <Input value={printer.qr_text || ''} onChange={e => onUpdate({ qr_text: e.target.value.trim() })} placeholder="Empty = no QR code" inputMode="url" className="mt-1 text-sm" />
+                                </div>
+                                <div>
+                                    <Label className="text-xs">Words above it</Label>
+                                    <Input value={printer.qr_label || ''} onChange={e => onUpdate({ qr_label: e.target.value })} placeholder="e.g. Order online" className="mt-1 text-sm" />
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     {/* Paper & Command Set */}
                     <div className="grid grid-cols-2 gap-3">
                         <div>
                             <Label className="text-xs">Paper Width</Label>
                             <select
+                                aria-label="Paper width"
                                 value={printer.printer_width || '80mm'}
                                 onChange={e => onUpdate({ printer_width: e.target.value })}
-                                className="w-full h-9 mt-1 px-3 rounded-md border border-input bg-transparent text-sm"
+                                className="w-full h-11 mt-1 px-3 rounded-md border border-input bg-transparent text-sm"
                             >
                                 <option value="58mm">58mm (narrow)</option>
                                 <option value="80mm">80mm (standard)</option>
@@ -249,9 +223,10 @@ function PrinterReceiptSettings({ printer, onUpdate }) {
                         <div>
                             <Label className="text-xs">Command Set</Label>
                             <select
+                                aria-label="Command set"
                                 value={printer.command_set || 'esc_pos'}
                                 onChange={e => onUpdate({ command_set: e.target.value })}
-                                className="w-full h-9 mt-1 px-3 rounded-md border border-input bg-transparent text-sm"
+                                className="w-full h-11 mt-1 px-3 rounded-md border border-input bg-transparent text-sm"
                             >
                                 <option value="esc_pos">ESC/POS (most printers)</option>
                                 <option value="esc_pos_star">ESC/POS Star</option>
@@ -260,130 +235,6 @@ function PrinterReceiptSettings({ printer, onUpdate }) {
                             </select>
                         </div>
                     </div>
-
-                    {/* Visual Template Picker */}
-                    <div>
-                        <Label className="text-xs mb-2 block">Receipt Template</Label>
-                        <div className="grid grid-cols-3 gap-2 sm:grid-cols-3">
-                            {TEMPLATES.map(t => (
-                                <button
-                                    key={t.id}
-                                    onClick={() => onUpdate({ template: t.id })}
-                                    className={`relative border-2 rounded-xl p-2 text-left transition-all hover:shadow-md ${
-                                        selectedTemplate === t.id ? t.activeColor : t.color
-                                    }`}
-                                >
-                                    {selectedTemplate === t.id && (
-                                        <div className="absolute top-1.5 right-1.5">
-                                            <CheckCircle2 className="h-3.5 w-3.5 text-gray-700" />
-                                        </div>
-                                    )}
-                                    {/* Mini receipt preview */}
-                                    <div className="bg-white border border-gray-200 rounded-lg p-1.5 mb-2 min-h-[70px] overflow-hidden">
-                                        <TemplatePreviewStrip tpl={t} />
-                                    </div>
-                                    <div className="text-xs font-semibold text-gray-800">{t.name}</div>
-                                    <div className="text-[10px] text-gray-500 leading-tight mt-0.5">{t.desc}</div>
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-
-                    {/* Font Size */}
-                    <div>
-                        <Label className="text-xs mb-2 block">Font Size</Label>
-                        <div className="flex gap-2">
-                            {[
-                                { value: 'small', label: 'S', desc: 'Small' },
-                                { value: 'medium', label: 'M', desc: 'Medium' },
-                                { value: 'large', label: 'L', desc: 'Large' },
-                            ].map(f => (
-                                <button
-                                    key={f.value}
-                                    onClick={() => onUpdate({ font_size: f.value })}
-                                    className={`flex-1 py-2 rounded-lg border-2 text-sm font-semibold transition-all ${
-                                        (printer.font_size || 'medium') === f.value
-                                            ? 'border-orange-500 bg-orange-50 text-orange-700'
-                                            : 'border-gray-200 text-gray-500 hover:border-gray-300'
-                                    }`}
-                                >
-                                    <span className={f.value === 'small' ? 'text-xs' : f.value === 'large' ? 'text-base' : 'text-sm'}>{f.label}</span>
-                                    <div className="text-[10px] font-normal text-gray-400">{f.desc}</div>
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-
-                    {/* Header / Footer text */}
-                    <div className="grid grid-cols-1 gap-3">
-                        <div>
-                            <Label className="text-xs">Header Text</Label>
-                            <Input
-                                value={printer.header_text || ''}
-                                onChange={e => onUpdate({ header_text: e.target.value })}
-                                placeholder="e.g. Thank you for your order!"
-                                className="mt-1 text-sm"
-                            />
-                        </div>
-                        <div>
-                            <Label className="text-xs">Footer Text</Label>
-                            <Input
-                                value={printer.footer_text || ''}
-                                onChange={e => onUpdate({ footer_text: e.target.value })}
-                                placeholder="e.g. Visit us at example.com"
-                                className="mt-1 text-sm"
-                            />
-                        </div>
-                    </div>
-
-                    {/* Display toggles */}
-                    <div>
-                        <Label className="text-xs mb-2 block">Display Options</Label>
-                        <div className="grid sm:grid-cols-2 gap-2">
-                            {[
-                                { key: 'auto_print',            label: 'Auto Print on New Order', highlight: true },
-                                { key: 'show_logo',             label: 'Show Logo' },
-                                { key: 'show_order_number',     label: 'Show Order Number' },
-                                { key: 'show_customer_details', label: 'Show Customer Details' },
-                                { key: 'show_cash_details',      label: 'Show Cash Tendered & Change' },
-                            ].map(({ key, label, highlight }) => (
-                                <div key={key} className={`flex items-center justify-between p-2.5 border rounded-lg ${highlight ? 'border-orange-200 bg-orange-50' : ''}`}>
-                                    <p className="text-xs font-medium text-gray-700">{label}</p>
-                                    <Switch
-                                        checked={printer[key] !== undefined ? !!printer[key] : !!DEFAULT_PRINTER[key]}
-                                        onCheckedChange={v => onUpdate({ [key]: v })}
-                                    />
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-
-                    {/* Custom template extras */}
-                    {selectedTemplate === 'custom' && (
-                        <div className="border border-pink-200 bg-pink-50 rounded-xl p-4 space-y-3">
-                            <p className="text-xs font-semibold text-pink-700 flex items-center gap-1.5">
-                                <Zap className="h-3.5 w-3.5" />Custom Template Extras
-                            </p>
-                            <div className="grid sm:grid-cols-2 gap-2">
-                                {[
-                                    { key: 'custom_show_qr',       label: 'QR Code (order tracking)' },
-                                    { key: 'custom_show_barcode',   label: 'Barcode (order number)' },
-                                    { key: 'custom_show_social',    label: 'Social Media Handles' },
-                                    { key: 'custom_show_allergens', label: 'Allergen Warnings' },
-                                    { key: 'custom_show_wifi',      label: 'WiFi Password' },
-                                    { key: 'custom_show_loyalty',   label: 'Loyalty Points Summary' },
-                                ].map(({ key, label }) => (
-                                    <div key={key} className="flex items-center justify-between p-2.5 bg-white border border-pink-100 rounded-lg">
-                                        <p className="text-xs font-medium text-gray-700">{label}</p>
-                                        <Switch
-                                            checked={printer[key] || false}
-                                            onCheckedChange={v => onUpdate({ [key]: v })}
-                                        />
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-                    )}
                 </div>
             )}
         </div>
@@ -454,7 +305,7 @@ function AndroidAppPrinterPanel({ printer, onUpdate }) {
                         onChange={e => onUpdate({ android_printer_id: e.target.value })}
                         className="mt-1 w-full border rounded-md px-3 py-2 text-sm bg-white"
                     >
-                        <option value="">App default printer</option>
+                        <option value="">{printerRole(printer) === PARCEL ? 'Choose the parcel counter\u2019s printer' : 'App default printer'}</option>
                         {appPrinters.map(p => (
                             <option key={p.id} value={p.id}>
                                 {p.name}{p.address ? ` — ${p.address}${p.port ? ':' + p.port : ''}` : ''} ({p.type}){p.isDefault ? ' · default' : ''}
@@ -472,7 +323,7 @@ function AndroidAppPrinterPanel({ printer, onUpdate }) {
                 </div>
             ) : (
                 <p className="text-xs text-gray-500">
-                    Uses <strong>{selected || 'the app default printer'}</strong>. To pick a specific app printer or test it,
+                    Uses <strong>{selected || (printerRole(printer) === PARCEL ? 'no printer yet' : 'the app default printer')}</strong>. To pick a specific app printer or test it,
                     open this page on the tablet inside the MealDrop POS app.
                 </p>
             )}
@@ -481,7 +332,14 @@ function AndroidAppPrinterPanel({ printer, onUpdate }) {
 }
 
 // ── Single printer card ────────────────────────────────────────────────────
-function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantId, stations = [] }) {
+function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantId, restaurant = null, stations = [] }) {
+    const role = printerRole(printer);
+    const shared = samePrinterAs(printers || [printer], index);
+    // The test page is a sample ticket, so it shows the layout and not only that the printer is alive.
+    const testTicket = (name) => ticketBytes(
+        { ...sampleOrder({ country: restaurant?.country, parcel: role === PARCEL }), order_number: 'TEST' },
+        { ...(restaurant || {}), name: restaurant?.name || name }, { ...printer, show_allergens: false },
+    );
     const btSlotIndex = resolveBtSlotIndex(printers || [printer], printer);
     const service = BT_SERVICES[btSlotIndex] ?? null;
     const type = printer.connection_type || 'bluetooth';
@@ -524,10 +382,10 @@ function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantI
         if (isNativePrintApp()) {
             setTesting(true);
             try {
-                const { buildTestBytes } = await import('@/lib/escpos');
-                const { target, label } = await resolveNativeTarget(printer);
-                await nativePrintRaw(buildTestBytes(printer.name || label, printer.command_set || 'esc_pos', printer.printer_width || '80mm'), target);
-                toast.success(`Test page sent to ${label}`);
+                const { target, label, matched } = await resolveNativeTarget(printer);
+                if (!matched && role === PARCEL) throw new Error('choose its printer in the app first');
+                await nativePrintRaw(await testTicket(label), target);
+                toast.success(`Test ticket sent to ${label}`);
             } catch (e) {
                 toast.error(`Test failed: ${e.message}`);
             } finally {
@@ -542,10 +400,8 @@ function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantI
             if (!qzStatus.connected) { toast.error('QZ Tray is not connected'); return; }
             setTesting(true);
             try {
-                const { buildTestBytes } = await import('@/lib/escpos');
-                const bytes = buildTestBytes(printer.qz_printer_name, printer.command_set || 'esc_pos', printer.printer_width || '80mm');
-                await qzTrayService.print(printer.qz_printer_name, bytes);
-                toast.success('Test page sent to printer!');
+                await qzTrayService.print(printer.qz_printer_name, await testTicket(printer.qz_printer_name));
+                toast.success('Test ticket sent to printer!');
             } catch (e) {
                 toast.error(`Test failed: ${e.message}`);
             } finally {
@@ -558,8 +414,8 @@ function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantI
         try {
             if (!service.isConnected()) await service.tryAutoConnect();
             if (!service.isConnected()) { toast.error('Printer not connected. Please connect first.'); return; }
-            await service.printTest(printer.name || `Printer ${index + 1}`);
-            toast.success('Test page sent to printer!');
+            await service.sendCommand(await testTicket(printer.name || `Printer ${index + 1}`));
+            toast.success('Test ticket sent to printer!');
         } catch (e) {
             toast.error(`Test failed: ${e.message}`);
         } finally {
@@ -595,7 +451,7 @@ function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantI
                             placeholder={`Printer ${index + 1} name`}
                             className="h-7 text-sm font-semibold border-0 p-0 focus-visible:ring-0 bg-transparent w-44"
                         />
-                        <p className="text-xs text-gray-400">Slot {index + 1} · {printer.printer_width || '80mm'} · {printer.template || 'standard'}</p>
+                        <p className="text-xs text-gray-400">Slot {index + 1} · {printer.printer_width || '80mm'} · {ROLES.find(r => r.id === role).label}</p>
                     </div>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -716,7 +572,7 @@ function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantI
                                 onChange={e => onUpdate({ qz_printer_name: e.target.value })}
                                 className="mt-1 w-full border rounded-md px-3 py-2 font-mono text-sm bg-white"
                             >
-                                <option value="">\u2014 Select a printer \u2014</option>
+                                <option value="">Select a printer</option>
                                 {qzPrinters.map(name => (
                                     <option key={name} value={name}>{name}</option>
                                 ))}
@@ -801,28 +657,46 @@ function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantI
                 <NetworkPrinterManager printer={printer} onUpdate={onUpdate} restaurantId={restaurantId} />
             )}
 
-            {/* Printer role: customer receipt vs kitchen ticket */}
+            {shared.length > 0 && (
+                <p role="status" className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                    <AlertCircle className="h-4 w-4 flex-shrink-0" />
+                    <span>Prints on the same machine as <strong>{shared.join(' and ')}</strong>. Fine if the shop has one printer for both; otherwise choose its own printer above.</span>
+                </p>
+            )}
+
+            {/* Printer role: the customer's receipt, the kitchen's ticket, the parcel counter's */}
             <div>
                 <Label className="text-xs text-gray-500 uppercase tracking-wide block mb-2">Printer Role</Label>
-                <div className="grid grid-cols-2 gap-2">
-                    <button
-                        onClick={() => onUpdate({ role: 'receipt' })}
-                        className={`flex items-center justify-center gap-1.5 p-2.5 rounded-lg border-2 text-xs font-medium transition-all ${
-                            (printer.role || 'receipt') === 'receipt' ? 'border-orange-500 bg-orange-50 text-orange-700' : 'border-gray-200 hover:border-gray-300 text-gray-500'
-                        }`}
-                    >
-                        <Receipt className="h-4 w-4" />Receipt (with prices)
-                    </button>
-                    <button
-                        onClick={() => onUpdate({ role: 'kitchen' })}
-                        className={`flex items-center justify-center gap-1.5 p-2.5 rounded-lg border-2 text-xs font-medium transition-all ${
-                            printer.role === 'kitchen' ? 'border-orange-500 bg-orange-50 text-orange-700' : 'border-gray-200 hover:border-gray-300 text-gray-500'
-                        }`}
-                    >
-                        <ChefHat className="h-4 w-4" />Kitchen (items only)
-                    </button>
+                <div className="grid grid-cols-3 gap-2" role="group" aria-label="Printer role">
+                    {ROLES.map(({ id, label, hint, icon: RoleIcon }) => (
+                        <button key={id} type="button" aria-pressed={role === id} onClick={() => onUpdate({ role: id })}
+                            className={`flex flex-col items-center gap-1 p-2.5 rounded-lg border-2 text-xs font-medium text-center transition-all ${
+                                role === id ? 'border-orange-500 bg-orange-50 text-orange-700' : 'border-gray-200 hover:border-gray-300 text-gray-600'
+                            }`}>
+                            <RoleIcon className="h-4 w-4" />{label}
+                            <span className="text-[10px] font-normal text-gray-500 leading-tight">{hint}</span>
+                        </button>
+                    ))}
                 </div>
-                <p className="text-xs text-gray-400 mt-1.5">A Receipt printer and a Kitchen printer can both be assigned to the same order type below — both get a copy automatically.</p>
+                {role === PARCEL ? (
+                    <div className="mt-3 space-y-2">
+                        <p className="text-xs text-gray-600">Prints only when <strong>Parcel ticket</strong> is ticked on the payment screen, or asked for on the Orders board. The receipt and the kitchen ticket print as usual.</p>
+                        <p className="text-xs font-semibold text-gray-700">Ticked already for (can be taken off on any sale):</p>
+                        <div className="flex flex-wrap gap-2" role="group" aria-label="Ticked already for">
+                            {PARCEL_TYPES.map(({ id, label }) => {
+                                const auto = printer.parcel_auto || [], on = auto.includes(id);
+                                return (
+                                    <button key={id} type="button" aria-pressed={on} onClick={() => onUpdate({ parcel_auto: on ? auto.filter(x => x !== id) : [...auto, id] })}
+                                        className={`h-11 px-4 rounded-full border-2 text-xs font-semibold flex items-center gap-1.5 ${on ? 'border-orange-500 bg-orange-50 text-orange-800' : 'border-dashed border-gray-300 text-gray-600'}`}>
+                                        {on ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}{label}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                ) : (
+                    <p className="text-xs text-gray-400 mt-1.5">A Receipt printer and a Kitchen printer can both be assigned to the same order type below — both get a copy automatically.</p>
+                )}
                 {printer.role === 'kitchen' && stations.length > 0 && (
                     <label className="block mt-3">
                         <span className="text-xs text-gray-500 uppercase tracking-wide block mb-1">Prints items for</span>
@@ -839,8 +713,8 @@ function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantI
                 )}
             </div>
 
-            {/* Order type assignments */}
-            <div>
+            {/* Order type assignments. Not for the parcel counter: it gets what is ticked. */}
+            {role !== PARCEL && (<div>
                 <Label className="text-xs text-gray-500 uppercase tracking-wide block mb-1">Receives Jobs From</Label>
                 <p className="text-xs text-gray-400 mb-2">Tap an order type to send its tickets to this printer. You can pick more than one.</p>
                 <div className="flex flex-wrap gap-2">
@@ -875,10 +749,10 @@ function PrinterCard({ printer, index, printers, onUpdate, onRemove, restaurantI
                 {(!printer.assigned_channels || printer.assigned_channels.length === 0) && (
                     <p className="text-xs text-amber-600 mt-1.5 flex items-center gap-1"><AlertCircle className="h-3 w-3" />No order types assigned — this printer won't receive jobs</p>
                 )}
-            </div>
+            </div>)}
 
             {/* Per-printer receipt settings */}
-            <PrinterReceiptSettings printer={printer} onUpdate={onUpdate} />
+            <PrinterReceiptSettings printer={printer} onUpdate={onUpdate} restaurant={restaurant} />
         </div>
     );
 }
@@ -927,11 +801,10 @@ export default function CentralizedPrinterSettings({ restaurantId }) {
                 ...p,
                 printer_width: p.printer_width || c.printer_width || '80mm',
                 command_set: p.command_set || c.command_set || 'esc_pos',
-                template: p.template || c.template || 'standard',
+                // What it has been printing, not what was ticked when nothing read the ticks.
+                ...printedLook({ ...p, template: p.template || c.template }),
                 header_text: p.header_text !== undefined ? p.header_text : (c.header_text || ''),
                 footer_text: p.footer_text !== undefined ? p.footer_text : (c.footer_text || ''),
-                font_size: p.font_size || c.font_size || 'medium',
-                show_logo: p.show_logo !== undefined ? p.show_logo : (c.show_logo !== false),
                 show_order_number: p.show_order_number !== undefined ? p.show_order_number : (c.show_order_number !== false),
                 show_customer_details: p.show_customer_details !== undefined ? p.show_customer_details : (c.show_customer_details !== false),
                 show_cash_details: p.show_cash_details !== undefined ? p.show_cash_details : (c.show_cash_details !== false),
@@ -949,7 +822,7 @@ export default function CentralizedPrinterSettings({ restaurantId }) {
                     assigned_channels: ['pos_order'],
                     printer_width: c.printer_width || '80mm',
                     command_set: c.command_set || 'esc_pos',
-                    template: c.template || 'standard',
+                    ...printedLook({ template: c.template }),
                 });
             }
             hydrate(migrated);
@@ -967,11 +840,9 @@ export default function CentralizedPrinterSettings({ restaurantId }) {
                 assigned_channels: ['online_order', 'pos_order'],
                 printer_width: c.printer_width || '80mm',
                 command_set: c.command_set || 'esc_pos',
-                template: c.template || 'standard',
+                ...printedLook({ template: c.template }),
                 header_text: c.header_text || '',
                 footer_text: c.footer_text || '',
-                font_size: c.font_size || 'medium',
-                show_logo: c.show_logo !== false,
                 show_order_number: c.show_order_number !== false,
                 show_customer_details: c.show_customer_details !== false,
                 auto_print: c.auto_print || false,
@@ -985,7 +856,7 @@ export default function CentralizedPrinterSettings({ restaurantId }) {
                     bluetooth_printer: restaurant.kiosk_config.kiosk_printer,
                     assigned_channels: ['kiosk_order'],
                     printer_width: c.printer_width || '80mm',
-                    template: c.template || 'standard',
+                    ...printedLook({ template: c.template }),
                 });
             }
             if (c.printer_b_config?.bluetooth_printer?.id) {
@@ -1011,7 +882,7 @@ export default function CentralizedPrinterSettings({ restaurantId }) {
                     assigned_channels: ['pos_order'],
                     printer_width: c.printer_width || '80mm',
                     command_set: c.command_set || 'esc_pos',
-                    template: c.template || 'standard',
+                    ...printedLook({ template: c.template }),
                 });
             }
             hydrate(migratedPrinters);
@@ -1044,11 +915,9 @@ export default function CentralizedPrinterSettings({ restaurantId }) {
             network_port: p0.network_port || '9100',
             printer_width: p0.printer_width || '80mm',
             command_set: p0.command_set || 'esc_pos',
-            template: p0.template || 'standard',
+            ...printedLook(p0),
             header_text: p0.header_text || '',
             footer_text: p0.footer_text || '',
-            font_size: p0.font_size || 'medium',
-            show_logo: p0.show_logo !== false,
             show_order_number: p0.show_order_number !== false,
             show_customer_details: p0.show_customer_details !== false,
             auto_print: p0.auto_print || false,
@@ -1078,7 +947,7 @@ export default function CentralizedPrinterSettings({ restaurantId }) {
     const channelSummary = ORDER_CHANNELS.map(ch => ({
         ...ch,
         assignedPrinters: printers
-            .filter(p => (p.assigned_channels || []).includes(ch.id))
+            .filter(p => printerRole(p) !== PARCEL && (p.assigned_channels || []).includes(ch.id))
             .map(p => ({ name: p.name || 'Unnamed', role: p.role || 'receipt', enabled: p.enabled !== false })),
     }));
 
@@ -1196,6 +1065,12 @@ export default function CentralizedPrinterSettings({ restaurantId }) {
                             );
                         })}
                     </div>
+                    {printers.some(p => printerRole(p) === PARCEL && p.enabled !== false) && (
+                        <p className="mt-3 flex items-center gap-2 text-xs text-gray-700">
+                            <ShoppingBag className="h-4 w-4 flex-shrink-0" />
+                            <span><strong>{printers.filter(p => printerRole(p) === PARCEL && p.enabled !== false).map(p => p.name || 'Unnamed').join(', ')}</strong>: only orders with Parcel ticket ticked at payment.</span>
+                        </p>
+                    )}
                 </CardContent>
             </Card>
 
@@ -1224,6 +1099,7 @@ export default function CentralizedPrinterSettings({ restaurantId }) {
                                 onUpdate={(changes) => updatePrinter(i, changes)}
                                 onRemove={() => removePrinter(i)}
                                 restaurantId={restaurantId}
+                                restaurant={restaurant}
                             />
                         ))}
                     </div>
